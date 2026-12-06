@@ -232,4 +232,40 @@ describe('createApiClient', () => {
     });
     await expect(throwing.get('/Users/Me')).rejects.toBeInstanceOf(UnauthorizedError);
   });
+
+  it('reports status-less failures of authenticated requests (not timeouts, not aborts)', async () => {
+    const calls: NetworkError[] = [];
+    const failing: typeof fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+    const make = (accessToken?: string, fetchFn: typeof fetch = failing, timeoutMs?: number) =>
+      createApiClient({
+        address: 'http://srv:8096',
+        accessToken,
+        device: TEST_DEVICE,
+        client: TEST_CLIENT,
+        fetch: fetchFn,
+        timeoutMs,
+        onNetworkError: (error) => {
+          calls.push(error);
+        },
+      });
+    await expect(make().get('/Users/Me')).rejects.toBeInstanceOf(NetworkError);
+    expect(calls).toHaveLength(0); // no token: nothing to probe
+
+    await expect(make('t').get('/Users/Me')).rejects.toBeInstanceOf(NetworkError);
+    await expect(make('t').get('/Users/Me')).rejects.toBeInstanceOf(NetworkError);
+    expect(calls).toHaveLength(2);
+
+    const hanging: typeof fetch = (_input, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    await expect(make('t', hanging, 5).get('/Slow')).rejects.toBeInstanceOf(TimeoutError);
+    const controller = new AbortController();
+    const aborted = make('t', hanging).get('/Slow', { signal: controller.signal });
+    controller.abort();
+    await expect(aborted).rejects.toBeInstanceOf(AbortedError);
+    expect(calls).toHaveLength(2);
+  });
 });

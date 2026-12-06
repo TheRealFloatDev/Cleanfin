@@ -12,6 +12,7 @@ import {
   useAuthServices,
   type ConnectProblem,
 } from './services';
+import { IconUnlocked, isInsecureAddress } from './insecure';
 import { StatusLine, type StatusMessage } from './StatusLine';
 import { focusInside, useTypingEnter } from './typing-enter';
 import './onboarding.css';
@@ -197,6 +198,7 @@ export function ServerScreen(props: ScreenProps<ScreenParams['onboarding']>): JS
                   {(entry) => (
                     <Pill
                       label={displayAddress(entry)}
+                      icon={isInsecureAddress(entry) ? IconUnlocked : undefined}
                       class="ob-recent__pill"
                       onSelect={() => {
                         if (connecting()) return;

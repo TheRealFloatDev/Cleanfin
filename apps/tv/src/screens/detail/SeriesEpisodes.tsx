@@ -1,7 +1,9 @@
 import type { ImageHost, MediaItem } from '@cleanfin/core';
 import { FocusGroup } from '@cleanfin/focus';
 import {
+  Button,
   createSettler,
+  IconInfo,
   LandscapeCard,
   Pill,
   Rail,
@@ -56,14 +58,42 @@ export function SeriesEpisodes(props: SeriesEpisodesProps): JSX.Element {
     enabled: props.enabled,
   });
   const [chosen, setChosen] = createSignal<string>();
-  const seasonId = createMemo(
-    () => chosen() ?? initialSeasonId(seasons.data ?? [], props.nextEpisode()),
-  );
+  /**
+   * The selected season: the user's choice, else the next episode's season.
+   * Fixed once both are known – marking an episode watched moves the show's
+   * next episode (possibly into the next season), but must not switch the
+   * season (and re-create the rail) under the user. Before the seasons are
+   * there, the next episode's season lets the episodes load in parallel.
+   */
+  const seasonId = createMemo(() => {
+    const own = chosen();
+    if (own) return own;
+    const next = props.nextEpisode();
+    if (!seasons.data) return next?.seasonId;
+    return initialSeasonId(seasons.data, next);
+  });
+  createEffect(() => {
+    if (untrack(chosen) || !seasons.data || props.nextEpisode() === undefined) return;
+    const resolved = untrack(seasonId);
+    if (resolved) setChosen(resolved);
+  });
   const episodes = useEpisodes(() => props.seriesId, seasonId, {
     // eslint-disable-next-line solid/reactivity -- an accessor, read by the query
     enabled: props.enabled,
   });
   const season = (): MediaItem | undefined => seasons.data?.find((s) => s.id === seasonId());
+  /** `error`/`empty`: the rail area shows a message with a focusable Retry instead. */
+  const railState = (): 'loading' | 'error' | 'empty' | 'ready' => {
+    if (episodes.data && episodes.data.length > 0) return 'ready';
+    if (seasons.isError || episodes.isError) return 'error';
+    if (seasons.isSuccess && seasons.data.length === 0) return 'empty';
+    if (episodes.isSuccess) return 'empty';
+    return 'loading';
+  };
+  const retry = (): void => {
+    if (seasons.isError || (seasons.data?.length ?? 0) === 0) void seasons.refetch();
+    if (seasonId()) void episodes.refetch();
+  };
 
   const settler = createSettler<string>(SEASON_SETTLE_MS, (id) => setChosen(id));
   onCleanup(() => {
@@ -157,16 +187,44 @@ export function SeriesEpisodes(props: SeriesEpisodesProps): JSX.Element {
       <div class="episodes__rail">
         <SectionContext.Provider value={railSection}>
           <Show
-            when={episodes.data && episodes.data.length > 0 ? seasonId() : undefined}
+            when={railState() === 'ready' ? seasonId() : undefined}
             keyed
             fallback={
-              <Rail<MediaItem>
-                kind="landscape"
-                items={undefined}
-                loading={episodes.isPending || seasons.isPending}
-                skeletonCount={5}
-                renderItem={() => null}
-              />
+              <Show
+                when={railState() === 'error' || railState() === 'empty'}
+                fallback={
+                  <Rail<MediaItem>
+                    kind="landscape"
+                    items={undefined}
+                    loading
+                    skeletonCount={5}
+                    renderItem={() => null}
+                  />
+                }
+              >
+                <div
+                  class="episodes__state"
+                  data-testid={railState() === 'error' ? 'episodes-error' : 'episodes-empty'}
+                >
+                  <div class="episodes__state-message">
+                    <Show when={railState() === 'error'}>
+                      <IconInfo size={32} />
+                    </Show>
+                    <span>
+                      {railState() === 'error'
+                        ? t('recovery.episodesFailed')
+                        : t('recovery.noEpisodes')}
+                    </span>
+                  </div>
+                  <Button
+                    id="episodes-retry"
+                    class="episodes__state-action"
+                    label={railState() === 'error' ? t('common.retry') : t('recovery.reload')}
+                    variant="secondary"
+                    onSelect={retry}
+                  />
+                </div>
+              </Show>
             }
           >
             {(id) => (

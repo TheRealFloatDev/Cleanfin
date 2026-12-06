@@ -21,3 +21,9 @@ export {
   type ProfileState,
   type RootScreen,
 } from './start-screen';
+export {
+  createTokenProbe,
+  TOKEN_PROBE_DEFAULTS,
+  type TokenProbe,
+  type TokenProbeOptions,
+} from './token-probe';

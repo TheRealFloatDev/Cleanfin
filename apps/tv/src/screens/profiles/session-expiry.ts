@@ -1,7 +1,9 @@
-import type { KeyValueStorage, ProfileStore } from '@cleanfin/core';
+import type { KeyValueStorage, Profile, ProfileStore } from '@cleanfin/core';
 import { createSignal, type Accessor } from 'solid-js';
 import { usePlatform } from '../../platform/context';
+import type { Router } from '../../router';
 import { useProfiles } from '../../session';
+import type { ScreenParams } from '../params';
 
 /** Storage key of the ids of profiles whose token the server rejected (401). */
 export const EXPIRED_PROFILES_KEY = 'profiles.expired';
@@ -82,6 +84,34 @@ export function handleUnauthorized(
 ): void {
   expiredProfilesFor(deps.storage).mark(profileId);
   if (deps.store.get().activeProfileId === profileId) deps.store.setActiveProfile(null);
+}
+
+/**
+ * "Sign in again" (e.g. from Home's error state when the token was rejected
+ * in a way the app could not detect): marks the profile as signed out,
+ * leaves it (the shell shows "Who's watching?") and opens the sign-in for
+ * that server and user on top.
+ */
+export function reauthenticate(
+  deps: {
+    store: ProfileStore;
+    storage: KeyValueStorage;
+    router: Pick<Router<ScreenParams>, 'push'>;
+  },
+  profile: Profile,
+): void {
+  handleUnauthorized(deps, profile.id);
+  // After the shell's reset to the profile picker (it runs in the same tick).
+  setTimeout(() => {
+    deps.router.push('login', {
+      server: profile.server,
+      reauth: {
+        id: profile.user.id,
+        name: profile.user.name,
+        primaryImageTag: profile.user.primaryImageTag,
+      },
+    });
+  }, 0);
 }
 
 /**

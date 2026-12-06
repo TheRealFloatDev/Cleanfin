@@ -1,6 +1,6 @@
 import type { ClientInfo, DeviceInfo } from './device';
 import { createApiClient, type ApiClient, type FetchFn } from './http/client';
-import type { UnauthorizedError } from './http/errors';
+import type { NetworkError, UnauthorizedError } from './http/errors';
 import type { Profile } from './profile';
 
 /**
@@ -23,6 +23,8 @@ export function createUserSession(
     timeoutMs?: number;
     /** Passed to the {@link ApiClient}: called on the first 401 (token revoked/expired). */
     onUnauthorized?: (error: UnauthorizedError) => void;
+    /** Passed to the {@link ApiClient}: an authenticated request failed without HTTP status. */
+    onNetworkError?: (error: NetworkError) => void;
   },
 ): UserSession {
   return {
@@ -34,6 +36,7 @@ export function createUserSession(
       fetch: deps.fetch,
       timeoutMs: deps.timeoutMs,
       onUnauthorized: deps.onUnauthorized,
+      onNetworkError: deps.onNetworkError,
     }),
     serverId: profile.server.id,
     userId: profile.user.id,

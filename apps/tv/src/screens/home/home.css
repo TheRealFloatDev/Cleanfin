@@ -41,6 +41,19 @@
   transform: translate3d(0, -56px, 0);
 }
 
+/*
+ * Guaranteed gap between the hero text and the first row's title: a lower
+ * brand box (logo/title) than the shared HeroInfo default keeps three
+ * overview lines ending ~55 px above the rows (146 + 148 + 64 + 16 + 3 × 40 ≈ 494 < 548).
+ */
+.home__hero .cf-hero-info__brand {
+  height: 148px;
+}
+
+.home__hero .cf-hero-info__logo {
+  max-height: 148px;
+}
+
 /* Hero text over bright artwork: a soft shadow keeps it legible without a heavier scrim. */
 .home__hero .cf-hero-info__title,
 .home__hero .cf-hero-info__facts,
@@ -78,4 +91,32 @@
 
 .home__state-actions {
   margin-top: 40px;
+}
+
+/* A loading row: the focus target over its first skeleton tile. */
+.home-rail {
+  position: relative;
+}
+
+.home-rail__holder {
+  position: absolute;
+  z-index: 1;
+  border-radius: var(--cf-radius-m);
+}
+
+.home-rail__holder::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: var(--cf-radius-m);
+  box-shadow: var(--cf-shadow-glow);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.home-rail__holder[data-focused]::after {
+  opacity: 1;
 }

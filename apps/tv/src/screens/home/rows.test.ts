@@ -5,6 +5,7 @@ import {
   cardAction,
   homeState,
   latestLibraries,
+  prefetchTargetFor,
   refocusRowIndex,
   type HomeRowSource,
   type HomeRowType,
@@ -89,6 +90,36 @@ describe('homeState', () => {
     expect(
       homeState('success', [source('resume', 'resume', failed), source('f', 'favorites', failed)]),
     ).toBe('error');
+  });
+});
+
+describe('homeState when only the libraries fail (/UserViews)', () => {
+  it('still shows the rows that loaded', () => {
+    const sources = [source('resume', 'resume', loaded('r1')), source('f', 'favorites', loaded())];
+    expect(homeState('error', sources)).toBe('content');
+  });
+
+  it('waits for the other rows before giving up', () => {
+    expect(homeState('error', [source('resume', 'resume', pending)])).toBe('loading');
+    expect(homeState('error', [source('resume', 'resume', loaded())])).toBe('error');
+  });
+});
+
+describe('prefetchTargetFor', () => {
+  it('prefetches what OK opens', () => {
+    // Plays directly: nothing to prefetch.
+    expect(prefetchTargetFor('resume', episode('e', 1, 2))).toBeUndefined();
+    expect(prefetchTargetFor('nextUp', episode('e', 1, 3))).toBeUndefined();
+    // A single new episode opens its show: the show (with its next episode etc.).
+    expect(prefetchTargetFor('latest', episode('e', 1, 1))).toEqual({
+      itemId: 'show',
+      isSeries: true,
+    });
+    expect(prefetchTargetFor('favorites', item('s', { kind: 'Series' }))).toEqual({
+      itemId: 's',
+      isSeries: true,
+    });
+    expect(prefetchTargetFor('latest', item('m'))).toEqual({ itemId: 'm', isSeries: false });
   });
 });
 

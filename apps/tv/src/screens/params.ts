@@ -1,4 +1,4 @@
-import type { MediaItem, PublicUser, ServerInfo } from '@cleanfin/core';
+import type { ItemKind, MediaItem, PublicUser, ServerInfo } from '@cleanfin/core';
 
 /** A user the sign-in should start with (re-login after an expired token, a public user). */
 export interface LoginUserHint {
@@ -30,9 +30,16 @@ export interface ScreenParams {
   home: { readonly focusNav?: boolean } | undefined;
   /**
    * Movie / show / collection page. `item` is the list item the user came
-   * from: the page renders it at once while the details load.
+   * from: the page renders it at once while the details load. `kind` (when
+   * known without `item`, e.g. "open the show") lets the page start the
+   * queries of that kind right away instead of after the details.
    */
-  detail: { readonly itemId: string; readonly item?: MediaItem; readonly title?: string };
+  detail: {
+    readonly itemId: string;
+    readonly item?: MediaItem;
+    readonly title?: string;
+    readonly kind?: ItemKind;
+  };
   /** Full-screen player. `startFromBeginning` ignores the resume position. */
   player: {
     readonly itemId: string;

@@ -23,7 +23,6 @@ export function backdropBandOf(art: Element): ClientRect | null {
 export interface PlayOptions {
   /** Start from the beginning instead of the resume position. */
   fromStart?: boolean;
-  trailer?: boolean;
 }
 
 export interface MediaNavigation {
@@ -32,6 +31,8 @@ export interface MediaNavigation {
   /** Opens the detail page of a show by id (e.g. "Go to show" on an episode); `art` as above. */
   openShow(seriesId: string, title?: string, art?: HTMLElement): void;
   play(item: MediaItem, options?: PlayOptions): void;
+  /** Plays a local trailer (a separate item, see `useLocalTrailers`) from its start. */
+  playTrailer(trailer: MediaItem): void;
 }
 
 function flightFrom(art: HTMLElement | undefined) {
@@ -52,18 +53,23 @@ export function useMediaNavigation(): MediaNavigation {
   const router = useRouter();
   return {
     openDetail: (item, art) => {
-      router.push('detail', { itemId: item.id, item, title: item.name }, flightFrom(art));
+      router.push(
+        'detail',
+        { itemId: item.id, item, title: item.name, kind: item.kind },
+        flightFrom(art),
+      );
     },
     openShow: (seriesId, title, art) => {
-      router.push('detail', { itemId: seriesId, title }, flightFrom(art));
+      router.push('detail', { itemId: seriesId, title, kind: 'Series' }, flightFrom(art));
     },
     play: (item, options = {}) => {
-      // Local trailers are separate items; the player gets them in milestone 3.
-      if (options.trailer) return;
       router.push('player', {
         itemId: item.id,
         startFromBeginning: options.fromStart === true ? true : undefined,
       });
+    },
+    playTrailer: (trailer) => {
+      router.push('player', { itemId: trailer.id, startFromBeginning: true });
     },
   };
 }

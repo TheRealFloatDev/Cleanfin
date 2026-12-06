@@ -468,4 +468,17 @@ export const en = {
     today: 'Today',
     yesterday: 'Yesterday',
   },
+
+  // ---- Screens: recovery, loading and security states (appended block) ----
+  recovery: {
+    signInAgain: 'Sign In Again',
+    detailsFailed: 'Some details couldn’t be loaded.',
+    episodesFailed: 'Episodes couldn’t be loaded.',
+    noEpisodes: 'No episodes available.',
+    reload: 'Reload',
+    unencrypted: 'Not encrypted',
+    unencryptedHint: 'Unencrypted connection (http)',
+    quickConnectOtherUser: 'This code was approved by {name}, not {expected}.',
+    quickConnectOtherUserHint: 'Approve it as {expected}, or sign in with a password.',
+  },
 } as const;

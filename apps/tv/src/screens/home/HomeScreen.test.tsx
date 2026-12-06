@@ -1,4 +1,5 @@
-import { createProfileStore } from '@cleanfin/core';
+import * as core from '@cleanfin/core';
+import { createProfileStore, type MediaItem, type Page } from '@cleanfin/core';
 import type * as Core from '@cleanfin/core';
 import { createLocalStorage } from '@cleanfin/platform';
 import { render } from 'solid-js/web';
@@ -32,6 +33,7 @@ let services: AppServices | undefined;
 
 beforeEach(() => {
   localStorage.clear();
+  vi.clearAllMocks();
 });
 
 afterEach(() => {
@@ -127,5 +129,109 @@ describe('HomeScreen', () => {
     press('Escape');
     await wait();
     expect(host.querySelector('[data-testid="exit-prompt"]')).not.toBeNull();
+  });
+});
+
+/** A promise the test settles by hand. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+const pageOf = (items: MediaItem[]): Page<MediaItem> => ({
+  items,
+  totalCount: items.length,
+  startIndex: 0,
+});
+const heroText = (host: HTMLElement): string =>
+  host.querySelector('[data-testid="home-hero"]')?.textContent ?? '';
+
+describe('HomeScreen start focus', () => {
+  it('is focusable while the first row loads, then focuses and shows the first row – not the row that loaded first', async () => {
+    const resume = deferred<Page<MediaItem>>();
+    vi.mocked(core.getResumeItems).mockReturnValueOnce(resume.promise);
+    const host = await startHome();
+    // Continue Watching is still loading: its skeleton holds the focus, the hero waits.
+    expect(focused(host)?.classList.contains('home-rail__holder')).toBe(true);
+    expect(focusedRow(host)).toBe('Continue Watching');
+    expect(heroText(host)).not.toContain('Fav One');
+    expect(heroText(host)).not.toContain('Item n1');
+
+    resume.resolve(pageOf([item('r1', { name: 'Resume One' })]));
+    for (let i = 0; i < 4; i++) await wait(10);
+    expect(focused(host)?.getAttribute('aria-label')).toContain('Resume One');
+    expect(heroText(host)).toContain('Resume One');
+  });
+
+  it('when the first row turns out empty, the next row takes over', async () => {
+    const resume = deferred<Page<MediaItem>>();
+    vi.mocked(core.getResumeItems).mockReturnValueOnce(resume.promise);
+    const host = await startHome();
+    resume.resolve(pageOf([]));
+    for (let i = 0; i < 4; i++) await wait(10);
+    expect(focusedRow(host)).toBe('Up Next');
+    expect(heroText(host)).toContain('Show');
+  });
+
+  it('does not pull focus back once the user moved', async () => {
+    const resume = deferred<Page<MediaItem>>();
+    vi.mocked(core.getResumeItems).mockReturnValueOnce(resume.promise);
+    const host = await startHome();
+    press('ArrowDown');
+    await wait(20);
+    expect(focusedRow(host)).toBe('Up Next');
+    resume.resolve(pageOf([item('r1', { name: 'Resume One' })]));
+    for (let i = 0; i < 4; i++) await wait(10);
+    expect(focusedRow(host)).toBe('Up Next');
+  });
+
+  it('shows the rows that loaded although the libraries (/UserViews) failed', async () => {
+    vi.mocked(core.getLibraries).mockRejectedValue(new Error('views failed'));
+    const host = await startHome();
+    await wait(1200); // the query's one retry
+    expect(host.querySelector('[data-testid="home-error"]')).toBeNull();
+    expect(focusedRow(host)).toBe('Continue Watching');
+    vi.mocked(core.getLibraries).mockReset();
+    vi.mocked(core.getLibraries).mockImplementation(() =>
+      Promise.resolve([library('movies', 'movies', 'Movies')]),
+    );
+  });
+
+  it('after Retry the first row gets the focus; "Sign In Again" is offered', async () => {
+    const fail = (): Promise<never> => Promise.reject(new Error('network'));
+    vi.mocked(core.getLibraries).mockImplementation(fail);
+    vi.mocked(core.getResumeItems).mockImplementation(fail);
+    vi.mocked(core.getNextUp).mockImplementation(fail);
+    vi.mocked(core.getFavorites).mockImplementation(fail);
+    vi.mocked(core.getItems).mockImplementation(fail);
+    const host = await startHome();
+    await wait(1200);
+    for (let i = 0; i < 3; i++) await wait(10);
+    expect(host.querySelector('[data-testid="home-error"]')).not.toBeNull();
+    const labels = [...host.querySelectorAll('[data-testid="home-error"] [role=button]')].map(
+      (b) => b.querySelector('.cf-control__label')?.textContent,
+    );
+    expect(labels).toEqual(['Try Again', 'Sign In Again', 'Switch Profile']);
+
+    vi.mocked(core.getLibraries).mockImplementation(() =>
+      Promise.resolve([library('movies', 'movies', 'Movies')]),
+    );
+    vi.mocked(core.getResumeItems).mockImplementation(() =>
+      Promise.resolve(pageOf([item('r1', { name: 'Resume One' })])),
+    );
+    vi.mocked(core.getNextUp).mockImplementation(() =>
+      Promise.resolve(pageOf([episode('n1', 1, 2)])),
+    );
+    vi.mocked(core.getFavorites).mockImplementation(() => Promise.resolve(pageOf([])));
+    vi.mocked(core.getItems).mockImplementation(() => Promise.resolve(pageOf([])));
+    expect(focused(host)?.textContent).toContain('Try Again');
+    press('Enter');
+    for (let i = 0; i < 6; i++) await wait(10);
+    expect(host.querySelector('[data-testid="home-error"]')).toBeNull();
+    expect(focused(host)?.getAttribute('aria-label')).toContain('Resume One');
   });
 });

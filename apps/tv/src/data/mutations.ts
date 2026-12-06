@@ -1,4 +1,4 @@
-import { setFavorite, setPlayed, type MediaItem, type UserData } from '@cleanfin/core';
+import { getUserData, setFavorite, setPlayed, type MediaItem, type UserData } from '@cleanfin/core';
 import { useQueryClient, type QueryClient, type QueryKey } from '@tanstack/solid-query';
 import { useActiveSession, type AppSession } from '../session';
 import { queryKeys } from './queries';
@@ -6,19 +6,46 @@ import { queryKeys } from './queries';
 /**
  * Favourite / watched mutations with optimistic updates.
  *
- * 1. Running fetches of the profile are cancelled (they would overwrite the
- *    optimistic state with stale data).
+ * 1. Refetches of the dependent queries are cancelled (they would overwrite
+ *    the optimistic state with stale data). First loads are left alone – a
+ *    detail page that still shows its placeholder keeps loading.
  * 2. Every cached query of the profile is patched in place: the item itself
  *    (and, for a show or season, its episodes) wherever it appears – home
  *    rows, details, episode lists. Lists whose membership depends on the
  *    change are adjusted too ("My List" gains/loses the item, "Continue
- *    Watching" drops a finished item).
- * 3. Success: the server's user data replaces the guess. Error: every patched
- *    query is restored exactly (rollback) and the error is rethrown.
- * 4. Settled: home rows, the item and its show are invalidated. Queries of a
- *    covered screen are disabled, so they only refetch once that screen is
- *    active again – no work in the background, fresh rows on return.
+ *    Watching" drops a finished item). An item whose details are not in the
+ *    cache yet (placeholder) gets an *overlay* (`queryKeys.userDataOverlay`)
+ *    the detail page applies until fresher details arrive.
+ * 3. Requests for the same item are serialised (pressing OK twice sends
+ *    them in order). The server's answer replaces the guess once no further
+ *    change of that item is pending. If the last request fails, the state is
+ *    reconciled with the server (its current user data); if even that is
+ *    unreachable, the last confirmed state – else the state before the first
+ *    of the overlapping changes – is restored. The error is rethrown.
+ * 4. Settled (nothing pending for the item): home rows, the item and its
+ *    show are invalidated. Queries of a covered screen are disabled, so they
+ *    only refetch once that screen is active again.
  */
+
+/** Optimistic user data of an item whose details are not loaded (see {@link applyOverlay}). */
+export interface UserDataOverlay {
+  readonly userData: UserData;
+  /** When it was set (`Date.now()`): details fetched later win. */
+  readonly at: number;
+}
+
+/**
+ * The item with its overlay applied – unless `detailsUpdatedAt` (when the
+ * shown details were fetched) is newer than the overlay.
+ */
+export function applyOverlay(
+  item: MediaItem | undefined,
+  overlay: UserDataOverlay | null | undefined,
+  detailsUpdatedAt = 0,
+): MediaItem | undefined {
+  if (!item || !overlay || detailsUpdatedAt > overlay.at) return item;
+  return { ...item, userData: overlay.userData };
+}
 
 type Snapshot = readonly (readonly [QueryKey, unknown])[];
 
@@ -75,6 +102,19 @@ type Client = Pick<
   'cancelQueries' | 'getQueriesData' | 'setQueryData' | 'invalidateQueries' | 'getQueryData'
 >;
 
+/** Per item: what is pending, and what to fall back to. */
+interface Burst {
+  /** The serialised request chain. */
+  tail: Promise<unknown>;
+  pending: number;
+  /** Values of patched queries before the first change of the burst. */
+  readonly baseline: Map<string, readonly [QueryKey, unknown]>;
+  /** Overlay before the burst. */
+  readonly baselineOverlay: unknown;
+  /** Last user data the server confirmed during the burst. */
+  confirmed?: UserData;
+}
+
 function patchQueries(
   client: Client,
   prefix: QueryKey,
@@ -92,10 +132,6 @@ function patchQueries(
   return snapshot;
 }
 
-function restore(client: Client, snapshot: Snapshot): void {
-  for (const [key, data] of snapshot) client.setQueryData(key, data);
-}
-
 function sameKey(a: QueryKey, b: QueryKey): boolean {
   return a.length === b.length && a.every((part, i) => part === b[i]);
 }
@@ -110,13 +146,15 @@ export interface UserDataActions {
 export interface UserDataApi {
   setFavorite: typeof setFavorite;
   setPlayed: typeof setPlayed;
+  /** Server state after a failure (optional: without it the previous state is restored). */
+  getUserData?: typeof getUserData;
 }
 
 /** Framework-free implementation (testable with a plain QueryClient). */
 export function createUserDataActions(
   client: Client,
   session: AppSession,
-  api: UserDataApi = { setFavorite, setPlayed },
+  api: UserDataApi = { setFavorite, setPlayed, getUserData },
 ): UserDataActions {
   const profile = session.key();
 
@@ -131,28 +169,94 @@ export function createUserDataActions(
     return keys;
   };
 
+  const bursts = new Map<string, Burst>();
+
+  /** The server's user data of the item replaces whatever is cached (and its overlay). */
+  const applyServer = (item: MediaItem, data: UserData): void => {
+    patchQueries(client, profile, (_key, value) =>
+      mapCachedItems(value, (candidate) =>
+        candidate.id === item.id ? { ...candidate, userData: data } : candidate,
+      ),
+    );
+    const overlayKey = queryKeys.userDataOverlay(session, item.id);
+    if (client.getQueryData(overlayKey) !== undefined) {
+      client.setQueryData<UserDataOverlay>(overlayKey, { userData: data, at: Date.now() });
+    }
+  };
+
+  const reconcile = async (item: MediaItem, burst: Burst): Promise<void> => {
+    let data: UserData | undefined;
+    try {
+      data = api.getUserData ? await api.getUserData(session, item.id) : undefined;
+    } catch {
+      data = undefined;
+    }
+    data ??= burst.confirmed;
+    if (data) {
+      applyServer(item, data);
+      return;
+    }
+    for (const [key, value] of burst.baseline.values()) client.setQueryData(key, value);
+    client.setQueryData(queryKeys.userDataOverlay(session, item.id), burst.baselineOverlay ?? null);
+  };
+
   const run = async (
     item: MediaItem,
     optimistic: () => Snapshot,
+    overlay: (base: MediaItem) => UserData | undefined,
     request: () => Promise<UserData>,
   ): Promise<void> => {
     const keys = dependents(item);
-    // Only these: a cancelled first load elsewhere would stay empty (it is not refetched below).
-    await Promise.all(keys.map((queryKey) => client.cancelQueries({ queryKey })));
-    const snapshot = optimistic();
+    const overlayKey = queryKeys.userDataOverlay(session, item.id);
+    let burst = bursts.get(item.id);
+    if (!burst) {
+      burst = {
+        tail: Promise.resolve(),
+        pending: 0,
+        baseline: new Map(),
+        baselineOverlay: client.getQueryData(overlayKey),
+      };
+      bursts.set(item.id, burst);
+    }
+    const own = burst;
+    own.pending += 1;
+    // Only refetches: a first load (e.g. details behind a placeholder) keeps running.
+    await Promise.all(
+      keys.map((queryKey) =>
+        client.cancelQueries({ queryKey, predicate: (query) => query.state.data !== undefined }),
+      ),
+    );
+    for (const [key, value] of optimistic()) {
+      const id = JSON.stringify(key);
+      if (!own.baseline.has(id)) own.baseline.set(id, [key, value]);
+    }
+    // Details not cached yet (the page shows the list item): an overlay carries the change.
+    if (client.getQueryData(queryKeys.item(session, item.id)) === undefined) {
+      const current = client.getQueryData<UserDataOverlay>(overlayKey);
+      const base = current ? { ...item, userData: current.userData } : item;
+      const next = overlay(base);
+      if (next)
+        client.setQueryData<UserDataOverlay>(overlayKey, { userData: next, at: Date.now() });
+    }
+
+    const result = own.tail.then(() => request());
+    own.tail = result.catch(() => undefined);
+    let failure: { error: unknown } | undefined;
     try {
-      const data = await request();
-      patchQueries(client, profile, (_key, value) =>
-        mapCachedItems(value, (candidate) =>
-          candidate.id === item.id ? { ...candidate, userData: data } : candidate,
-        ),
-      );
+      const data = await result;
+      own.confirmed = data;
+      // A later change of the same item is still pending: keep showing its guess.
+      if (own.pending === 1) applyServer(item, data);
     } catch (error) {
-      restore(client, snapshot);
-      throw error;
-    } finally {
+      failure = { error };
+    }
+    own.pending -= 1;
+    if (own.pending === 0) {
+      bursts.delete(item.id);
+      if (failure) await reconcile(item, own);
       for (const queryKey of keys) void client.invalidateQueries({ queryKey });
     }
+    if (failure) throw failure.error;
   };
 
   return {
@@ -175,6 +279,7 @@ export function createUserDataActions(
             if (item.kind !== 'Movie' && item.kind !== 'Series') return patched;
             return [withUserData(item, { isFavorite: true }), ...list];
           }),
+        (base) => withUserData(base, { isFavorite: value }).userData,
         () => api.setFavorite(session, item.id, value),
       );
     },
@@ -196,6 +301,7 @@ export function createUserDataActions(
               affects(item, candidate) ? withUserData(candidate, patch) : candidate,
             );
           }),
+        (base) => withUserData(base, patch).userData,
         () => api.setPlayed(session, item.id, value),
       );
     },

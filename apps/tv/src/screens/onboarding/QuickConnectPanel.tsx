@@ -3,7 +3,8 @@ import { FocusGroup } from '@cleanfin/focus';
 import { animate, Button, ButtonRow } from '@cleanfin/ui';
 import { createEffect, createMemo, For, on, onCleanup, Show, type JSX } from 'solid-js';
 import { useI18n } from '../../i18n';
-import { onScreenActivate, onScreenDeactivate } from '../../router';
+import { usePlatform } from '../../platform/context';
+import { onScreenActivate, onScreenDeactivate, useScreen } from '../../router';
 import { createQuickConnect } from './quick-connect';
 import { StatusLine, type StatusMessage } from './StatusLine';
 import './onboarding.css';
@@ -13,6 +14,8 @@ export interface QuickConnectPanelProps {
   api: ApiClient;
   /** Optional note (re-login: "Your sign-in has expired"). */
   notice?: string;
+  /** Optional problem shown more prominently (e.g. approved by another user). */
+  problem?: string;
   onAuthorized: (auth: AuthResult) => void;
   /** The server refused to start Quick Connect after all. */
   onDisabled: () => void;
@@ -26,9 +29,10 @@ const CODE_LENGTH = 6;
 
 /**
  * Large Quick Connect code with one explaining sentence and a quiet waiting
- * line. Polling runs while the screen is on top; it stops when the screen is
- * covered (password sign-in pushed) or left, and resumes on return. An expired
- * code is replaced automatically.
+ * line. Polling runs while the screen is on top and the app is visible; it
+ * stops when the screen is covered (password sign-in pushed) or left, or the
+ * app goes to the background, and resumes on return. An expired code is
+ * replaced automatically.
  */
 export function QuickConnectPanel(props: QuickConnectPanelProps): JSX.Element {
   const { t } = useI18n();
@@ -44,12 +48,21 @@ export function QuickConnectPanel(props: QuickConnectPanelProps): JSX.Element {
     // eslint-disable-next-line solid/reactivity -- read once
     poll: props.poll,
   });
+  const screen = useScreen();
+  const { visibility } = usePlatform();
   onScreenActivate(() => {
-    qc.start();
+    if (visibility.get() === 'visible') qc.start();
   });
   onScreenDeactivate(() => {
     qc.stop();
   });
+  // In the background (TV home button, other app) no polling; back in front it resumes.
+  onCleanup(
+    visibility.subscribe((state) => {
+      if (state === 'hidden') qc.stop();
+      else if (screen.isActive()) qc.start();
+    }),
+  );
   onCleanup(() => {
     qc.stop();
   });
@@ -102,7 +115,12 @@ export function QuickConnectPanel(props: QuickConnectPanelProps): JSX.Element {
         <p class="ob-eyebrow">{props.server.name}</p>
         <h1 class="ob-title">{t('auth.quickConnectTitle')}</h1>
         <p class="ob-lead">{t('auth.quickConnectInstructions')}</p>
-        <Show when={props.notice}>
+        <Show when={props.problem}>
+          <p class="ob-notice ob-notice--problem" data-testid="login-problem">
+            {props.problem}
+          </p>
+        </Show>
+        <Show when={!props.problem && props.notice}>
           <p class="ob-notice" data-testid="login-notice">
             {props.notice}
           </p>

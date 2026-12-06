@@ -34,3 +34,19 @@ export async function setPlayed(
     : await session.api.delete<UserItemDataDto | undefined>(path, request);
   return toUserData(dto) ?? { ...EMPTY, played };
 }
+
+/**
+ * The user's current data for an item (`GET /UserItems/{id}/UserData`, Jellyfin
+ * 10.9+): a cheap way to learn the server state, e.g. after a failed toggle.
+ */
+export async function getUserData(
+  session: UserSession,
+  itemId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<UserData> {
+  const dto = await session.api.get<UserItemDataDto | undefined>(
+    `/UserItems/${encodeURIComponent(itemId)}/UserData`,
+    { query: { userId: session.userId }, signal: options.signal },
+  );
+  return toUserData(dto) ?? EMPTY;
+}

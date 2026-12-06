@@ -157,6 +157,13 @@
   color: var(--cf-color-text-secondary);
 }
 
+/* Open lock before the server name: plain-http server (subtle, same tone as the text). */
+.pf-tile__insecure {
+  margin-right: 6px;
+  vertical-align: -3px;
+  color: var(--cf-color-text-tertiary);
+}
+
 .pf-tile__detail.is-note {
   color: var(--cf-color-text-primary);
 }

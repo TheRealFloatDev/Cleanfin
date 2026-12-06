@@ -1,4 +1,5 @@
 import {
+  checkAccessToken,
   createUserSession,
   logout,
   type ClientInfo,
@@ -20,6 +21,7 @@ import {
   type JSX,
 } from 'solid-js';
 import { profileQueryKey } from './query';
+import { createTokenProbe } from './token-probe';
 
 /** The signed-in profile: a core `UserSession` plus profile-scoped query keys. */
 export interface AppSession extends UserSession {
@@ -65,9 +67,10 @@ export interface SessionProviderProps {
   client: ClientInfo;
   queryClient: QueryClient;
   /**
-   * The server rejected the active profile's token (HTTP 401). Forwarded to
-   * core's `onUnauthorized` of the session's API client – takes effect once
-   * `createUserSession` passes that option on to `createApiClient`.
+   * The server rejected the active profile's token: an HTTP 401 (core's
+   * `onUnauthorized`), or – behind a reverse proxy that answers 401 without
+   * CORS headers – requests failing without status while the server is
+   * reachable (see {@link createTokenProbe}). Called at most once per session.
    */
   onUnauthorized?: (profile: Profile) => void;
   children?: JSX.Element;
@@ -102,14 +105,27 @@ export function SessionProvider(props: SessionProviderProps): JSX.Element {
   const session = createMemo<AppSession | null>(() => {
     const current = activeProfile();
     if (!current) return null;
-    // Spread: `createUserSession` does not declare `onUnauthorized` yet; it is
-    // ignored until core forwards it to `createApiClient`.
-    const unauthorized = {
-      onUnauthorized: () => {
-        props.onUnauthorized?.(current);
-      },
+    let reported = false;
+    const unauthorized = (): void => {
+      if (reported) return;
+      reported = true;
+      props.onUnauthorized?.(current);
     };
-    const user = createUserSession(current, { device, client, ...unauthorized });
+    const probe = createTokenProbe({
+      check: (signal) => checkAccessToken(user.api, { signal }),
+      onRejected: unauthorized,
+    });
+    onCleanup(() => {
+      probe.dispose();
+    });
+    const user = createUserSession(current, {
+      device,
+      client,
+      onUnauthorized: unauthorized,
+      onNetworkError: () => {
+        probe.report();
+      },
+    });
     const profileId = current.id;
     return {
       ...user,

@@ -187,25 +187,82 @@ export async function getEpisodes(
 }
 
 /**
- * The episode the "Play" button of a series should start: the episode in
- * progress or the next unwatched one; if the series is fully watched, the
- * first episode. `undefined` if the series has no episodes.
+ * The episode the "Play" button of a series should start, checked against
+ * Jellyfin 10.11:
+ *
+ * 1. The most recently played episode of the show that is in progress
+ *    (`/UserItems/Resume` under the series). `/Shows/NextUp` alone is not
+ *    enough: it follows the *last watched* episode, so an earlier episode
+ *    left half-way (E2 in progress, E5 watched) would be skipped.
+ * 2. Next up (`/Shows/NextUp?seriesId=…`): the episode after the last watched one.
+ * 3. Nothing in progress and nothing next (not started, or fully watched): the
+ *    first episode of the first *regular* season. `/Shows/{id}/Episodes`
+ *    without a season lists specials (season 0) first, so it is not used.
+ *
+ * 1 and 2 run in parallel. `undefined` if the series has no episodes.
  */
 export async function getNextEpisode(
   session: UserSession,
   seriesId: string,
   options: QueryOptions = {},
 ): Promise<MediaItem | undefined> {
-  const nextUp = await getNextUp(session, {
-    ...options,
-    seriesId,
-    limit: 1,
-    enableResumable: true,
-    enableRewatching: false,
-  });
+  const [resume, nextUp] = await Promise.all([
+    getResumeItems(session, { ...options, parentId: seriesId, limit: 1 }),
+    getNextUp(session, {
+      ...options,
+      seriesId,
+      limit: 1,
+      enableResumable: true,
+      enableRewatching: false,
+    }),
+  ]);
+  const inProgress = resume.items.find(
+    (item) => item.kind === 'Episode' && item.seriesId === seriesId,
+  );
+  if (inProgress) return inProgress;
   if (nextUp.items[0]) return nextUp.items[0];
+  return getFirstEpisode(session, seriesId, options);
+}
+
+/** First episode of the first regular season (specials only if there is nothing else). */
+export async function getFirstEpisode(
+  session: UserSession,
+  seriesId: string,
+  options: QueryOptions = {},
+): Promise<MediaItem | undefined> {
+  const seasons = await getSeasons(session, seriesId, options);
+  const ordered = [
+    ...seasons.filter((s) => s.indexNumber !== 0),
+    ...seasons.filter((s) => s.indexNumber === 0),
+  ];
+  for (const season of ordered) {
+    const page = await getEpisodes(session, seriesId, {
+      ...options,
+      seasonId: season.id,
+      limit: 1,
+    });
+    if (page.items[0]) return page.items[0];
+  }
+  if (ordered.length > 0) return undefined;
+  // No seasons (flat show): whatever the server lists first.
   const first = await getEpisodes(session, seriesId, { ...options, limit: 1 });
   return first.items[0];
+}
+
+/**
+ * Local trailers of an item (`/Items/{id}/LocalTrailers`): separate,
+ * playable items. Empty when the item has none.
+ */
+export async function getLocalTrailers(
+  session: UserSession,
+  itemId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<MediaItem[]> {
+  const items = await session.api.get<BaseItemDto[] | undefined>(
+    `/Items/${encodeURIComponent(itemId)}/LocalTrailers`,
+    { query: { userId: session.userId }, signal: options.signal },
+  );
+  return (items ?? []).map((dto) => toMediaItem(dto, session.serverId));
 }
 
 /** Titles similar to an item (`/Items/{id}/Similar`). */

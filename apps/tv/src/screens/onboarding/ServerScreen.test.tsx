@@ -200,6 +200,22 @@ describe('server screen', () => {
     expect(topScreen(host)).toBe('login');
   });
 
+  it('marks plain-http recent addresses as unencrypted', async () => {
+    const { host, services } = await startApp();
+    services.profileStore.addRecentAddress('https://jf.example.com');
+    services.profileStore.addRecentAddress('http://cabin.lan:8096');
+    await settle();
+    const pills = [
+      ...(byTestId(host, 'recent-servers')?.querySelectorAll('.ob-recent__pill') ?? []),
+    ];
+    const marked = pills.map((p) => p.querySelector('.cf-icon--unlocked') !== null);
+    const labels = pills.map(
+      (p) => p.querySelector('.cf-control__label, .cf-pill__label')?.textContent ?? p.textContent,
+    );
+    expect(labels).toEqual(['cabin.lan:8096', 'jf.example.com']);
+    expect(marked).toEqual([true, false]);
+  });
+
   it('shows the exit prompt on Back at the root', async () => {
     const { host } = await startApp();
     press('Escape');

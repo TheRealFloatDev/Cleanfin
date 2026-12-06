@@ -38,6 +38,15 @@ export interface ApiClientOptions {
    * {@link UnauthorizedError}; exceptions thrown by the callback are ignored.
    */
   readonly onUnauthorized?: ((error: UnauthorizedError) => void) | undefined;
+  /**
+   * Called when a request sent with an access token fails without any HTTP
+   * status (connection error, CORS block – {@link NetworkError}, but not a
+   * {@link TimeoutError} or a cancellation). A reverse proxy that answers 401
+   * without CORS headers looks exactly like this in a browser, so the app can
+   * probe whether the server is reachable and the token still valid (see
+   * `checkAccessToken`). Called for every such failure; exceptions are ignored.
+   */
+  readonly onNetworkError?: ((error: NetworkError) => void) | undefined;
 }
 
 export interface RequestOptions {
@@ -99,6 +108,22 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     }
   };
 
+  const reportNetworkError = (error: Error): void => {
+    if (
+      !(error instanceof NetworkError) ||
+      error instanceof TimeoutError ||
+      options.accessToken === undefined ||
+      !options.onNetworkError
+    ) {
+      return;
+    }
+    try {
+      options.onNetworkError(error);
+    } catch (callbackError) {
+      console.warn('[cleanfin/core] onNetworkError callback failed', callbackError);
+    }
+  };
+
   const api: ApiClient = {
     address,
     accessToken: options.accessToken,
@@ -148,7 +173,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         try {
           response = await doFetch(url, { method, headers, body, signal: controller.signal });
         } catch (error) {
-          throw translateFetchError(error, { timedOut, external, timeoutMs, url });
+          const translated = translateFetchError(error, { timedOut, external, timeoutMs, url });
+          reportNetworkError(translated);
+          throw translated;
         }
 
         let text: string;

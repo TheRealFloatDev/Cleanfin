@@ -86,6 +86,7 @@ export {
   type QuickConnectSession,
   type QuickConnectPollOptions,
 } from './auth/quick-connect';
+export { checkAccessToken, type AccessCheck, type AccessCheckOptions } from './auth/session-check';
 
 // Profiles
 export {
@@ -129,6 +130,8 @@ export {
   getSeasons,
   getEpisodes,
   getNextEpisode,
+  getFirstEpisode,
+  getLocalTrailers,
   getSimilarItems,
   getItems,
   getFavorites,
@@ -140,7 +143,7 @@ export {
   type NextUpOptions,
   type QueryOptions,
 } from './library/queries';
-export { setFavorite, setPlayed } from './library/user-data';
+export { getUserData, setFavorite, setPlayed } from './library/user-data';
 export { toMediaItem, toLibrary, toTrickplay } from './library/mapping';
 
 // Images

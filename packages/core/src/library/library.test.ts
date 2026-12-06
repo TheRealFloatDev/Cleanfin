@@ -11,6 +11,7 @@ import {
   getItems,
   getLatestItems,
   getLibraries,
+  getLocalTrailers,
   getNextEpisode,
   getNextUp,
   getResumeItems,
@@ -18,7 +19,7 @@ import {
   getSimilarItems,
   searchItems,
 } from './queries';
-import { setFavorite, setPlayed } from './user-data';
+import { getUserData, setFavorite, setPlayed } from './user-data';
 
 function setup() {
   const mock = createMockFetch();
@@ -245,19 +246,97 @@ describe('queries', () => {
     expect(params(mock, '/Items/movie1/Similar')).toMatchObject({ limit: '5' });
   });
 
-  it('finds the next episode, falling back to the first one', async () => {
-    const { mock, session } = setup();
-    let nextUpItems: unknown[] = [EPISODE_DTO];
-    mock.on('GET', '/Shows/NextUp', () => json({ Items: nextUpItems }));
-    mock.on('GET', '/Shows/series1/Episodes', { Items: [{ ...EPISODE_DTO, Id: 'ep-first' }] });
-    expect((await getNextEpisode(session, 'series1'))?.id).toBe('ep1');
-    expect(params(mock, '/Shows/NextUp')).toMatchObject({
-      seriesId: 'series1',
-      enableResumable: 'true',
-      limit: '1',
+  describe('getNextEpisode (Jellyfin 10.11 behaviour)', () => {
+    const ep = (id: string, patch: Record<string, unknown> = {}) => ({
+      ...EPISODE_DTO,
+      Id: id,
+      ...patch,
     });
-    nextUpItems = [];
-    expect((await getNextEpisode(session, 'series1'))?.id).toBe('ep-first');
+    const seasons = [
+      { Id: 'specials', Name: 'Specials', Type: 'Season', IndexNumber: 0 },
+      { Id: 'season1', Name: 'Season 1', Type: 'Season', IndexNumber: 1 },
+    ];
+
+    function routes(options: { resume?: unknown[]; nextUp?: unknown[] }) {
+      const ctx = setup();
+      ctx.mock.on('GET', '/UserItems/Resume', () => json({ Items: options.resume ?? [] }));
+      ctx.mock.on('GET', '/Shows/NextUp', () => json({ Items: options.nextUp ?? [] }));
+      ctx.mock.on('GET', '/Shows/series1/Seasons', { Items: seasons });
+      ctx.mock.on('GET', '/Shows/series1/Episodes', (request: { url: URL }) => {
+        const season = request.url.searchParams.get('seasonId');
+        if (season === 'specials')
+          return json({ Items: [ep('special1', { SeasonId: 'specials' })] });
+        if (season === 'season1') return json({ Items: [ep('s1e1')] });
+        // Without a season the server lists specials first.
+        return json({ Items: [ep('special1', { SeasonId: 'specials' }), ep('s1e1')] });
+      });
+      return ctx;
+    }
+
+    it('prefers the most recently played episode in progress over next up', async () => {
+      const { mock, session } = routes({
+        resume: [ep('s1e2-in-progress')],
+        nextUp: [ep('s1e6')],
+      });
+      expect((await getNextEpisode(session, 'series1'))?.id).toBe('s1e2-in-progress');
+      expect(params(mock, '/UserItems/Resume')).toMatchObject({ parentId: 'series1', limit: '1' });
+    });
+
+    it('ignores resume entries of other shows', async () => {
+      const { session } = routes({
+        resume: [ep('other', { SeriesId: 'series2' })],
+        nextUp: [ep('s1e6')],
+      });
+      expect((await getNextEpisode(session, 'series1'))?.id).toBe('s1e6');
+    });
+
+    it('uses next up (with resumable episodes, without rewatching)', async () => {
+      const { mock, session } = routes({ nextUp: [ep('s1e3')] });
+      expect((await getNextEpisode(session, 'series1'))?.id).toBe('s1e3');
+      expect(params(mock, '/Shows/NextUp')).toMatchObject({
+        seriesId: 'series1',
+        enableResumable: 'true',
+        enableRewatching: 'false',
+        limit: '1',
+      });
+    });
+
+    it('a fully watched or unstarted show starts at the first regular episode, not a special', async () => {
+      const { mock, session } = routes({});
+      expect((await getNextEpisode(session, 'series1'))?.id).toBe('s1e1');
+      expect(params(mock, '/Shows/series1/Episodes')).toMatchObject({
+        seasonId: 'season1',
+        limit: '1',
+      });
+    });
+
+    it('falls back to specials only when there is no regular season', async () => {
+      const { mock, session } = setup();
+      mock.on('GET', '/UserItems/Resume', { Items: [] });
+      mock.on('GET', '/Shows/NextUp', { Items: [] });
+      mock.on('GET', '/Shows/series1/Seasons', { Items: [seasons[0]] });
+      mock.on('GET', '/Shows/series1/Episodes', { Items: [ep('special1')] });
+      expect((await getNextEpisode(session, 'series1'))?.id).toBe('special1');
+    });
+
+    it('is undefined for a show without episodes', async () => {
+      const { mock, session } = setup();
+      mock.on('GET', '/UserItems/Resume', { Items: [] });
+      mock.on('GET', '/Shows/NextUp', { Items: [] });
+      mock.on('GET', '/Shows/series1/Seasons', { Items: [] });
+      mock.on('GET', '/Shows/series1/Episodes', { Items: [] });
+      expect(await getNextEpisode(session, 'series1')).toBeUndefined();
+    });
+  });
+
+  it('loads local trailers as items', async () => {
+    const { mock, session } = setup();
+    mock.on('GET', '/Items/movie1/LocalTrailers', [
+      { ...MOVIE_DTO, Id: 'trailer1', Type: 'Trailer' },
+    ]);
+    const trailers = await getLocalTrailers(session, 'movie1');
+    expect(trailers.map((t) => t.id)).toEqual(['trailer1']);
+    expect(params(mock, '/Items/movie1/LocalTrailers')).toEqual({ userId: 'u1' });
   });
 });
 
@@ -278,5 +357,12 @@ describe('user data', () => {
     expect(await setPlayed(session, 'movie1', true)).toMatchObject({ played: true, playCount: 1 });
     expect(await setPlayed(session, 'movie1', false)).toMatchObject({ played: false });
     expect(mock.requests.map((r) => r.method)).toEqual(['POST', 'DELETE']);
+  });
+
+  it('reads the current user data', async () => {
+    const { mock, session } = setup();
+    mock.on('GET', '/UserItems/movie1/UserData', { IsFavorite: true, Played: false, PlayCount: 0 });
+    expect((await getUserData(session, 'movie1')).isFavorite).toBe(true);
+    expect(params(mock, '/UserItems/movie1/UserData')).toEqual({ userId: 'u1' });
   });
 });

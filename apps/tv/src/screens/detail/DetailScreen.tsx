@@ -21,7 +21,9 @@ import {
   Toast,
   type RailListSection,
 } from '@cleanfin/ui';
+import { useQuery } from '@tanstack/solid-query';
 import {
+  createEffect,
   createMemo,
   createSignal,
   For,
@@ -40,13 +42,17 @@ import {
   qualityBadges,
   remainingSeconds,
 } from '../../data/media';
-import { useUserDataActions } from '../../data/mutations';
+import { applyOverlay, useUserDataActions, type UserDataOverlay } from '../../data/mutations';
 import {
+  queryKeys,
   useCollectionItems,
   useItemDetails,
+  useLocalTrailers,
   useNextEpisode,
+  useSeasons,
   useSimilarItems,
 } from '../../data/queries';
+import { useRefreshOnReturn } from '../../data/refresh';
 import { useI18n } from '../../i18n';
 import {
   onScreenDeactivate,
@@ -100,8 +106,22 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
     () => params.item,
     { enabled },
   );
-  /** Best data so far: details, else the list item. */
-  const item = (): MediaItem | undefined => details.data ?? params.item;
+  // Optimistic favourite/watched state while only the list item is shown (see mutations.ts).
+  const overlay = useQuery<UserDataOverlay | null>(() => ({
+    queryKey: queryKeys.userDataOverlay(session, params.itemId),
+    queryFn: () => null,
+    enabled: false,
+    staleTime: Infinity,
+  }));
+  /** Best data so far: details, else the list item (with a pending favourite/watched change). */
+  const item = (): MediaItem | undefined =>
+    applyOverlay(
+      details.data ?? params.item,
+      overlay.data,
+      details.data && !details.isPlaceholderData ? details.dataUpdatedAt : 0,
+    );
+  /** The details failed and only the list item (or nothing) is shown. */
+  const detailsFailed = (): boolean => details.isError && !details.data;
   const ofItem = <R,>(fn: (value: MediaItem) => R): R | undefined => {
     const value = item();
     return value ? fn(value) : undefined;
@@ -111,11 +131,26 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
   const loaded = (): boolean => details.isSuccess && !details.isPlaceholderData;
   const kind = (): MediaItem['kind'] | undefined => item()?.kind;
 
-  const nextEpisode = useNextEpisode(() => (kind() === 'Series' ? params.itemId : undefined), {
+  /** Known from the route (`kind`) or the data: a show's queries start without waiting for its details. */
+  const isSeries = (): boolean => kind() === 'Series' || (!item() && params.kind === 'Series');
+  const nextEpisode = useNextEpisode(() => (isSeries() ? params.itemId : undefined), {
     enabled,
   });
+  // Shared with the episodes section; started here so it runs in parallel with the details.
+  useSeasons(() => (isSeries() ? params.itemId : undefined), { enabled });
   const nextEpisodeValue = (): MediaItem | null | undefined =>
-    kind() === 'Series' ? nextEpisode.data : undefined;
+    isSeries() ? nextEpisode.data : undefined;
+  const trailers = useLocalTrailers(
+    () => ((item()?.localTrailerCount ?? 0) > 0 ? params.itemId : undefined),
+    { enabled },
+  );
+  const trailer = (): MediaItem | undefined => trailers.data?.[0];
+  // Back from the player or another page: refresh what may have changed meanwhile.
+  useRefreshOnReturn((s) => [
+    queryKeys.item(s, params.itemId),
+    queryKeys.series(s, params.itemId),
+    ...(params.item?.seriesId ? [queryKeys.series(s, params.item.seriesId)] : []),
+  ]);
   const similar = useSimilarItems(() => params.itemId, {
     enabled: () => enabled() && kind() !== undefined && kind() !== 'BoxSet',
   });
@@ -143,7 +178,7 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
   const sectionKeys = createMemo<SectionKey[]>(
     () => {
       const keys: SectionKey[] = ['header'];
-      if (kind() === 'Series') keys.push('episodes');
+      if (isSeries()) keys.push('episodes');
       if (kind() === 'BoxSet' && (collection.data?.length ?? 0) > 0) keys.push('collection');
       if (people().length > 0) keys.push('cast');
       if ((similar.data?.length ?? 0) > 0) keys.push('similar');
@@ -336,7 +371,7 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
           when={item()?.overview}
           fallback={
             <Show
-              when={!loaded()}
+              when={!loaded() && !detailsFailed()}
               fallback={<p class="detail-header__overview is-empty">{t('details.noOverview')}</p>}
             >
               <div class="detail-header__overview-skeleton">
@@ -348,6 +383,12 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
         >
           <p class="detail-header__overview">{item()?.overview}</p>
         </Show>
+        <Show when={detailsFailed()}>
+          <div class="detail-header__error" data-testid="detail-inline-error">
+            <IconInfo size={28} />
+            <span>{t('recovery.detailsFailed')}</span>
+          </div>
+        </Show>
         <Actions />
       </div>
     );
@@ -357,16 +398,29 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
     const target = (): MediaItem | undefined => {
       const current = item();
       if (!current) return undefined;
-      if (current.kind === 'Series') return nextEpisodeValue() ?? undefined;
+      if (isSeries()) return nextEpisodeValue() ?? undefined;
       return current;
     };
     const progress = (): number | undefined => {
       const current = target();
       return current ? itemProgress(current) : undefined;
     };
+    /** A show whose episode to play is not known yet (the button says "Loading…"). */
+    const waiting = (): boolean =>
+      isSeries() && nextEpisodeValue() === undefined && !nextEpisode.isError;
+    const [playWhenReady, setPlayWhenReady] = createSignal(false);
+    // OK pressed while loading: play as soon as the episode is known (if still on this page).
+    createEffect(() => {
+      if (!playWhenReady() || waiting()) return;
+      setPlayWhenReady(false);
+      const current = target();
+      if (current && enabled()) navigation.play(current);
+    });
     const mainLabel = (): string => {
       const current = item();
-      if (current?.kind === 'Series') {
+      if (isSeries()) {
+        if (nextEpisode.isError && nextEpisodeValue() === undefined) return t('common.retry');
+        if (waiting()) return t('common.loading');
         const action = seriesMainAction(nextEpisodeValue());
         if (
           action.kind === 'resume' &&
@@ -413,12 +467,28 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
             label={mainLabel()}
             icon={IconPlay}
             // Stays focusable while loading (start focus); disabled only when nothing is playable.
-            disabled={
-              item()?.kind === 'Series' && seriesMainAction(nextEpisodeValue()).kind === 'none'
-            }
+            disabled={isSeries() && seriesMainAction(nextEpisodeValue()).kind === 'none'}
             onSelect={() => {
+              if (isSeries() && nextEpisode.isError && nextEpisodeValue() === undefined) {
+                void nextEpisode.refetch();
+                return;
+              }
+              if (waiting()) {
+                setPlayWhenReady(true);
+                return;
+              }
               const current = target();
               if (current) navigation.play(current);
+            }}
+          />
+        </Show>
+        <Show when={detailsFailed()}>
+          <Button
+            id="detail-retry"
+            label={t('common.retry')}
+            variant="secondary"
+            onSelect={() => {
+              void details.refetch();
             }}
           />
         </Show>
@@ -463,16 +533,17 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
             }}
           />
         </Show>
-        <Show when={(item()?.localTrailerCount ?? 0) > 0}>
-          <Button
-            id="detail-trailer"
-            label={t('details.trailer')}
-            variant="secondary"
-            onSelect={() => {
-              const current = item();
-              if (current) navigation.play(current, { trailer: true });
-            }}
-          />
+        <Show when={trailer()}>
+          {(first) => (
+            <Button
+              id="detail-trailer"
+              label={t('details.trailer')}
+              variant="secondary"
+              onSelect={() => {
+                navigation.playTrailer(first());
+              }}
+            />
+          )}
         </Show>
       </ButtonRow>
     );

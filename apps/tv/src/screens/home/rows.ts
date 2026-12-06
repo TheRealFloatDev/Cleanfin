@@ -61,20 +61,22 @@ export function latestLibraries(libraries: readonly Library[]): Library[] {
 export type HomeState = 'loading' | 'content' | 'empty' | 'error';
 
 /**
- * Overall state: `error` when the libraries could not be loaded, or every row
- * failed; `empty` when everything loaded and nothing is there; else content
- * (possibly still loading some rows).
+ * Overall state: content as soon as any row has items – even if the
+ * libraries (`/UserViews`, only needed for the "New in …" rows) failed;
+ * loading while anything is pending; `error` when the libraries could not be
+ * loaded or every row failed; `empty` when everything loaded and nothing is
+ * there.
  */
 export function homeState(
   librariesStatus: 'pending' | 'error' | 'success',
   sources: readonly HomeRowSource[],
 ): HomeState {
-  if (librariesStatus === 'error') return 'error';
   const rows = buildHomeRows(sources);
   if (rows.some((r) => !r.loading)) return 'content';
   if (librariesStatus === 'pending' || sources.some((s) => s.query.status === 'pending')) {
     return 'loading';
   }
+  if (librariesStatus === 'error') return 'error';
   if (sources.length > 0 && sources.every((s) => s.query.status === 'error')) return 'error';
   return 'empty';
 }
@@ -94,6 +96,21 @@ export function cardAction(row: HomeRowType, item: MediaItem): CardAction {
   if ((row === 'resume' || row === 'nextUp') && PLAYABLE.has(item.kind)) return 'play';
   if (item.kind === 'Episode' && item.seriesId) return 'show';
   return 'detail';
+}
+
+/**
+ * What to prefetch for a focused tile: what OK opens (see {@link cardAction}) –
+ * the show for an episode that opens its show, nothing for a tile that starts
+ * playback.
+ */
+export function prefetchTargetFor(
+  row: HomeRowType,
+  item: MediaItem,
+): { itemId: string; isSeries: boolean } | undefined {
+  const action = cardAction(row, item);
+  if (action === 'play') return undefined;
+  if (action === 'show' && item.seriesId) return { itemId: item.seriesId, isSeries: true };
+  return { itemId: item.id, isSeries: item.kind === 'Series' };
 }
 
 /**

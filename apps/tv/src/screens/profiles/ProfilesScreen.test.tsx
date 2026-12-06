@@ -4,6 +4,7 @@ import {
   isQuickConnectEnabled,
   logout,
   startQuickConnect,
+  type AuthResult,
   type Profile,
   type ServerInfo,
 } from '@cleanfin/core';
@@ -22,7 +23,12 @@ import {
   typeText,
   type Harness,
 } from '../screen-test-utils';
-import { EXPIRED_PROFILES_KEY, expiredProfilesFor, handleUnauthorized } from './session-expiry';
+import {
+  EXPIRED_PROFILES_KEY,
+  expiredProfilesFor,
+  handleUnauthorized,
+  reauthenticate,
+} from './session-expiry';
 
 vi.mock('@cleanfin/core', async (importOriginal) => {
   const actual = await importOriginal<typeof Core>();
@@ -96,6 +102,10 @@ describe('who is watching', () => {
     // Initials stand in for missing images.
     expect(tile(host, ANNA)?.textContent).toContain('A');
     expect(focusedText(host)).toBe(`profile-${BEN.id}`);
+    // Plain http (Cabin) gets the "unencrypted" mark, https does not.
+    expect(tile(host, KIDS)?.querySelector('.pf-tile__insecure')).not.toBeNull();
+    expect(tile(host, KIDS)?.getAttribute('aria-label')).toContain('Unencrypted connection');
+    expect(tile(host, ANNA)?.querySelector('.pf-tile__insecure')).toBeNull();
   });
 
   it('shows the screen with a single profile, too', async () => {
@@ -171,6 +181,8 @@ describe('who is watching', () => {
     const sheet = host.ownerDocument.querySelector('.cf-sheet');
     expect(sheet?.textContent).toContain('Living Room');
     expect(sheet?.textContent).toContain('Cabin');
+    expect(sheet?.textContent).toContain('cabin.lan:8096 · Not encrypted');
+    expect(sheet?.textContent).not.toContain('jf.example.com · Not encrypted');
     expect(sheet?.textContent).toContain('New Server');
 
     await step('Enter'); // Living Room
@@ -237,5 +249,74 @@ describe('expired sign-in (401)', () => {
     expect(active?.accessToken).toBe('fresh-token');
     expect(expiredProfilesFor(services.platform.storage).has(ANNA.id)).toBe(false);
     expect(topScreen(host)).toBe('home');
+    // The replaced token is revoked on the server (best effort).
+    const revoked = vi.mocked(logout).mock.calls.map(([api]) => api.accessToken);
+    expect(revoked).toContain('token-u1');
+  });
+
+  it('Quick Connect approved by another user does not replace the expired profile', async () => {
+    let approve: ((auth: AuthResult) => void) | undefined;
+    vi.mocked(startQuickConnect)
+      .mockReset()
+      .mockResolvedValueOnce({
+        code: '111111',
+        secret: 's1',
+        waitForAuthorization: () =>
+          new Promise<AuthResult>((resolve) => {
+            approve = resolve;
+          }),
+      })
+      .mockResolvedValue({
+        code: '222222',
+        secret: 's2',
+        waitForAuthorization: () => new Promise(() => undefined),
+      });
+    const { host, services } = await expireAnna();
+    await step('Enter');
+    await settle();
+    expect(topScreen(host)).toBe('login');
+
+    approve?.({ accessToken: 'ben-token', serverId: HOME.id, user: { id: 'u2', name: 'Ben' } });
+    await settle();
+    await settle();
+    // Still signed out, nothing saved for Ben's approval; his new session is ended.
+    expect(services.profileStore.get().activeProfileId).toBeNull();
+    expect(services.profileStore.getProfile(ANNA.id)?.accessToken).toBe('token-u1');
+    expect(services.profileStore.getProfile(BEN.id)?.accessToken).toBe('token-u2');
+    expect(vi.mocked(logout).mock.calls.map(([api]) => api.accessToken)).toContain('ben-token');
+    expect(topScreen(host)).toBe('login');
+    expect(byTestId(host, 'login-problem')?.textContent).toContain('approved by Ben, not Anna');
+    // A fresh code for another try; password sign-in stays offered.
+    expect(byTestId(host, 'quick-connect-code')?.getAttribute('data-code')).toBe('222222');
+    expect(focusedText(host)).toBe('Sign In with Password');
   });
 });
+
+describe('"Sign In Again" (Home could not load)', () => {
+  it('marks the profile and opens the sign-in for that user', async () => {
+    const harness = await startApp({ profiles: [ANNA, BEN] });
+    await step('Enter');
+    await settle();
+    reauthenticate(
+      {
+        store: harness.services.profileStore,
+        storage: harness.services.platform.storage,
+        router: {
+          push: (...args: unknown[]) => {
+            pushed.push(args);
+            return true;
+          },
+        },
+      },
+      ANNA,
+    );
+    await settle();
+    expect(topScreen(harness.host)).toBe('profiles');
+    expect(expiredProfilesFor(harness.services.platform.storage).has(ANNA.id)).toBe(true);
+    expect(pushed).toEqual([
+      ['login', { server: HOME, reauth: { id: 'u1', name: 'Anna', primaryImageTag: undefined } }],
+    ]);
+  });
+});
+
+const pushed: unknown[][] = [];

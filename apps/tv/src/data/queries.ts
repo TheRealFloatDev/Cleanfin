@@ -6,11 +6,13 @@ import {
   getItems,
   getLatestItems,
   getLibraries,
+  getLocalTrailers,
   getNextEpisode,
   getNextUp,
   getResumeItems,
   getSeasons,
   getSimilarItems,
+  type QueryOptions,
   type Library,
   type MediaItem,
 } from '@cleanfin/core';
@@ -54,7 +56,17 @@ export const queryKeys = {
   nextEpisode: (s: AppSession, seriesId: string) => s.key('series', seriesId, 'next'),
   similar: (s: AppSession, itemId: string) => s.key('similar', itemId),
   collectionItems: (s: AppSession, collectionId: string) => s.key('collection', collectionId),
+  /** Local trailers of an item (under the item, so invalidating the item refreshes them). */
+  trailers: (s: AppSession, itemId: string) => s.key('item', itemId, 'trailers'),
+  /** Optimistic user data of an item whose details are not loaded yet (see `mutations.ts`). */
+  userDataOverlay: (s: AppSession, itemId: string) => s.key('overlay', itemId),
 };
+
+/**
+ * Extra fields for rows built on `/Items` (My List, Collections): the hero
+ * shows the focused item's description and genres without a details request.
+ */
+export const HERO_FIELDS: NonNullable<QueryOptions['fields']> = ['Overview', 'Genres'];
 
 export interface QueryHookOptions {
   /** Default: always. Pass the screen's `isActive` to pause while covered. */
@@ -103,6 +115,7 @@ export function useFavorites(options?: QueryHookOptions): UseQueryResult<readonl
         await getFavorites(s, {
           includeItemTypes: ['Movie', 'Series'],
           limit: ROW_LIMIT.favorites,
+          fields: HERO_FIELDS,
           signal,
         })
       ).items,
@@ -146,6 +159,7 @@ export function useCollections(options?: QueryHookOptions): UseQueryResult<reado
           sortBy: ['DateCreated', 'SortName'],
           sortOrder: 'Descending',
           limit: ROW_LIMIT.collections,
+          fields: HERO_FIELDS,
           signal,
         })
       ).items,
@@ -180,6 +194,13 @@ export function useItemDetails(
   }));
 }
 
+export function seasonsQueryOptions(s: AppSession, seriesId: string) {
+  return {
+    queryKey: queryKeys.seasons(s, seriesId),
+    queryFn: ({ signal }: { signal: AbortSignal }) => getSeasons(s, seriesId, { signal }),
+  };
+}
+
 export function useSeasons(
   seriesId: Accessor<string | undefined>,
   options?: QueryHookOptions,
@@ -187,11 +208,7 @@ export function useSeasons(
   const s = useActiveSession();
   return useQuery(() => {
     const id = seriesId() ?? '';
-    return {
-      queryKey: queryKeys.seasons(s, id),
-      queryFn: ({ signal }) => getSeasons(s, id, { signal }),
-      enabled: id !== '' && on(options),
-    };
+    return { ...seasonsQueryOptions(s, id), enabled: id !== '' && on(options) };
   });
 }
 
@@ -219,7 +236,16 @@ export function useEpisodes(
   });
 }
 
-/** The episode the series' main action plays (in progress → next unwatched → first). */
+export function nextEpisodeQueryOptions(s: AppSession, seriesId: string) {
+  return {
+    queryKey: queryKeys.nextEpisode(s, seriesId),
+    // `null` (not undefined): TanStack does not allow undefined data.
+    queryFn: async ({ signal }: { signal: AbortSignal }) =>
+      (await getNextEpisode(s, seriesId, { signal })) ?? null,
+  };
+}
+
+/** The episode the series' main action plays (in progress → next up → first regular episode). */
 export function useNextEpisode(
   seriesId: Accessor<string | undefined>,
   options?: QueryHookOptions,
@@ -227,12 +253,7 @@ export function useNextEpisode(
   const s = useActiveSession();
   return useQuery(() => {
     const id = seriesId() ?? '';
-    return {
-      queryKey: queryKeys.nextEpisode(s, id),
-      // `null` (not undefined): TanStack does not allow undefined data.
-      queryFn: async ({ signal }) => (await getNextEpisode(s, id, { signal })) ?? null,
-      enabled: id !== '' && on(options),
-    };
+    return { ...nextEpisodeQueryOptions(s, id), enabled: id !== '' && on(options) };
   });
 }
 
@@ -263,29 +284,66 @@ export function useCollectionItems(
   });
 }
 
-/** Prefetches the details of an item (no-op while fresh data is cached). */
-export function prefetchItem(client: QueryClient, s: AppSession, item: MediaItem): Promise<void> {
-  const tasks: Promise<unknown>[] = [client.query(itemQueryOptions(s, item.id))];
-  // A show's page also needs its next episode (main button, selected season) and
-  // that season's episodes (the rail is focusable as soon as the page opens).
-  if (item.kind === 'Series') {
+/** Local trailers of an item (`itemId` undefined: none expected, nothing is fetched). */
+export function useLocalTrailers(
+  itemId: Accessor<string | undefined>,
+  options?: QueryHookOptions,
+): UseQueryResult<readonly MediaItem[]> {
+  const s = useActiveSession();
+  return useQuery(() => {
+    const id = itemId() ?? '';
+    return {
+      queryKey: queryKeys.trailers(s, id),
+      queryFn: ({ signal }) => getLocalTrailers(s, id, { signal }),
+      enabled: id !== '' && on(options),
+    };
+  });
+}
+
+/** What OK on a focused tile opens – the only thing worth prefetching. */
+export interface PrefetchTarget {
+  /** The item whose detail page opens (for an episode in "New in …": its show). */
+  readonly itemId: string;
+  /** A show's page also needs its next episode, its seasons and that season's episodes. */
+  readonly isSeries: boolean;
+}
+
+/** Bookkeeping of one prefetch: the query keys it started, and whether it was stopped. */
+export interface PrefetchControl {
+  readonly keys: unknown[][];
+  stopped: boolean;
+}
+
+/**
+ * Prefetches what the detail page of `target` loads first (no-op for data
+ * that is fresh in the cache). Records the keys it starts in `control`, so a
+ * caller can cancel them; follow-up requests are skipped once
+ * `control.stopped` is set.
+ */
+export function prefetchDetail(
+  client: QueryClient,
+  s: AppSession,
+  target: PrefetchTarget,
+  control: PrefetchControl = { keys: [], stopped: false },
+): Promise<void> {
+  const run = <T>(options: {
+    queryKey: unknown[];
+    queryFn: (context: { signal: AbortSignal }) => Promise<T>;
+  }): Promise<T | undefined> => {
+    control.keys.push(options.queryKey);
+    // Errors are ignored here: the screen's own query retries and shows them.
+    return client.query(options).catch(() => undefined);
+  };
+  const tasks: Promise<unknown>[] = [run(itemQueryOptions(s, target.itemId))];
+  if (target.isSeries) {
     tasks.push(
-      client
-        .query({
-          queryKey: queryKeys.nextEpisode(s, item.id),
-          queryFn: async ({ signal }) => (await getNextEpisode(s, item.id, { signal })) ?? null,
-        })
-        .then((next) =>
-          next?.seasonId
-            ? client.query(episodesQueryOptions(s, item.id, next.seasonId))
-            : undefined,
-        ),
-      client.query({
-        queryKey: queryKeys.seasons(s, item.id),
-        queryFn: ({ signal }) => getSeasons(s, item.id, { signal }),
-      }),
+      run(nextEpisodeQueryOptions(s, target.itemId)).then((next) =>
+        next?.seasonId && !control.stopped
+          ? run(episodesQueryOptions(s, target.itemId, next.seasonId))
+          : undefined,
+      ),
+      run(seasonsQueryOptions(s, target.itemId)),
     );
   }
-  // Errors are ignored here: the screen's own query retries and shows them.
-  return Promise.all(tasks.map((task) => task.catch(() => undefined))).then(() => undefined);
+  return Promise.all(tasks).then(() => undefined);
 }

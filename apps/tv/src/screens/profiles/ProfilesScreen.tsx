@@ -7,6 +7,7 @@ import { useI18n } from '../../i18n';
 import { usePlatformServices } from '../../platform/context';
 import { useRouter } from '../../router';
 import { useProfiles } from '../../session';
+import { IconUnlocked, isInsecureAddress } from '../onboarding/insecure';
 import { displayAddress } from '../onboarding/services';
 import { Avatar } from './Avatar';
 import { ProfileTile, TileRow } from './ProfileTile';
@@ -155,6 +156,11 @@ export function ProfilesScreen(): JSX.Element {
                 size={AVATAR}
                 name={profile.user.name}
                 detail={profile.server.name}
+                insecureLabel={
+                  isInsecureAddress(profile.server.address)
+                    ? t('recovery.unencryptedHint')
+                    : undefined
+                }
                 note={expired.has(profile.id) ? t('profiles.expired') : undefined}
                 dimmed={expired.has(profile.id)}
                 testId={`profile-${profile.id}`}
@@ -232,7 +238,12 @@ export function ProfilesScreen(): JSX.Element {
             {(server) => (
               <MenuItem
                 label={server.name}
-                detail={displayAddress(server.address)}
+                icon={isInsecureAddress(server.address) ? IconUnlocked : undefined}
+                detail={
+                  isInsecureAddress(server.address)
+                    ? `${displayAddress(server.address)} · ${t('recovery.unencrypted')}`
+                    : displayAddress(server.address)
+                }
                 onSelect={() => {
                   setAdding(false);
                   router.push('login', { server });

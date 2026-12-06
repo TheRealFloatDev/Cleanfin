@@ -18,7 +18,7 @@ import {
   type RailListFocus,
   type RailListSection,
 } from '@cleanfin/ui';
-import { useQuery, useQueryClient } from '@tanstack/solid-query';
+import { hashKey, useQuery, useQueryClient } from '@tanstack/solid-query';
 import {
   createEffect,
   createMemo,
@@ -29,6 +29,7 @@ import {
   onCleanup,
   Show,
   Switch,
+  untrack,
   type Accessor,
   type JSX,
 } from 'solid-js';
@@ -43,10 +44,13 @@ import {
   useNextUp,
   useResumeItems,
 } from '../../data/queries';
+import { useRefreshOnReturn } from '../../data/refresh';
 import { useI18n } from '../../i18n';
-import { onScreenDeactivate, useScreen, type ScreenProps } from '../../router';
+import { usePlatform } from '../../platform/context';
+import { onScreenDeactivate, useRouter, useScreen, type ScreenProps } from '../../router';
 import { useActiveSession, useProfiles } from '../../session';
 import { TopNav } from '../../shell/TopNav';
+import { reauthenticate } from '../profiles/session-expiry';
 import { ItemMenu } from '../detail/ItemMenu';
 import { useMediaNavigation } from '../detail/navigation';
 import type { ScreenParams } from '../params';
@@ -57,6 +61,7 @@ import {
   cardAction,
   homeState,
   latestLibraries,
+  prefetchTargetFor,
   refocusRowIndex,
   type HomeRow,
   type HomeRowSource,
@@ -103,8 +108,12 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
   const navigation = useMediaNavigation();
   const actions = useUserDataActions();
   const prefetcher = useDetailPrefetcher();
+  const router = useRouter();
+  const platform = usePlatform();
   const toaster = createToaster();
   const enabled = screen.isActive;
+  // Back from the player, a detail page …: rows older than a few seconds are refetched.
+  useRefreshOnReturn((s) => [queryKeys.home(s)]);
 
   // ---- Data ------------------------------------------------------------------------
   const libraries = useLibraries({ enabled });
@@ -181,16 +190,45 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
       .filter((r): r is HomeRow => r !== undefined),
   );
 
+  // ---- Start focus -----------------------------------------------------------------
+  // Until the user moves (key or pointer), the start focus and the hero belong
+  // to the first row – even if rows below it load first, or the first row
+  // disappears (loaded empty) and the next one takes its place.
+  const [pristine, setPristine] = createSignal(true);
+  const USER_INPUT = ['keydown', 'pointerdown', 'pointermove'] as const;
+  const markMoved = (): void => {
+    if (pristine()) setPristine(false);
+  };
+  for (const type of USER_INPUT) window.addEventListener(type, markMoved, true);
+  onCleanup(() => {
+    for (const type of USER_INPUT) window.removeEventListener(type, markMoved, true);
+  });
+
   // ---- Hero -------------------------------------------------------------------------
   const [heroItem, setHeroItem] = createSignal<MediaItem>();
   createEffect(() => {
-    if (heroItem()) return;
-    const first = rows().find((r) => !r.loading)?.items[0];
-    if (first) setHeroItem(first);
+    if (!pristine()) return;
+    const first = rows()[0];
+    // The first row still loading: wait for it instead of showing a row further down.
+    const item = first && !first.loading ? first.items[0] : undefined;
+    if (item) setHeroItem(item);
   });
+  // Details of the hero item may arrive later (prefetch while the tile has focus):
+  // re-read them whenever that query changes.
+  const [detailsVersion, setDetailsVersion] = createSignal(0);
+  onCleanup(
+    client.getQueryCache().subscribe((event) => {
+      const item = untrack(heroItem);
+      if (!item || event.type !== 'updated') return;
+      if (event.query.queryHash === hashKey(queryKeys.item(session, item.id))) {
+        setDetailsVersion((v) => v + 1);
+      }
+    }),
+  );
   const hero = createMemo<HeroData | undefined>(() => {
     const item = heroItem();
     if (!item) return undefined;
+    detailsVersion();
     return heroFromItem(
       session.api,
       item,
@@ -220,29 +258,35 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
   const listNode = (): FocusContainer | undefined =>
     manager.getById(HOME_ROWS_ID) as FocusContainer | undefined;
 
-  // Until the user moves (key or pointer), the start focus belongs on the first row,
-  // even if rows that load later (e.g. "Continue watching") appear above the one
-  // focused first, or focus enters the list on a later row.
-  let pristine = true;
-  const USER_INPUT = ['keydown', 'pointerdown', 'pointermove'] as const;
-  const markMoved = (): void => {
-    pristine = false;
+  /** Focus the first row (start focus, after Retry) unless the user moved or Home is covered. */
+  const focusFirstRow = (): void => {
+    setTimeout(() => {
+      if (!pristine() || !enabled()) return;
+      const list = listNode();
+      // Opened from the top bar: focus stays there until the user moves.
+      if (!list || (focusNav && !list.hasFocus)) return;
+      list.focusIndex(0, 'restore');
+    }, 0);
   };
-  for (const type of USER_INPUT) window.addEventListener(type, markMoved, true);
-  onCleanup(() => {
-    for (const type of USER_INPUT) window.removeEventListener(type, markMoved, true);
-  });
+  // The first row (or its skeleton) appeared, or it finished loading.
+  createEffect(
+    on(
+      () => {
+        const first = rows()[0];
+        return first ? `${first.key}:${String(first.loading)}` : '';
+      },
+      (state) => {
+        if (state) focusFirstRow();
+      },
+    ),
+  );
 
   let focusedKey: string | undefined;
   let focusedIndex = 0;
   const onFocusChange = (focus: RailListFocus): void => {
     focusedKey = focus.sectionKey;
     focusedIndex = focus.sectionIndex;
-    if (pristine && focus.sectionIndex !== 0) {
-      setTimeout(() => {
-        if (pristine && enabled()) listNode()?.focusIndex(0, 'restore');
-      }, 0);
-    }
+    if (pristine() && focus.sectionIndex !== 0) focusFirstRow();
   };
 
   // Rows above the focused one appeared/vanished: keep focus (and the view) on the same row.
@@ -250,7 +294,8 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
     on(
       rowKeys,
       (keys) => {
-        const target = pristine ? 0 : refocusRowIndex(keys, focusedKey, focusedIndex);
+        if (untrack(pristine)) return; // handled above
+        const target = refocusRowIndex(keys, focusedKey, focusedIndex);
         if (target < 0 || (target === focusedIndex && keys[target] === focusedKey)) return;
         setTimeout(() => {
           const list = listNode();
@@ -262,7 +307,8 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
   );
 
   onScreenDeactivate(() => {
-    prefetcher.cancel();
+    // Deferred: the page OK just opened subscribes to its prefetched data first and keeps it.
+    prefetcher.cancel({ defer: 300 });
   });
 
   const sections = createMemo<RailListSection[]>(() =>
@@ -314,8 +360,14 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
 
   const [menuItem, setMenuItem] = createSignal<MediaItem | null>(null);
   const retry = (): void => {
+    // Start over: the first row gets the focus (and the hero) once it is back.
+    setPristine(true);
+    setHeroItem(undefined);
     void client.invalidateQueries({ queryKey: session.key() });
     void client.refetchQueries({ queryKey: session.key(), type: 'active' });
+  };
+  const signInAgain = (): void => {
+    reauthenticate({ store: profiles.store, storage: platform.storage, router }, session.profile);
   };
 
   return (
@@ -362,7 +414,8 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
                 const item = focus.item as MediaItem | undefined;
                 if (!item) return;
                 setHeroItem(item);
-                prefetcher.focus(item);
+                const type = rowByKey(focus.sectionKey)?.type;
+                prefetcher.focus(type ? prefetchTargetFor(type, item) : undefined, item);
               }}
             />
           }
@@ -376,6 +429,11 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
               />
               <ButtonRow class="home__state-actions" align="center">
                 <Button id="home-retry" label={t('common.retry')} onSelect={retry} />
+                <Button
+                  label={t('recovery.signInAgain')}
+                  variant="secondary"
+                  onSelect={signInAgain}
+                />
                 <Button
                   label={t('home.switchProfile')}
                   icon={IconUser}

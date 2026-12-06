@@ -1,5 +1,6 @@
 import { createFocusable, createFocusGroup, type FocusReason } from '@cleanfin/focus';
 import { createSignal, Show, type JSX } from 'solid-js';
+import { IconUnlocked } from '../onboarding/insecure';
 import './profiles.css';
 
 export interface ProfileTileProps {
@@ -14,6 +15,11 @@ export interface ProfileTileProps {
   note?: string;
   /** Dim the artwork (signed-out profile). */
   dimmed?: boolean;
+  /**
+   * The server is reached over plain http: a small open lock before the
+   * detail line, `insecureLabel` as its accessible name.
+   */
+  insecureLabel?: string;
   /** Draw the artwork as an outlined placeholder circle (add tile). */
   outlined?: boolean;
   id?: string;
@@ -61,7 +67,7 @@ export function ProfileTile(props: ProfileTileProps): JSX.Element {
       classList={{ 'is-dimmed': props.dimmed === true, 'is-outlined': props.outlined === true }}
       style={{ width: `${String(props.size + 80)}px` }}
       role="button"
-      aria-label={props.detail ? `${props.name}, ${props.detail}` : props.name}
+      aria-label={[props.name, props.detail, props.insecureLabel].filter(Boolean).join(', ')}
       data-testid={props.testId}
     >
       <div class="pf-tile__frame" style={{ width: px(), height: px() }}>
@@ -76,6 +82,9 @@ export function ProfileTile(props: ProfileTileProps): JSX.Element {
         <Show when={props.note ?? props.detail}>
           {(line) => (
             <div class="pf-tile__detail cf-truncate" classList={{ 'is-note': !!props.note }}>
+              <Show when={!props.note && props.insecureLabel}>
+                <IconUnlocked size={22} class="pf-tile__insecure" title={props.insecureLabel} />
+              </Show>
               {line()}
             </div>
           )}

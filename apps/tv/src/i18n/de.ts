@@ -464,4 +464,17 @@ export const de: Translation = {
     today: 'Heute',
     yesterday: 'Gestern',
   },
+
+  // ---- Screens: recovery, loading and security states (appended block) ----
+  recovery: {
+    signInAgain: 'Erneut anmelden',
+    detailsFailed: 'Einige Details konnten nicht geladen werden.',
+    episodesFailed: 'Episoden konnten nicht geladen werden.',
+    noEpisodes: 'Keine Episoden verfügbar.',
+    reload: 'Neu laden',
+    unencrypted: 'Unverschlüsselt',
+    unencryptedHint: 'Unverschlüsselte Verbindung (http)',
+    quickConnectOtherUser: 'Dieser Code wurde von {name} bestätigt, nicht von {expected}.',
+    quickConnectOtherUserHint: 'Bestätige ihn als {expected} oder melde dich mit Passwort an.',
+  },
 };

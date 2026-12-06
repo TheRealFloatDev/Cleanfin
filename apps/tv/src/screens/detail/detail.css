@@ -238,6 +238,48 @@
   max-height: calc(var(--cf-type-callout-size) * var(--cf-type-callout-line) * 2);
 }
 
+/* Error / empty state in place of the episode rail (same height as the rail). */
+.episodes__state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  height: 298px; /* tile.landscapeHeight + tile.metaHeight */
+  padding-left: var(--cf-safe-area-x);
+}
+
+.episodes__state-message {
+  display: flex;
+  align-items: center;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  color: var(--cf-color-text-secondary);
+}
+
+.episodes__state-message > svg {
+  margin-right: 16px;
+  color: var(--cf-color-text-tertiary);
+}
+
+.episodes__state-action {
+  margin-top: 28px;
+}
+
+/* Inline error in the header (details failed, the list item is shown). */
+.detail-header__error {
+  display: flex;
+  align-items: center;
+  margin-top: 16px;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  color: var(--cf-color-text-secondary);
+}
+
+.detail-header__error > svg {
+  margin-right: 12px;
+  color: var(--cf-color-text-tertiary);
+}
+
 /* ---- Cast -------------------------------------------------------------------------- */
 
 .person-card {

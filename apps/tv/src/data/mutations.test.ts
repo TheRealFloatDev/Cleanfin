@@ -2,7 +2,14 @@ import type { MediaItem, UserData } from '@cleanfin/core';
 import { QueryClient } from '@tanstack/solid-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { episode, fakeSession, item, userData } from './fixtures';
-import { affects, createUserDataActions, mapCachedItems, type UserDataApi } from './mutations';
+import {
+  affects,
+  applyOverlay,
+  createUserDataActions,
+  mapCachedItems,
+  type UserDataApi,
+  type UserDataOverlay,
+} from './mutations';
 import { queryKeys } from './queries';
 
 const session = fakeSession();
@@ -20,6 +27,7 @@ function setup(api: Partial<UserDataApi> = {}) {
   const actions = createUserDataActions(client, session, {
     setFavorite: api.setFavorite ?? calls.setFavorite,
     setPlayed: api.setPlayed ?? calls.setPlayed,
+    getUserData: api.getUserData,
   });
   return { client, actions, calls };
 }
@@ -171,5 +179,138 @@ describe('createUserDataActions', () => {
       queryKeys.series(session, 'show'),
       queryKeys.item(session, 'show'),
     ]);
+  });
+
+  describe('overlapping toggles of one item', () => {
+    const favoriteOf = (client: QueryClient): boolean | undefined =>
+      client.getQueryData<MediaItem>(queryKeys.item(session, 'm1'))?.userData?.isFavorite;
+
+    function overlap(api: Partial<UserDataApi> = {}) {
+      const requests: ReturnType<typeof deferred<UserData>>[] = [];
+      const ctx = setup({
+        setFavorite: () => {
+          const next = deferred<UserData>();
+          requests.push(next);
+          return next.promise;
+        },
+        ...api,
+      });
+      clients.push(ctx.client);
+      const movie = item('m1', { userData: userData() });
+      ctx.client.setQueryData(queryKeys.item(session, 'm1'), movie);
+      return { ...ctx, movie, requests };
+    }
+
+    it('sends the requests one after the other', async () => {
+      const { client, actions, movie, requests } = overlap();
+      const first = actions.setFavorite(movie, true);
+      await flush();
+      const second = actions.setFavorite(
+        client.getQueryData<MediaItem>(queryKeys.item(session, 'm1')) ?? movie,
+        false,
+      );
+      await flush();
+      expect(favoriteOf(client)).toBe(false); // optimistic: the latest press
+      expect(requests).toHaveLength(1); // the second waits for the first
+      requests[0]?.resolve(userData({ isFavorite: true }));
+      await first;
+      expect(favoriteOf(client)).toBe(false); // still the pending guess, no flicker
+      expect(requests).toHaveLength(2);
+      requests[1]?.resolve(userData({ isFavorite: false }));
+      await second;
+      expect(favoriteOf(client)).toBe(false);
+    });
+
+    it('two failed toggles end in the server state, not an intermediate guess (offline)', async () => {
+      const { client, actions, movie, requests } = overlap();
+      const first = actions.setFavorite(movie, true).catch(() => 'failed');
+      await flush();
+      expect(favoriteOf(client)).toBe(true);
+      const current = client.getQueryData<MediaItem>(queryKeys.item(session, 'm1')) ?? movie;
+      const second = actions.setFavorite(current, false).catch(() => 'failed');
+      await flush();
+      expect(favoriteOf(client)).toBe(false);
+
+      requests[0]?.reject(new Error('offline'));
+      expect(await first).toBe('failed');
+      await flush();
+      requests[1]?.reject(new Error('offline'));
+      expect(await second).toBe('failed');
+      // Server unreachable: back to the state before the first press.
+      expect(favoriteOf(client)).toBe(false);
+    });
+
+    it('reconciles with the server after a failure', async () => {
+      const getUserData = vi.fn(() => Promise.resolve(userData({ isFavorite: true })));
+      const { client, actions, movie, requests } = overlap({ getUserData });
+      const done = actions.setFavorite(movie, true).catch(() => 'failed');
+      await flush();
+      requests[0]?.reject(new Error('timeout, but the server applied it'));
+      expect(await done).toBe('failed');
+      expect(getUserData).toHaveBeenCalledWith(session, 'm1');
+      expect(favoriteOf(client)).toBe(true);
+    });
+
+    it('a failed second toggle after a confirmed first one shows the confirmed state', async () => {
+      const getUserData = vi.fn(() => Promise.reject(new Error('offline')));
+      const { client, actions, movie, requests } = overlap({ getUserData });
+      const first = actions.setFavorite(movie, true);
+      await flush();
+      const second = actions.setFavorite(
+        { ...movie, userData: userData({ isFavorite: true }) },
+        false,
+      );
+      await flush();
+      requests[0]?.resolve(userData({ isFavorite: true }));
+      await first;
+      await flush();
+      requests[1]?.reject(new Error('offline'));
+      await expect(second).rejects.toThrow('offline');
+      expect(favoriteOf(client)).toBe(true);
+    });
+  });
+
+  describe('while the detail page shows its placeholder', () => {
+    it('does not cancel the first load of the details', async () => {
+      const { client, actions } = setup();
+      clients.push(client);
+      const load = deferred<MediaItem>();
+      const details = client.query({
+        queryKey: queryKeys.item(session, 'm'),
+        queryFn: () => load.promise,
+      });
+      await actions.setFavorite(item('m'), true);
+      load.resolve(item('m', { overview: 'Full details' }));
+      await expect(details).resolves.toMatchObject({ overview: 'Full details' });
+    });
+
+    it('keeps the optimistic state in an overlay the page applies', async () => {
+      const { client, actions, calls } = setup();
+      clients.push(client);
+      const server = deferred<UserData>();
+      calls.setFavorite.mockReturnValueOnce(server.promise);
+      const listItem = item('m', { userData: userData() });
+      const done = actions.setFavorite(listItem, true);
+      await flush();
+      const overlay = client.getQueryData<UserDataOverlay>(queryKeys.userDataOverlay(session, 'm'));
+      expect(overlay?.userData.isFavorite).toBe(true);
+      expect(applyOverlay(listItem, overlay)?.userData?.isFavorite).toBe(true);
+      // Details fetched after the change win over the overlay.
+      expect(applyOverlay(listItem, overlay, (overlay?.at ?? 0) + 1)).toBe(listItem);
+      server.resolve(userData({ isFavorite: true, playCount: 4 }));
+      await done;
+      expect(
+        client.getQueryData<UserDataOverlay>(queryKeys.userDataOverlay(session, 'm'))?.userData
+          .playCount,
+      ).toBe(4);
+    });
+
+    it('a failed change without server state clears the overlay', async () => {
+      const { client, actions, calls } = setup();
+      clients.push(client);
+      calls.setPlayed.mockReturnValueOnce(Promise.reject(new Error('offline')));
+      await expect(actions.setPlayed(item('m'), true)).rejects.toThrow('offline');
+      expect(client.getQueryData(queryKeys.userDataOverlay(session, 'm'))).toBeNull();
+    });
   });
 });

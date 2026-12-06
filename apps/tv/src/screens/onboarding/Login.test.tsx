@@ -169,6 +169,29 @@ describe('Quick Connect', () => {
     expect(topScreen(host)).toBe('onboarding');
   });
 
+  it('pauses polling while the app is in the background and resumes in front', async () => {
+    const setVisibility = (state: 'visible' | 'hidden'): void => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    const session = fakeSession('418302');
+    vi.mocked(startQuickConnect).mockResolvedValue(session);
+    const { host } = await openLogin();
+    const first = session.signal();
+    expect(first?.aborted).toBe(false);
+
+    setVisibility('hidden');
+    await settle();
+    expect(first?.aborted).toBe(true);
+
+    setVisibility('visible');
+    await settle();
+    expect(code(host)).toBe('418302');
+    expect(startQuickConnect).toHaveBeenCalledTimes(1);
+    expect(session.signal()).not.toBe(first);
+    expect(session.signal()?.aborted).toBe(false);
+  });
+
   it('goes straight to the password sign-in when Quick Connect is off', async () => {
     vi.mocked(isQuickConnectEnabled).mockResolvedValue(false);
     const { host } = await openLogin();
