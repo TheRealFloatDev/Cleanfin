@@ -78,8 +78,9 @@ createApiClient({ address, accessToken?, device: DeviceInfo, client: ClientInfo,
                   onUnauthorized?: (e: UnauthorizedError) => void }): ApiClient
 //   ApiClient: { address, accessToken, device, client, withAccessToken(t), authorizationHeader(),
 //                url(path, query?, { withToken? }), get/post/delete<T>(path, { query?, body?, signal?, timeoutMs? }) }
-//   url(…, { withToken: true }) appends `ApiKey=<token>` (not the legacy `api_key`, which Jellyfin
-//   10.11+ rejects on authenticated endpoints unless legacy authorization is enabled).
+//   url(…, { withToken: true }) appends `ApiKey=<token>`. Jellyfin 10.11 always accepts `ApiKey`;
+//   the legacy `api_key` only while `EnableLegacyAuthorization` is on (default on in 10.11, can be
+//   switched off), so core never sends `api_key`.
 //   onUnauthorized: called once per client instance on the first 401 of a request made with a token
 //   (token revoked/expired → e.g. go back to the login); instances from withAccessToken() inherit it.
 createUserSession(profile, { device, client, fetch?, timeoutMs?, onUnauthorized? }): UserSession
@@ -231,7 +232,7 @@ getPlaybackInfo(s, itemId, { deviceProfile, startSeconds?, audioStreamIndex?,
                              enableDirectPlay?, enableDirectStream?, enableTranscoding?,
                              allowVideoStreamCopy?, allowAudioStreamCopy? }): Promise<PlaybackPlan>
 //   PlaybackPlan { itemId, method: 'directPlay' | 'directStream' | 'transcode',
-//                  url (absolute, with api_key), protocol: 'http' | 'hls', container?, mediaSource,
+//                  url (absolute, with ApiKey), protocol: 'http' | 'hls', container?, mediaSource,
 //                  playSessionId?, transcodeReasons (informational), isVideoDirect, isAudioDirect
 //                  (boolean | undefined), audioStream?, subtitleStream?, subtitleBurnedIn,
 //                  burnInSubtitleIndexes, startSeconds,
@@ -242,6 +243,8 @@ reportPlaybackStart(s, state)
 reportPlaybackProgress(s, { ...state, positionSeconds, isPaused })   // every ~10 s and on changes
 reportPlaybackStopped(s, { itemId, mediaSourceId?, playSessionId?, positionSeconds, failed? })
 stopTranscoding(s, playSessionId)
+pingPlaybackSession(s, playSessionId)   // POST /Sessions/Playing/Ping – keeps a transcode alive
+                                        // (server kill timer: ~60 s HLS) before anything is reported
 ticksToSeconds(t); secondsToTicks(s); TICKS_PER_SECOND
 ```
 
@@ -333,10 +336,13 @@ pickNextEpisode(episodes /* server order, containing the current */, currentId, 
 nextUpStartSeconds(durationSeconds, segments, { secondsBeforeEnd? = 30, minOutroFraction? = 0.5 })
 //   start of the last Outro segment (ignored if it starts before 50 % of the duration),
 //   else duration - secondsBeforeEnd
-createNextUpCardTracker({ startSeconds, countdownSeconds? = 10, countdown: boolean }): NextUpCardTracker
+createNextUpCardTracker({ startSeconds, countdownSeconds? = 10, countdown: boolean,
+                          maxStepSeconds? = 3 }): NextUpCardTracker
 //   update(position) → { visible, remainingSeconds (undefined without countdown), due };
-//   countdown runs on playback time (pausing pauses it); dismiss() until the position goes back
-//   before startSeconds; setCountdown(enabled) restarts it
+//   countdown runs on continuous playback time (pausing pauses it); a position jump larger than
+//   maxStepSeconds (seek inside the credits) restarts it instead of consuming it – feed positions
+//   at least every maxStepSeconds; dismiss() until the position goes back before startSeconds;
+//   setCountdown(enabled) restarts it
 shouldAskStillWatching(autoStartedInARow, limit)   // limit > 0 && count >= limit
 ```
 
@@ -344,16 +350,35 @@ shouldAskStillWatching(autoStartedInARow, limit)   // limit > 0 && count >= limi
 
 ```ts
 type SubtitleMode = 'off' | 'always' | 'forcedOnly' | 'foreignAudio'
-TrackPreferences { audioLanguage?, subtitleLanguage?, subtitleMode, preferSdh? = false }
-selectAudioStream(source, prefs): MediaStream | undefined
+TrackPreferences { audioLanguage?, subtitleLanguage?, subtitleMode, preferSdh? = false,
+                   autoSelectBurnIn? = false }
+TrackSelectionOptions { capabilities?: AudioPlayability }   // AudioPlayability = Pick<MediaCapabilities, 'audio' | 'audioPassthrough'>
+selectAudioStream(source, prefs, options?: TrackSelectionOptions): MediaStream | undefined
 selectSubtitleStream(source, prefs, audioStream): MediaStream | undefined
-selectDefaultTracks(source, prefs): { audioStreamIndex: number | undefined, subtitleStreamIndex: number /* -1 = off */ }
+selectDefaultTracks(source, prefs, options?: TrackSelectionOptions): DefaultTracks
+//   DefaultTracks { audioStreamIndex: number | undefined, subtitleStreamIndex: number /* -1 = off */,
+//                   skippedSubtitleStreamIndex?: number }
+requiresBurnIn(stream): boolean                     // image subtitles, ASS/SSA (prediction; the plan decides)
+isAudioStreamPlayable(stream, caps): boolean        // codec in caps.audio or caps.audioPassthrough
 normalizeLanguage(code) /* de, de-DE, ger, deu → 'deu'; und → undefined */; sameLanguage(a, b)
 ```
 
 - Audio: tracks in the preferred language (server default among them, then
   default-flagged, then the first non-commentary one); otherwise the server's
   `defaultAudioStreamIndex`, the default flag, the first non-commentary track.
+  **With `options.capabilities`** (the controller always passes them):
+  commentary / audio description last, then tracks the device decodes or
+  passes through (e.g. AC3/EAC3 on webOS) before ones it cannot (DTS-HD,
+  TrueHD); among equally playable tracks **of the preferred language** the
+  better one wins (Atmos/DTS:X, then channels, then lossless), then the order
+  above. Without a language match there is no quality ranking (server default
+  / flags decide among playable tracks). An explicit choice
+  (`StartOptions.audioStreamIndex`, `selectAudioTrack`) always wins.
+- Burn-in (`autoSelectBurnIn`, default `false`): if the mode picks a subtitle
+  that must be burned in (`requiresBurnIn`), an equivalent text subtitle (same
+  language, same forced/full kind; SDH preference respected) is chosen
+  instead, else none, and `skippedSubtitleStreamIndex` names the skipped one.
+  `true` restores burning in automatically.
 - `always`: preferred subtitle language (plain before SDH unless `preferSdh`,
   then server default, then default flag; forced ones only if nothing else),
   else the server's `defaultSubtitleStreamIndex`, else a default-flagged one;
@@ -398,8 +423,13 @@ parseCueText(raw): CueSpan[]; parseTimestamp('01:02:03.456'): number | undefined
 Never throws: missing header, SRT-style `,` decimals and cue numbers, CRLF,
 BOM, `NOTE`/`STYLE`/`REGION` blocks, unclosed tags, broken blocks (skipped and
 counted) are tolerated. `<i>`, `<b>`, `<u>` become span flags; other tags
-(`<c>`, `<v>`, timestamps) and `{\an8}` leftovers are dropped; entities are
-decoded. Only the `line` setting is used: a percentage < 50 or a small
+(`<c.class>`, `<v Name>`, `<font …>`, timestamps `<00:01.500>`) and `{\an8}`
+leftovers are dropped; only real tags count (`<` + letter-initial name, or
+`</name>`, or a timestamp), so a literal `<` (`5 < 6 and 7 > 3`) stays text;
+entities are decoded. `activeAt` keeps unusually long cues (> 30 s and > 4×
+the median duration, e.g. a sign shown for the whole film) in a separate list,
+so one of them does not turn every lookup into a walk back to it; results are
+in start order. Only the `line` setting is used: a percentage < 50 or a small
 non-negative line number → `top`, else `bottom`. `activeAt` returns the same
 empty array instance when nothing is active (cheap change detection).
 
@@ -423,8 +453,20 @@ createPlayerController({
 `dolbyVisionMkvStrategy`), `stillWatchingAfterEpisodes? = 3` (0 = never),
 `nextUpCountdownSeconds? = 10`, `nextUp?: NextUpTiming`,
 `skip?: SkipOfferPolicy`, `resumeMinSeconds? = 10`, `resumeMaxFraction? = 0.9`,
-`startTimeoutMs? = 20000`, `progressIntervalMs? = 10000`,
-`scrub?: ScrubPolicy`, `trickplayWidth? = 320`, `skipSpecials? = false`.
+`progressIntervalMs? = 10000`, `scrub?: ScrubPolicy`, `trickplayWidth? = 320`,
+`skipSpecials? = false`, and the watchdog / recovery settings:
+
+| Setting                   | Default | Meaning                                                                                                                                        |
+| ------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `loadTimeoutMs`           | 30000   | Direct play / static file: no `loaded` within this long after `load()` → failed (next stage).                                                  |
+| `encodedLoadTimeoutMs`    | 60000   | Remux/transcode (e.g. 4K remux over HLS, slow first segment): no `loaded` within this long → reloaded once at the same stage, then next stage. |
+| `startTimeoutMs`          | 20000   | After `loaded`, while it should play: no position progress → failed (server-encoded: one reload first).                                        |
+| `stallTimeoutMs`          | 30000   | After progress: `buffering` this long without position progress or backend events → reload at the same position. `0` = off.                    |
+| `maxRecoveryAttempts`     | 3       | Reloads of the same stage for network errors / stalls before escalating.                                                                       |
+| `recoveryBackoffMs`       | 2000    | First reload immediately, then after 2 s, 4 s, … (max 15 s).                                                                                   |
+| `tracks.autoSelectBurnIn` | `false` | See Tracks: automatic choice never burns in a subtitle unless `true`.                                                                          |
+
+Backend `progress` events restart the load / start / stall timers.
 
 `PlayerController` is a `Subscribable<PlayerSnapshot>` (`get()`,
 `subscribe(listener)` without initial call; a new immutable snapshot on every
@@ -442,8 +484,8 @@ change, including every position update). Commands – all safe in every state
 | `skipSegment()`, `dismissSkip()`                                                                                       | Skip button. Skipping an outro that runs to the end with a next episode starts it.                                                                                                                           |
 | `playNext()`, `dismissNextUp()`, `confirmStillWatching()`                                                              | Next-up card / "still watching?".                                                                                                                                                                            |
 | `notifyUserActivity()`                                                                                                 | Counts as input for "still watching?" (all commands above do too).                                                                                                                                           |
-| `retry()`                                                                                                              | In `error`: restarts at the last position from the first fallback stage.                                                                                                                                     |
-| `suspend()`, `resume()`                                                                                                | App hidden / visible (platform visibility signal).                                                                                                                                                           |
+| `retry()`                                                                                                              | In `error`: restarts at the last position from the first fallback stage; if the item details never arrived (`getItem` failed), repeats the original `start()`.                                               |
+| `suspend()`, `resume()`                                                                                                | App hidden / visible (platform visibility signal). `suspend()` works in every active state, also while the item details are still loading; no-op in `idle`/`error`/`ended`/`suspended`/`stopped`.            |
 | `stop(): Promise<void>`                                                                                                | Ends everything; idempotent (same promise); resolves after the final reports. Terminal: the controller emits `status: 'stopped'` once and never changes again; create a new one for the next player session. |
 
 #### States
@@ -453,7 +495,9 @@ idle ─start→ loading ─loaded→ ready ─playing→ playing ⇄ paused
                 │                 (paused start: loading → paused)
                 │                 playing ─waiting→ buffering ─playing→ playing
                 │                 playing/paused ─seek→ seeking ─seeked / restarted stream plays→ playing/paused
-                │                 any stream error / start timeout → loading (next fallback stage, same position)
+                │                 network error / stall / slow server start / error after progress
+                │                   → loading + `recovery` (same stage, same position, backoff) → …
+                │                 other stream errors, exhausted reloads → loading (next fallback stage)
                 │                 track change needing a restart → loading → …
                 ├─ all stages fail / server refuses / request fails → error ─retry→ loading
                 │  playing ─ended→ ended ─(autoplay)→ loading (next episode)
@@ -466,8 +510,8 @@ idle ─start→ loading ─loaded→ ready ─playing→ playing ⇄ paused
 `status`, `item` (details once loaded), `plan` (method, `transcodeReasons`,
 `mediaSource` streams/codecs, `isVideoDirect`/`isAudioDirect` – for the stats
 overlay), `stage` (`'direct' | 'remux' | 'transcode'`), `attempts`
-(`{ stage, method, error?: { code, detail? } }[]`, one per stream load of the
-item), `seekMode` (`'native' | 'restart'`), `streamOffsetSeconds`,
+(`{ stage, method, error?: { code, detail?, reason?, httpStatus? } }[]`, one
+per stream load of the item, reloads included), `seekMode` (`'native' | 'restart'`), `streamOffsetSeconds`,
 `positionSeconds` (item time; the target while seeking), `durationSeconds`,
 `bufferedSeconds`, `playWhenReady`, `rate`, `seekTargetSeconds`, `scrub`
 (`ScrubState { positionSeconds, originSeconds, direction, stepSeconds, … }` →
@@ -480,24 +524,73 @@ next-up card covers an outro), `nextUp` (`{ episode, visible,
 countdownSeconds }` – `countdownSeconds` only while the countdown runs),
 `stillWatchingPrompt`, `trickplay` (`TrickplayInfo` of the playing media
 source), `error` (`{ code: 'playbackFailed' | 'notPlayable' |
-'requestFailed', message, cause? }`). Chapters are in `item.chapters`.
+'requestFailed', message, cause?, reason? }`). Chapters are in `item.chapters`.
+
+Optional fields (additive; may be absent on hand-made snapshots):
+
+- `recovery?: RecoveryState` – `{ attempt, maxAttempts, reason, retryAtMs }`
+  while the controller reconnects / reloads the same stage (`status:
+'loading'`): show "Reconnecting… (attempt 2 of 3)". `reason`:
+  `FailureReason` = `'network' | 'stall' | 'loadTimeout' | 'startTimeout' |
+'decode' | 'notSupported' | 'unknown'`. `retryAtMs` (clock ms) while
+  waiting for the backoff. Cleared once playback progresses again, on
+  escalation or a final error.
+- `skippedSubtitle?: SkippedSubtitleNotice` – `{ index, forced, reason:
+'burnIn' }`: the preferences would have switched on this subtitle, but it
+  would be burned in (video transcode) and has no text equivalent. The UI can
+  hint "Forced subtitles available"; `selectSubtitleTrack(index)` enables it.
+  Cleared by any subtitle selection.
+
+`PlaybackAttempt.error.reason` and `PlayerError.reason` carry the same
+`FailureReason` (a stall is reported with `code: 'network'`, a load timeout
+with `code: 'startTimeout'`, so the existing `code` values stay the same).
 
 #### Flows
 
 - **Start**: `getItem` (+ capabilities) → start position: `startSeconds`, else
   the resume position unless below `resumeMinSeconds` or beyond
   `resumeMaxFraction` of the duration, else 0 → default tracks
-  (`selectDefaultTracks` on the media source, overridable) → segments and the
-  next episode are fetched in the background → `getPlaybackInfo` (subtitle
-  index only for subtitles that must be burned in; text subtitles are always
-  requested as `-1` and rendered by the client) → `backend.load`.
-- **Fallback chain**: a backend `error` (at start or later) or no playback
-  progress within `startTimeoutMs` after loading (only while it should play)
-  moves on: `direct` → `remux` (`enableDirectPlay: false`) → `transcode`
-  (no direct stream, no video/audio stream copy). A stage is skipped when the
-  server returns the same URL as the failed one, or when the plan already was
-  a full transcode. The position is kept. `attempts` shows every stage; only
-  when nothing is left: `status: 'error'`.
+  (`selectDefaultTracks(source, prefs, { capabilities })`, overridable: audio
+  ranked by playability on this device, see Tracks; an automatic subtitle that
+  would be burned in is replaced by a text equivalent or skipped →
+  `skippedSubtitle`) → segments and the next episode are fetched in the
+  background → `getPlaybackInfo` (subtitle index only for subtitles that must
+  be burned in; text subtitles are always requested as `-1` and rendered by
+  the client) → `backend.load`.
+- **Direct play and the audio track**: a direct-play file plays its default
+  audio stream. If another track is selected (user choice or ranking), the
+  controller switches it in the backend right after `loaded`, before
+  `play()`. If that is impossible (`canSwitchAudioTracks` off, no
+  `setAudioTrack`, or the track's codec is not in
+  `capabilities.audio`/`audioPassthrough`), the item starts as a **remux**
+  with `AudioStreamIndex` instead of direct play; if the backend refuses or
+  later reports `audioTrackFailed`, the stream restarts as remux at the same
+  position.
+- **Errors, recovery and fallback**: every failure is classified
+  (`FailureReason`):
+  - `network` (backend `error` with `code: 'network'` or `transient: true`,
+    except `fatal`/HTTP 4xx other than 404/408/429) and `stall`: the **same
+    stage** is reloaded at the current position up to `maxRecoveryAttempts`
+    times (backoff `recoveryBackoffMs`; `snapshot.recovery` shows it). The
+    budget is refilled after 30 s of playback. When exhausted: next stage,
+    but **never into a video transcode** – then `status: 'error'` with
+    `reason`.
+  - `loadTimeout` / `startTimeout` on a server-encoded stream (slow first
+    segment): one reload of the same stage, then the next stage. On direct
+    play / static files: next stage at once.
+  - `decode` / `notSupported` / `unknown`: next stage at once (one reload
+    first if the stream had already played for a while).
+  - Watchdog phases: `load()` → `loaded` within `loadTimeoutMs` (direct /
+    static) or `encodedLoadTimeoutMs` (remux/transcode); `loaded` → position
+    progress within `startTimeoutMs` (only while it should play); afterwards
+    `buffering` without progress for `stallTimeoutMs`. Paused time does not
+    count; backend `progress` events restart the timers.
+  - Stages: `direct` → `remux` (`enableDirectPlay: false`) → `transcode` (no
+    direct stream, no video/audio stream copy). A stage is skipped when the
+    server returns the same URL as the failed one, or when the plan already
+    was a full transcode. The position is kept. `attempts` shows every load
+    (with `error.reason`/`httpStatus`); only when nothing is left:
+    `status: 'error'`.
 - **Seek**: `seekMode: 'native'` (direct play, static files, HLS – Jellyfin's
   HLS playlists span the whole item): `backend.seek(target - offset)`.
   `restart` (progressive transcode): new `getPlaybackInfo` with the target as
@@ -508,14 +601,21 @@ source), `error` (`{ code: 'playbackFailed' | 'notPlayable' |
   (key repeats within 600 ms form one hold; a direction change or pause
   restarts it). `scrubRelease()` seeks after 800 ms unless another step comes;
   `scrubCommit()` (OK) seeks now; `scrubCancel()` (Back) drops it.
-- **Audio change**: in the backend (`setAudioTrack`) when the plan is direct
-  play, `capabilities.canSwitchAudioTracks` and the backend agrees;
-  otherwise the stream restarts at the current position with
-  `AudioStreamIndex`.
+- **Audio change**: in the backend (`setAudioTrack(position, hint)`) when the
+  plan is direct play, `capabilities.canSwitchAudioTracks`, the target codec
+  is in `capabilities.audio`/`audioPassthrough` (otherwise silence/no
+  decoder: DTS, TrueHD on webOS without passthrough) and the backend agrees;
+  `position` comes from `getAudioTracks()` when the backend has it (matched
+  by order and language), else the embedded order. Otherwise the stream
+  restarts at the current position with `AudioStreamIndex`.
 - **Subtitle change**: text subtitles (in `plan.externalSubtitles`) are
   downloaded (WebVTT), parsed and shown via `activeCues` without a restart;
   subtitles that must be burned in (PGS/VobSub/ASS) restart the stream with
-  the index; leaving a burned-in subtitle restarts without it.
+  the index; leaving a burned-in subtitle restarts without it. In `restart`
+  seek mode the server cuts external subtitles at the stream start
+  (`/Subtitles/{i}/{startTicks}/Stream.vtt`, cue times relative to it): the
+  controller shifts them by that offset (`subtitleUrlOffsetSeconds(url)`) and
+  caches per offset.
 - **Track changes while a PlaybackInfo request is in flight** re-request with
   the new tracks.
 - **Ended**: `stopped` is reported with the duration as position (the server
@@ -524,16 +624,30 @@ source), `error` (`{ code: 'playbackFailed' | 'notPlayable' |
   `stillWatchingAfterEpisodes` episodes in a row were started automatically
   without user input: then `stillWatchingPrompt` is set (`confirmStillWatching()`
   continues). The next-up card appears at `nextUpStartSeconds` with a
-  countdown of `nextUpCountdownSeconds` playback seconds (no countdown when
-  autoplay is off or the question is due); at zero the next episode starts.
+  countdown of `nextUpCountdownSeconds` seconds of **continuous** playback (a
+  seek or position jump > 3 s restarts it; no countdown when autoplay is off
+  or the question is due); at zero the next episode starts. Whenever the
+  next episode replaces a finished one (countdown, `ended`, skip outro,
+  `playNext()` in the credits, `confirmStillWatching()`), the old item's
+  `stopped` carries the duration, so the server marks it played.
 - **Suspend/resume**: `suspend()` reports `stopped` (position saved on the
   server), stops the transcode and `backend.unload()`s; `resume()` restarts
-  the item at that position with the same tracks and play/pause intent.
+  the item at that position with the same tracks and play/pause intent. While
+  the item details are still loading, `suspend()` aborts and `resume()`
+  repeats the original `start()`.
+- **Retry**: `retry()` after a final error restarts at the last position
+  from the first fallback stage (recovery budget reset); if `getItem` failed,
+  it repeats the original `start()`.
 
 #### Reporting
 
 One reporting session per item: `reportPlaybackStart` at the first `playing`
-event; `reportPlaybackProgress` every `progressIntervalMs` while playing,
+event, or at the first `seeked` after a `playing` (backends may emit
+`playing` before `seeked`; either order works). Until then, server-encoded
+streams are kept alive with `POST /Sessions/Playing/Ping?playSessionId=`
+every `progressIntervalMs` (`PlayerApi.pingSession`, optional), so a paused
+or slow-starting transcode is not killed by the server (HLS jobs die after
+60 s without ping/progress). `reportPlaybackProgress` every `progressIntervalMs` while playing,
 paused or buffering, on pause/resume, after seeks, after track changes and
 after any stream restart (carrying the new `PlaySessionId` and method – no
 second `start`); `reportPlaybackStopped` when the item ends, on `stop()`,
@@ -557,14 +671,23 @@ interface VideoBackend {
   pause(): void;
   seek(seconds: number): void;          // backend timeline
   setRate(rate: number): void;
-  setAudioTrack?(position: number): boolean;
+  setAudioTrack?(position: number, hint?: AudioTrackHint): boolean;
+  getAudioTracks?(): readonly BackendAudioTrack[];   // optional, new
   readonly currentTime: number;          // backend timeline, seconds
   readonly duration: number;             // NaN if unknown
   subscribe(listener: (event: VideoBackendEvent) => void): () => void;
   destroy(): void;
 }
 VideoSource { url, kind: 'file' | 'hls', mimeType?, startSeconds }
+BackendAudioTrack { id: string, language?: string, label?: string, enabled: boolean }
+AudioTrackHint { language?: string, id?: string, streamIndex: number }
 ```
+
+Event order contract: after `play()` the backend may emit `playing` and
+`seeked` in either order. At the end of media, **no `paused` right before
+`ended`** (`<video>` fires `pause` then `ended`; the adapter should drop that
+`pause`). The controller tolerates a `paused` within the last ~1.5 s by
+waiting briefly for `ended`. Optional events may be omitted entirely.
 
 Commands are synchronous fire-and-forget; results arrive as events.
 
@@ -580,31 +703,69 @@ Commands are synchronous fire-and-forget; results arrive as events.
 - `unload()`: release decoder and network (remove `src`, `load()`), stay usable.
 - `play()`: start/resume; a rejected `video.play()` promise is reported as `paused`.
 - `pause()`, `seek(s)`, `setRate(r)`: as on `<video>`.
-- `setAudioTrack(position)`: optional; `position` is the 0-based index among
-  the source's embedded audio streams in stream order (= `video.audioTracks`
-  order). Enable that track, disable the others, return `true`; return `false`
-  when not possible (then the controller restarts the stream server-side).
+- `setAudioTrack(position, hint?)`: optional; `position` is the 0-based index
+  in `getAudioTracks()` when the backend implements it, else among the
+  source's embedded audio streams in stream order (= `video.audioTracks`
+  order). `hint` (language, id from `getAudioTracks`, Jellyfin stream index)
+  lets the adapter double-check. Enable that track, disable the others,
+  return `true`; return `false` when not possible (then the controller
+  restarts the stream server-side). If it fails only later, emit
+  `audioTrackFailed`.
+- `getAudioTracks()`: optional; the tracks the platform exposes
+  (`video.audioTracks`), in its order.
 - `destroy()`: release everything for good (called by `stop()`), idempotent.
 
 Events (`VideoBackendEvent`), always emitted asynchronously, positions in the
 backend timeline (seconds):
 
-| Event                                                                                    | When                                                                                                                                                                    |
-| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{ type: 'loaded', durationSeconds }`                                                    | Once per `load()`: metadata known, positioned at `startSeconds`, first frame decodable (`canplay`). `durationSeconds` may be `NaN`/`Infinity` (progressive transcodes). |
-| `{ type: 'playing' }`                                                                    | Playback (again) advancing: after `play()`, after buffering (`playing`).                                                                                                |
-| `{ type: 'paused' }`                                                                     | Paused (`pause`), by `pause()` or the platform. Not at the end.                                                                                                         |
-| `{ type: 'waiting' }`                                                                    | Stalled for data while not paused (`waiting`/`stalled`).                                                                                                                |
-| `{ type: 'seeked', positionSeconds }`                                                    | A `seek()` completed (`seeked`); one per seek (the last wins).                                                                                                          |
-| `{ type: 'timeupdate', positionSeconds, bufferedSeconds }`                               | `timeupdate` (≥ every ~500 ms while playing, and after seeks). `bufferedSeconds` = end of the buffered range containing the position (= position if none).              |
-| `{ type: 'ended' }`                                                                      | End of media (`ended`).                                                                                                                                                 |
-| `{ type: 'error', code: 'network' \| 'decode' \| 'notSupported' \| 'unknown', detail? }` | Fatal for the current source (`MediaError` 2/3/4, fatal hls.js errors after its own recovery). The controller then loads the next fallback stage or gives up.           |
+| Event                                                                                                                                         | When                                                                                                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ type: 'loaded', durationSeconds }`                                                                                                         | Once per `load()`: metadata known, positioned at `startSeconds`, first frame decodable (`canplay`). `durationSeconds` may be `NaN`/`Infinity` (progressive transcodes).                  |
+| `{ type: 'playing' }`                                                                                                                         | Playback (again) advancing: after `play()`, after buffering (`playing`).                                                                                                                 |
+| `{ type: 'paused' }`                                                                                                                          | Paused (`pause`), by `pause()` or the platform. Not at the end.                                                                                                                          |
+| `{ type: 'waiting' }`                                                                                                                         | Stalled for data while not paused (`waiting`/`stalled`).                                                                                                                                 |
+| `{ type: 'seeked', positionSeconds }`                                                                                                         | A `seek()` completed (`seeked`); one per seek (the last wins).                                                                                                                           |
+| `{ type: 'timeupdate', positionSeconds, bufferedSeconds }`                                                                                    | `timeupdate` (≥ every ~500 ms while playing, and after seeks). `bufferedSeconds` = end of the buffered range containing the position (= position if none).                               |
+| `{ type: 'ended' }`                                                                                                                           | End of media (`ended`).                                                                                                                                                                  |
+| `{ type: 'error', code: 'network' \| 'decode' \| 'notSupported' \| 'unknown', detail?, httpStatus?, fatal?, transient? }` (`VideoErrorEvent`) | Fatal for the current source (`MediaError` 2/3/4, fatal hls.js errors after its own recovery). The controller reloads (network) or loads the next fallback stage or gives up, see Flows. |
+| `{ type: 'progress', bufferedSeconds?, loadedBytes? }` (optional)                                                                             | Data arrives (`progress`, hls.js fragment loaded). Restarts the load / start / stall watchdogs.                                                                                          |
+| `{ type: 'audioTrackChanged', position }` (optional)                                                                                          | The platform confirmed a track switch.                                                                                                                                                   |
+| `{ type: 'audioTrackFailed', position, detail? }` (optional)                                                                                  | A switch accepted by `setAudioTrack` failed later (no sound / track vanished). The controller restarts the stream server-side with that track.                                           |
 
 `PlayerClock`/`systemClock`, `PlayerApi`/`createPlayerApi(session, { fetch? })`,
 `scrubStep(state, { direction, now, currentSeconds, durationSeconds?, policy? })`,
 `resumePositionSeconds(item, { minSeconds?, maxFraction? })`,
 `nextFallbackStage(stage, plan)`, `seekModeOf(plan)` and
 `usesServerEncoding(plan)` are exported for tests and custom UIs.
+
+#### Änderungen für Backend-Adapter (Player review fixes)
+
+All changes are **additive and optional**; an existing adapter keeps working
+unchanged and the controller tolerates every new field/event being absent.
+What an adapter should do to get the full benefit:
+
+1. **Suppress `paused` right before `ended`** (`<video>` fires `pause` then
+   `ended`). The controller tolerates it within the last ~1.5 s (it waits
+   briefly for `ended`), but a clean sequence avoids a short "paused" state.
+2. **`playing`/`seeked` order** is free: emit both as they happen.
+3. **Error details** (`VideoErrorEvent`): set `httpStatus` when known
+   (hls.js `response.code`, failed segment/playlist load), `transient: true`
+   for connection drops / timeouts the source may recover from, `fatal: true`
+   for errors no reload can fix (e.g. 401/403). Without them, `code:
+'network'` counts as transient.
+4. **`progress` event** (optional): emit on `progress` / hls.js `FRAG_LOADED`
+   so slow 4K remux starts and long buffering are not mistaken for a hang.
+5. **Audio tracks** (optional): implement `getAudioTracks()` from
+   `video.audioTracks`; `setAudioTrack(position, hint)` now receives a hint
+   (`language`, `id`, `streamIndex`); emit `audioTrackChanged` when the switch
+   is confirmed and `audioTrackFailed` when a switch accepted with `true`
+   fails later (the controller then remuxes with that track).
+6. Nothing else changed: `load`/`unload`/`play`/`pause`/`seek`/`setRate`/
+   `destroy`, the existing events and `VideoSource` are as before.
+
+UI-side additions in the snapshot (all optional): `recovery` (reconnect
+indicator), `skippedSubtitle` (hint that a forced/burn-in subtitle exists),
+`error.reason`, `attempts[].error.reason`/`httpStatus`.
 
 ### Errors
 

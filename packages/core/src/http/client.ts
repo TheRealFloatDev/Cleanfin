@@ -68,8 +68,9 @@ export interface ApiClient {
   /**
    * Absolute URL for `path` on this server. With `withToken`, appends
    * `ApiKey=<token>` for consumers that cannot send headers (`<video src>`,
-   * trickplay sprites). Not `api_key`: Jellyfin 10.11+ rejects that legacy
-   * parameter unless "legacy authorization" is enabled on the server.
+   * trickplay sprites). Jellyfin 10.11 always accepts `ApiKey`; the legacy
+   * `api_key` only while `EnableLegacyAuthorization` is on (the default in
+   * 10.11, but it can be switched off), so `ApiKey` is the safe choice.
    */
   url(path: string, query?: QueryParams, options?: { withToken?: boolean }): string;
   /** Performs a request and returns the parsed JSON body (`undefined` for empty bodies). */

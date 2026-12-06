@@ -195,6 +195,7 @@ export {
   reportPlaybackProgress,
   reportPlaybackStopped,
   stopTranscoding,
+  pingPlaybackSession,
   playbackStateFromPlan,
   type PlaybackState,
 } from './playback/reporting';
@@ -243,6 +244,11 @@ export {
   channelLabel,
   isForcedStream,
   isSdhStream,
+  isAudioStreamPlayable,
+  requiresBurnIn,
+  type AudioPlayability,
+  type DefaultTracks,
+  type TrackSelectionOptions,
   type SubtitleMode,
   type TrackLabelTexts,
   type TrackOption,
@@ -270,6 +276,9 @@ export {
 export { createPlayerApi, type PlayerApi } from './player/api';
 export {
   systemClock,
+  type AudioTrackHint,
+  type BackendAudioTrack,
+  type VideoErrorEvent,
   type PlayerClock,
   type VideoBackend,
   type VideoBackendEvent,
@@ -283,6 +292,9 @@ export {
   type ScrubState,
 } from './player/scrubber';
 export type {
+  FailureReason,
+  RecoveryState,
+  SkippedSubtitleNotice,
   FallbackStage,
   NextUpOffer,
   PlaybackAttempt,

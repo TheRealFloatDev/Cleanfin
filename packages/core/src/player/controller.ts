@@ -1,7 +1,8 @@
-import { isAbortError } from '../http/errors';
+import { HttpError, isAbortError, NetworkError } from '../http/errors';
 import type { MediaItem, MediaSource, MediaStream } from '../library/types';
 import type { MediaCapabilities } from '../playback/capabilities';
 import { buildDeviceProfile } from '../playback/device-profile';
+import { normalizeLanguage, sameLanguage } from '../playback/languages';
 import {
   createNextUpCardTracker,
   nextUpStartSeconds,
@@ -20,20 +21,29 @@ import {
   type MediaSegment,
   type SkipOfferTracker,
 } from '../playback/segments';
-import { listAudioTracks, listSubtitleTracks, selectDefaultTracks } from '../playback/tracks';
+import {
+  isAudioStreamPlayable,
+  isForcedStream,
+  listAudioTracks,
+  listSubtitleTracks,
+  requiresBurnIn,
+  selectDefaultTracks,
+} from '../playback/tracks';
 import { getTrickplayInfo } from '../playback/trickplay';
-import { createCueIndex, parseWebVtt, type CueIndex } from '../playback/webvtt';
+import { createCueIndex, parseWebVtt, type CueIndex, type SubtitleCue } from '../playback/webvtt';
 import { Emitter } from '../util/subscribable';
-import { secondsToTicks } from '../util/ticks';
+import { secondsToTicks, ticksToSeconds } from '../util/ticks';
 import { createPlayerApi, type PlayerApi } from './api';
 import {
   systemClock,
   type VideoBackendEvent,
   type VideoErrorCode,
+  type VideoErrorEvent,
   type VideoSource,
 } from './backend';
 import { scrubStep } from './scrubber';
 import type {
+  FailureReason,
   FallbackStage,
   PlayerController,
   PlayerControllerDeps,
@@ -64,6 +74,13 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   ts: 'video/mp2t',
   mpegts: 'video/mp2t',
 };
+
+/** The recovery budget of a stage is refilled once playback got this far past the failure. */
+const RECOVERY_RESET_SECONDS = 30;
+/** A `paused` this close to the end (while playback is wanted) is the `pause` before `ended`. */
+const END_PAUSE_WINDOW_SECONDS = 1.5;
+const END_PAUSE_GRACE_MS = 1500;
+const MAX_BACKOFF_MS = 15_000;
 
 /** Whether `url` is a static file (seekable in the backend). */
 function isStaticUrl(url: string): boolean {
@@ -120,11 +137,45 @@ function withStartTicks(url: string, seconds: number): string {
   return `${url}${url.includes('?') ? '&' : '?'}StartTimeTicks=${secondsToTicks(seconds)}`;
 }
 
-/** Subtitles the server cannot deliver as text (burned in). */
-function predictsBurnIn(stream: MediaStream | undefined): boolean {
-  if (!stream) return false;
-  const codec = stream.codec?.toLowerCase();
-  return stream.isTextSubtitle === false || codec === 'ass' || codec === 'ssa';
+/**
+ * Item time at which the cues of a subtitle URL start. Jellyfin shifts the
+ * cues of progressive transcodes (`…/Subtitles/{index}/{startTicks}/Stream.vtt`
+ * with `startTicks > 0`) to the stream start and drops earlier ones.
+ */
+export function subtitleUrlOffsetSeconds(url: string): number {
+  const match = /\/Subtitles\/\d+\/(\d+)\/Stream\.[a-z0-9]+/i.exec(url);
+  const ticks = match ? Number(match[1]) : 0;
+  return Number.isFinite(ticks) && ticks > 0 ? ticksToSeconds(ticks) : 0;
+}
+
+function shiftCues(cues: readonly SubtitleCue[], offset: number): readonly SubtitleCue[] {
+  if (offset === 0) return cues;
+  return cues.map((c) => ({
+    ...c,
+    startSeconds: c.startSeconds + offset,
+    endSeconds: c.endSeconds + offset,
+  }));
+}
+
+/** Embedded audio streams in stream order (= the order of `video.audioTracks`). */
+function embeddedAudio(source: Pick<MediaSource, 'streams'>): MediaStream[] {
+  return source.streams.filter((s) => s.type === 'audio' && !s.isExternal);
+}
+
+/** The audio track a `<video>` element starts with: the first default-flagged one, else the first. */
+function containerDefaultAudio(source: Pick<MediaSource, 'streams'>): MediaStream | undefined {
+  const embedded = embeddedAudio(source);
+  return embedded.find((s) => s.isDefault) ?? embedded[0];
+}
+
+/** Request failures that are worth retrying while reconnecting (network, timeouts, 5xx). */
+function isTransientRequestError(error: unknown): boolean {
+  if (error instanceof PlaybackError) return false;
+  if (error instanceof NetworkError) return true;
+  if (error instanceof HttpError) {
+    return error.status >= 500 || error.status === 408 || error.status === 429;
+  }
+  return error instanceof TypeError; // fetch() network failure
 }
 
 interface StreamState {
@@ -141,6 +192,8 @@ interface StreamState {
   seeking: number | undefined;
   /** Progress must be reported once this stream plays (after a restart). */
   reportOnPlay: boolean;
+  /** The backend reported `playing` for this stream (possibly while a seek was in flight). */
+  playingSeen: boolean;
 }
 
 interface LoadRequest {
@@ -149,6 +202,42 @@ interface LoadRequest {
   readonly status: PlayerStatus;
   /** URL of a failed attempt: an identical plan skips to the next stage. */
   readonly failedUrl?: string | undefined;
+  /** A reload of the same stage after a transient failure (request errors count as further failures). */
+  readonly recovering?: boolean | undefined;
+}
+
+/** A classified stream failure. */
+interface Failure {
+  readonly code: VideoErrorCode | 'startTimeout';
+  readonly reason: FailureReason;
+  readonly detail?: string | undefined;
+  readonly httpStatus?: number | undefined;
+  /** Retrying the same source cannot help. */
+  readonly fatal?: boolean | undefined;
+}
+
+interface FailureContext {
+  readonly stage: FallbackStage;
+  readonly plan: PlaybackPlan | undefined;
+  readonly position: number;
+  /** Playback had progressed on the failed stream. */
+  readonly progressed: boolean;
+  readonly failedUrl: string | undefined;
+}
+
+/** Classifies a backend `error` (works with only `code`; uses the optional fields when present). */
+function classifyError(event: VideoErrorEvent): Failure {
+  const status = event.httpStatus;
+  const clientError =
+    status !== undefined && status >= 400 && status < 500 && ![404, 408, 429].includes(status);
+  const network = event.transient === true || event.code === 'network';
+  return {
+    code: event.code,
+    reason: network ? 'network' : event.code,
+    detail: event.detail,
+    httpStatus: status,
+    fatal: event.fatal === true || (network && clientError && event.transient !== true),
+  };
 }
 
 const INITIAL: PlayerSnapshot = {
@@ -178,6 +267,8 @@ const INITIAL: PlayerSnapshot = {
   stillWatchingPrompt: false,
   trickplay: undefined,
   error: undefined,
+  recovery: undefined,
+  skippedSubtitle: undefined,
 };
 
 /**
@@ -216,27 +307,32 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
   let autoStartedInARow = 0;
   /** Track choices made before the item details arrived. */
   let selectionOverride: { audio?: number; subtitle?: number } = {};
-  let suspendedState:
-    | {
-        item: MediaItem;
-        position: number;
-        playWhenReady: boolean;
-        audio: number | undefined;
-        subtitle: number;
-      }
-    | undefined;
+  /** The arguments of the last start (for `retry()`/`suspend()` before the details arrived). */
+  let lastStart: { target: MediaItem | string; options: StartOptions } | undefined;
+  let suspendedState: { target: MediaItem | string; options: StartOptions } | undefined;
+  /** A subtitle the preferences wanted but that was skipped to avoid burn-in. */
+  let autoBurnInCandidate: number | undefined;
 
   // Stream: one per load (stage, restart for seek/track change).
   let loadGen = 0;
   let loadAbort = new AbortController();
   let stream: StreamState | undefined;
   let pendingSeek: number | undefined;
+  /** Load watchdog (until `loaded`) or start watchdog (until progress). */
   let watchdog: unknown;
+  let stallTimer: unknown;
+  let pingTimer: unknown;
+  let recoveryTimer: unknown;
+  let endPauseTimer: unknown;
+  /** Reloads used at `stage`; refilled after playing `RECOVERY_RESET_SECONDS` past `anchor`. */
+  let recoveryBudget: { stage: FallbackStage; count: number; anchor: number } | undefined;
 
   // Subtitles rendered by the client.
   let subtitleGen = 0;
   let cueIndex: CueIndex | undefined;
   let cueIndexFor = -1;
+  /** Cache key of `cueIndex`: subtitle index + time offset of its URL. */
+  let cueKey: string | undefined;
 
   // Scrubbing.
   let scrubTimer: unknown;
@@ -311,6 +407,39 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     }, settings().progressIntervalMs ?? 10_000);
   };
 
+  const cancelPing = (): void => {
+    cancelTimer(pingTimer);
+    pingTimer = undefined;
+  };
+
+  /**
+   * Before the first `start` report nothing tells the server that a loaded
+   * (e.g. paused) transcode is still wanted: ping it so its kill timer
+   * (~60 s for HLS) does not end it. Stops once reporting starts.
+   */
+  const schedulePing = (current: StreamState): void => {
+    cancelPing();
+    const id = current.plan.playSessionId;
+    if (!id || !api.pingSession || reporting.started || !usesServerEncoding(current.plan)) return;
+    pingTimer = clock.setTimeout(() => {
+      pingTimer = undefined;
+      if (stream !== current || reporting.started || isDisposed()) return;
+      enqueue('ping', () => api.pingSession?.(id) ?? Promise.resolve());
+      schedulePing(current);
+    }, settings().progressIntervalMs ?? 10_000);
+  };
+
+  /** First `playing` of the item (directly or after a seek in flight): `start` report. */
+  const startReporting = (current: StreamState): void => {
+    if (reporting.started) return;
+    reporting = { started: true, plan: current.plan, lastPaused: false };
+    current.reportOnPlay = false;
+    cancelPing();
+    const state = reportState();
+    enqueue('start report', () => api.reportStart(state));
+    scheduleProgress();
+  };
+
   const stopEncoding = (plan: PlaybackPlan | undefined): void => {
     const id = plan?.playSessionId;
     if (!id || !encodingSessions.has(id)) return;
@@ -337,13 +466,24 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     }
   };
 
-  /** Drops the current stream (no reports). */
+  const cancelStall = (): void => {
+    cancelTimer(stallTimer);
+    stallTimer = undefined;
+  };
+
+  /** Drops the current stream (no reports) and every stream timer. */
   const dropStream = (): void => {
     loadGen++;
     loadAbort.abort();
     loadAbort = new AbortController();
     cancelTimer(watchdog);
     watchdog = undefined;
+    cancelStall();
+    cancelPing();
+    cancelTimer(recoveryTimer);
+    recoveryTimer = undefined;
+    cancelTimer(endPauseTimer);
+    endPauseTimer = undefined;
     stream = undefined;
     pendingSeek = undefined;
   };
@@ -355,6 +495,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     itemAbort.abort();
     itemAbort = new AbortController();
     dropStream();
+    recoveryBudget = undefined;
     subtitleGen++;
     cancelTimer(scrubTimer);
     scrubTimer = undefined;
@@ -367,15 +508,57 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     autoStartedInARow = 0;
   };
 
-  const armWatchdog = (gen: number): void => {
+  // ------------------------------------------------------------ watchdogs
+
+  /** Phase 1: `load()` → `loaded`. Longer for server-encoded streams (first segment). */
+  const armLoadWatchdog = (current: StreamState): void => {
     cancelTimer(watchdog);
-    watchdog = undefined;
+    const config = settings();
+    const ms = usesServerEncoding(current.plan)
+      ? (config.encodedLoadTimeoutMs ?? 60_000)
+      : (config.loadTimeoutMs ?? 30_000);
     watchdog = clock.setTimeout(() => {
       watchdog = undefined;
-      if (stream?.gen === gen && !stream.progressed && snapshot.playWhenReady) {
-        streamFailed('startTimeout', 'No playback progress after loading');
+      if (stream === current && !current.loaded) {
+        streamFailed(current, {
+          code: 'startTimeout',
+          reason: 'loadTimeout',
+          detail: `Not loaded within ${Math.round(ms / 1000)} s`,
+        });
+      }
+    }, ms);
+  };
+
+  /** Phase 2: `loaded` + `play()` → playback progress (only while it should play). */
+  const armStartWatchdog = (current: StreamState): void => {
+    cancelTimer(watchdog);
+    watchdog = clock.setTimeout(() => {
+      watchdog = undefined;
+      if (stream === current && !current.progressed && snapshot.playWhenReady) {
+        streamFailed(current, {
+          code: 'startTimeout',
+          reason: 'startTimeout',
+          detail: 'No playback progress after loading',
+        });
       }
     }, settings().startTimeoutMs ?? 20_000);
+  };
+
+  /** After progress: buffering without progress or backend events for too long → reload. */
+  const armStallWatchdog = (current: StreamState): void => {
+    cancelStall();
+    const ms = settings().stallTimeoutMs ?? 30_000;
+    if (!(ms > 0)) return;
+    stallTimer = clock.setTimeout(() => {
+      stallTimer = undefined;
+      if (stream === current && snapshot.status === 'buffering' && snapshot.playWhenReady) {
+        streamFailed(current, {
+          code: 'network',
+          reason: 'stall',
+          detail: `Buffering for ${Math.round(ms / 1000)} s without progress`,
+        });
+      }
+    }, ms);
   };
 
   // ------------------------------------------------------------ position
@@ -438,7 +621,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       skipOffer: nextUp?.visible && skipOffer?.segment.type === 'Outro' ? undefined : skipOffer,
       nextUp,
     });
-    if (due) startNextEpisode(true);
+    if (due) startNextEpisode(true, true);
   };
 
   // ------------------------------------------------------------ subtitles
@@ -447,7 +630,10 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     const plan = stream?.plan;
     const external = plan?.externalSubtitles.find((s) => s.index === index);
     if (!external) return;
-    if (cueIndex && cueIndexFor === index) {
+    // Cues of progressive transcodes start at the stream offset: cache per offset.
+    const offset = subtitleUrlOffsetSeconds(external.url);
+    const key = `${index}@${offset}`;
+    if (cueIndex && cueIndexFor === index && cueKey === key) {
       set({
         subtitle: { index, status: 'ready' },
         activeCues: updateCues(snapshot.positionSeconds),
@@ -458,12 +644,14 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     const session = itemSession;
     cueIndex = undefined;
     cueIndexFor = -1;
+    cueKey = undefined;
     set({ subtitle: { index, status: 'loading' }, activeCues: [] });
     api.fetchText(external.url, itemAbort.signal).then(
       (text) => {
         if (disposed || gen !== subtitleGen || session !== itemSession) return;
-        cueIndex = createCueIndex(parseWebVtt(text).cues);
+        cueIndex = createCueIndex(shiftCues(parseWebVtt(text).cues, offset));
         cueIndexFor = index;
+        cueKey = key;
         set({ subtitle: { index, status: 'ready' } });
         set({ activeCues: updateCues(snapshot.positionSeconds) });
       },
@@ -492,14 +680,97 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     }
   };
 
+  // ------------------------------------------------------------ audio (direct play)
+
+  const canSwitchNatively = (): boolean =>
+    capabilities?.canSwitchAudioTracks === true && typeof backend.setAudioTrack === 'function';
+
+  /**
+   * Position of `target` in the backend's audio track list: from
+   * `getAudioTracks()` (position checked by language, else the n-th track of
+   * that language) when available, else its position among the embedded
+   * audio streams.
+   */
+  const backendAudioPosition = (
+    plan: PlaybackPlan,
+    target: MediaStream,
+  ): { position: number; id?: string; enabled?: boolean } | undefined => {
+    const embedded = embeddedAudio(plan.mediaSource);
+    const position = embedded.indexOf(target);
+    if (position < 0) return undefined;
+    const list = backend.getAudioTracks?.() ?? [];
+    if (list.length === 0) return { position };
+    const language = normalizeLanguage(target.language);
+    const fits = (trackLanguage: string | undefined): boolean =>
+      language === undefined ||
+      normalizeLanguage(trackLanguage) === undefined ||
+      sameLanguage(trackLanguage, language);
+    const atPosition = list[position];
+    if (list.length === embedded.length && atPosition && fits(atPosition.language)) {
+      return { position, id: atPosition.id, enabled: atPosition.enabled };
+    }
+    if (language !== undefined) {
+      const sameStreams = embedded.filter((s) => sameLanguage(s.language, language));
+      const nth = sameStreams.indexOf(target);
+      const positions = list
+        .map((t, i) => (sameLanguage(t.language, language) ? i : -1))
+        .filter((i) => i >= 0);
+      const mapped = positions[nth];
+      const track = mapped === undefined ? undefined : list[mapped];
+      if (positions.length === sameStreams.length && mapped !== undefined && track) {
+        return { position: mapped, id: track.id, enabled: track.enabled };
+      }
+    }
+    return undefined;
+  };
+
+  /** Switches the audio track of a direct-played file in the backend; `false` if not possible. */
+  const switchNativeAudio = (current: StreamState, target: MediaStream): boolean => {
+    if (!canSwitchNatively() || !capabilities) return false;
+    // Only codecs the TV decodes or passes through (no DTS/TrueHD on webOS 6).
+    if (!isAudioStreamPlayable(target, capabilities)) return false;
+    const mapped = backendAudioPosition(current.plan, target);
+    if (!mapped) return false;
+    return (
+      backend.setAudioTrack?.(mapped.position, {
+        language: normalizeLanguage(target.language),
+        id: mapped.id,
+        streamIndex: target.index,
+      }) === true
+    );
+  };
+
+  /**
+   * After `loaded` of a direct-played file: the element plays the container's
+   * default track, so select the chosen one. `false` when that is needed but
+   * not possible.
+   */
+  const applyInitialAudio = (current: StreamState): boolean => {
+    if (current.plan.method !== 'directPlay' || selection.audio === undefined) return true;
+    const target = embeddedAudio(current.plan.mediaSource).find((s) => s.index === selection.audio);
+    if (!target) return true;
+    const mapped = canSwitchNatively() ? backendAudioPosition(current.plan, target) : undefined;
+    const active =
+      mapped?.enabled ?? containerDefaultAudio(current.plan.mediaSource)?.index === target.index;
+    if (active) return true;
+    return switchNativeAudio(current, target);
+  };
+
   // ------------------------------------------------------------ stream loading
 
   const fail = (error: PlayerError): void => {
     const position = snapshot.positionSeconds;
     finishReporting({ failed: true, positionSeconds: position });
     dropStream();
+    recoveryBudget = undefined;
     backend.unload();
-    set({ status: 'error', error, seekTargetSeconds: undefined, scrub: undefined });
+    set({
+      status: 'error',
+      error,
+      seekTargetSeconds: undefined,
+      scrub: undefined,
+      recovery: undefined,
+    });
   };
 
   const failFromException = (error: unknown): void => {
@@ -510,6 +781,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         code: 'requestFailed',
         message: error instanceof Error ? error.message : String(error),
         cause: error,
+        ...(isTransientRequestError(error) ? { reason: 'network' as const } : {}),
       });
     }
   };
@@ -529,9 +801,25 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     const signal = loadAbort.signal;
     const position = queuedSeek ?? request.positionSeconds;
     const wanted = { audio: selection.audio, subtitle: selection.subtitle };
+
+    const source = item.mediaSources.find((s) => s.id === mediaSourceId) ?? item.mediaSources[0];
+    // Direct play starts with the container's default audio track. If another
+    // one is wanted and the backend cannot switch, do not try direct play.
+    let stage = request.stage;
+    if (
+      stage === 'direct' &&
+      source &&
+      selection.audio !== undefined &&
+      containerDefaultAudio(source)?.index !== selection.audio &&
+      embeddedAudio(source).some((s) => s.index === selection.audio) &&
+      !canSwitchNatively()
+    ) {
+      stage = 'remux';
+    }
+
     set({
       status: request.status,
-      stage: request.stage,
+      stage,
       positionSeconds: position,
       seekTargetSeconds: request.status === 'seeking' ? position : undefined,
       bufferedSeconds: position,
@@ -544,10 +832,6 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         ? { maxStreamingBitrate: config.maxStreamingBitrate }
         : {}),
     });
-    const source = item.mediaSources.find((s) => s.id === mediaSourceId) ?? item.mediaSources[0];
-    const selected = source?.streams.find(
-      (s) => s.type === 'subtitle' && s.index === selection.subtitle,
-    );
     const request0 = (burnIn: boolean): Promise<PlaybackPlan> =>
       api.getPlaybackInfo(item.id, {
         deviceProfile,
@@ -556,13 +840,16 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         audioStreamIndex: selection.audio,
         subtitleStreamIndex: burnIn ? selection.subtitle : -1,
         maxStreamingBitrate: config.maxStreamingBitrate,
-        ...STAGE_OPTIONS[request.stage],
+        ...STAGE_OPTIONS[stage],
         signal,
       });
 
     let plan: PlaybackPlan;
     try {
-      const burnIn = selection.subtitle >= 0 && predictsBurnIn(selected);
+      const selected = source?.streams.find(
+        (s) => s.type === 'subtitle' && s.index === selection.subtitle,
+      );
+      const burnIn = selection.subtitle >= 0 && requiresBurnIn(selected);
       plan = await request0(burnIn);
       if (gen !== loadGen || isDisposed()) return;
       // The server burns in a subtitle we expected as text: ask again with it.
@@ -575,8 +862,42 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         plan = await request0(true);
         if (gen !== loadGen || isDisposed()) return;
       }
+      // A subtitle skipped to avoid burn-in costs nothing when the video is
+      // transcoded anyway: switch it on after all.
+      const candidate = autoBurnInCandidate;
+      if (
+        candidate !== undefined &&
+        selection.subtitle < 0 &&
+        plan.isVideoDirect === false &&
+        plan.burnInSubtitleIndexes.includes(candidate)
+      ) {
+        autoBurnInCandidate = undefined;
+        selection.subtitle = candidate;
+        wanted.subtitle = candidate;
+        set({ skippedSubtitle: undefined });
+        plan = await request0(true);
+        if (gen !== loadGen || isDisposed()) return;
+      }
     } catch (error) {
       if (gen !== loadGen || isDisposed() || isAbortError(error)) return;
+      if (request.recovering === true && isTransientRequestError(error)) {
+        // Still unreachable while reconnecting: counts as another failure.
+        handleFailure(
+          {
+            stage,
+            plan: undefined,
+            position,
+            progressed: true,
+            failedUrl: undefined,
+          },
+          {
+            code: 'network',
+            reason: 'network',
+            detail: error instanceof Error ? error.message : String(error),
+          },
+        );
+        return;
+      }
       failFromException(error);
       return;
     }
@@ -590,7 +911,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
 
     if (request.failedUrl !== undefined && plan.url === request.failedUrl) {
       // Same stream as the one that failed: no point in loading it again.
-      const next = nextFallbackStage(request.stage, plan);
+      const next = nextFallbackStage(stage, plan);
       if (next) {
         await loadStream({ ...request, stage: next });
       } else {
@@ -601,10 +922,10 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
 
     const seekMode = seekModeOf(plan);
     const offset = seekMode === 'native' ? 0 : plan.startSeconds;
-    stream = {
+    const current: StreamState = {
       gen,
       plan,
-      stage: request.stage,
+      stage,
       offset,
       seekMode,
       loaded: false,
@@ -612,14 +933,16 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       firstPosition: undefined,
       seeking: undefined,
       reportOnPlay: reporting.started,
+      playingSeen: false,
     };
+    stream = current;
     if (usesServerEncoding(plan) && plan.playSessionId) encodingSessions.add(plan.playSessionId);
     if (selection.audio === undefined && plan.audioStream) selection.audio = plan.audioStream.index;
 
     set({
       plan,
-      stage: request.stage,
-      attempts: [...snapshot.attempts, { stage: request.stage, method: plan.method }],
+      stage,
+      attempts: [...snapshot.attempts, { stage, method: plan.method }],
       seekMode,
       streamOffsetSeconds: offset,
       durationSeconds:
@@ -636,6 +959,9 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         config.trickplayWidth ?? 320,
       ),
       error: undefined,
+      ...(request.recovering === true && snapshot.recovery
+        ? { recovery: { ...snapshot.recovery, retryAtMs: undefined } }
+        : {}),
     });
     syncSubtitle(plan);
 
@@ -648,36 +974,140 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       startSeconds: seekMode === 'native' ? plan.startSeconds : 0,
     };
     backend.load(videoSource);
-    armWatchdog(gen);
+    armLoadWatchdog(current);
+    schedulePing(current);
   };
 
-  const streamFailed = (code: VideoErrorCode | 'startTimeout', detail?: string): void => {
-    const current = stream;
-    if (!current) return;
+  /** Reloads `stage` at `position` after a transient failure, with backoff. */
+  const scheduleRecovery = (
+    stage: FallbackStage,
+    position: number,
+    reason: FailureReason,
+    attempt: number,
+    maxAttempts: number,
+  ): void => {
+    const previous = stream;
+    dropStream();
+    if (previous) stopEncoding(previous.plan);
+    backend.unload();
+    const base = settings().recoveryBackoffMs ?? 2000;
+    const delay = attempt <= 1 ? 0 : Math.min(MAX_BACKOFF_MS, base * 2 ** (attempt - 2));
+    const request: LoadRequest = {
+      stage,
+      positionSeconds: position,
+      status: 'loading',
+      recovering: true,
+    };
+    log(`reconnecting (${reason}) at stage ${stage}, attempt ${attempt}/${maxAttempts}`);
+    set({
+      status: 'loading',
+      positionSeconds: position,
+      seekTargetSeconds: undefined,
+      recovery: {
+        attempt,
+        maxAttempts,
+        reason,
+        retryAtMs: delay > 0 ? clock.now() + delay : undefined,
+      },
+    });
+    if (delay === 0) {
+      void loadStream(request);
+      return;
+    }
+    recoveryTimer = clock.setTimeout(() => {
+      recoveryTimer = undefined;
+      void loadStream(request);
+    }, delay);
+  };
+
+  /** How many reloads of the same stage a failure gets before escalating. */
+  const recoveryAllowance = (context: FailureContext, failure: Failure): number => {
+    if (failure.fatal === true) return 0;
+    const max = Math.max(0, settings().maxRecoveryAttempts ?? 3);
+    switch (failure.reason) {
+      case 'network':
+      case 'stall':
+        return max;
+      case 'loadTimeout':
+      case 'startTimeout':
+        // A slow first segment of a remux/transcode: one more try before escalating.
+        return context.plan && usesServerEncoding(context.plan) ? Math.min(1, max) : 0;
+      default:
+        // decode / notSupported / unknown: at the start the stage does not
+        // work (next stage now); after playback had run, try once more.
+        return context.progressed ? Math.min(1, max) : 0;
+    }
+  };
+
+  /** Decides between reloading the same stage, the next stage, or giving up. */
+  const handleFailure = (context: FailureContext, failure: Failure): void => {
+    const budget = recoveryBudget?.stage === context.stage ? recoveryBudget : undefined;
+    const used = budget?.count ?? 0;
+    const allowance = recoveryAllowance(context, failure);
+    if (used < allowance) {
+      recoveryBudget = { stage: context.stage, count: used + 1, anchor: context.position };
+      scheduleRecovery(context.stage, context.position, failure.reason, used + 1, allowance);
+      return;
+    }
+    recoveryBudget = undefined;
+    const next = nextFallbackStage(context.stage, context.plan);
+    const networkCause = failure.reason === 'network' || failure.reason === 'stall';
+    if (!next || (networkCause && next === 'transcode')) {
+      // Never re-encode the video because of a network problem.
+      fail({
+        code: 'playbackFailed',
+        message: `Playback failed (${failure.code}${failure.detail ? `: ${failure.detail}` : ''})`,
+        reason: failure.reason,
+      });
+      return;
+    }
+    set({ recovery: undefined });
+    void loadStream({
+      stage: next,
+      positionSeconds: context.position,
+      status: 'loading',
+      failedUrl: context.failedUrl,
+    });
+  };
+
+  const streamFailed = (current: StreamState, failure: Failure): void => {
+    if (stream !== current) return;
     const attempts = [...snapshot.attempts];
     const last = attempts[attempts.length - 1];
     if (last) {
       attempts[attempts.length - 1] = {
         ...last,
-        error: detail === undefined ? { code } : { code, detail },
+        error: {
+          code: failure.code,
+          reason: failure.reason,
+          ...(failure.detail !== undefined ? { detail: failure.detail } : {}),
+          ...(failure.httpStatus !== undefined ? { httpStatus: failure.httpStatus } : {}),
+        },
       };
     }
     set({ attempts });
-    const next = nextFallbackStage(current.stage, current.plan);
-    log(`stream failed (${code}) at stage ${current.stage}`, detail);
-    if (!next) {
-      fail({
-        code: 'playbackFailed',
-        message: `Playback failed (${code}${detail ? `: ${detail}` : ''})`,
-      });
-      return;
-    }
-    const position = current.seeking ?? snapshot.positionSeconds;
+    log(`stream failed (${failure.reason}) at stage ${current.stage}`, failure.detail);
+    handleFailure(
+      {
+        stage: current.stage,
+        plan: current.plan,
+        position: current.seeking ?? snapshot.positionSeconds,
+        progressed: current.progressed,
+        failedUrl: current.plan.url,
+      },
+      failure,
+    );
+  };
+
+  /** Restarts at the current position with the server choosing the audio track. */
+  const restartForAudio = (current: StreamState, position: number): void => {
     void loadStream({
-      stage: next,
+      stage:
+        current.plan.method === 'directPlay' && current.stage === 'direct'
+          ? 'remux'
+          : current.stage,
       positionSeconds: position,
       status: 'loading',
-      failedUrl: current.plan.url,
     });
   };
 
@@ -685,6 +1115,8 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
 
   const onLoaded = (current: StreamState, durationSeconds: number): void => {
     current.loaded = true;
+    cancelTimer(watchdog);
+    watchdog = undefined;
     if (snapshot.durationSeconds === undefined && Number.isFinite(durationSeconds)) {
       set({ durationSeconds: current.offset + durationSeconds });
     }
@@ -693,13 +1125,20 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     pendingSeek = undefined;
     const startPosition =
       current.offset + (current.seekMode === 'native' ? current.plan.startSeconds : 0);
+    if (!applyInitialAudio(current)) {
+      if (current.stage === 'direct') {
+        log('direct play cannot select the audio track; remuxing');
+        restartForAudio(current, queued ?? startPosition);
+        return;
+      }
+      log('backend cannot select the audio track');
+    }
     if (snapshot.playWhenReady) {
       // A restart for a seek stays `seeking` until it plays.
       set({ status: snapshot.status === 'seeking' ? 'seeking' : 'ready' });
       backend.play();
+      if (!current.progressed) armStartWatchdog(current);
     } else {
-      cancelTimer(watchdog);
-      watchdog = undefined;
       applyPosition(startPosition, { status: 'paused', seekTargetSeconds: undefined });
     }
     if (queued !== undefined && Math.abs(queued - startPosition) > 0.5) {
@@ -713,18 +1152,20 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
   };
 
   const onPlaying = (current: StreamState): void => {
+    current.playingSeen = true;
+    cancelStall();
+    cancelTimer(endPauseTimer);
+    endPauseTimer = undefined;
     if (!snapshot.playWhenReady) {
       backend.pause();
       return;
     }
-    if (current.seeking !== undefined) return; // `seeked` settles the state
+    // `playing` before `seeked` (play() + seek() while loading): `seeked`
+    // settles the state and starts reporting.
+    if (current.seeking !== undefined) return;
     set({ status: 'playing', seekTargetSeconds: undefined });
     if (!reporting.started) {
-      reporting = { started: true, plan: current.plan, lastPaused: false };
-      current.reportOnPlay = false;
-      const state = reportState();
-      enqueue('start report', () => api.reportStart(state));
-      scheduleProgress();
+      startReporting(current);
     } else if (current.reportOnPlay || reporting.lastPaused) {
       // After a restart the server learns the new play session from this progress.
       current.reportOnPlay = false;
@@ -733,13 +1174,36 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     }
   };
 
-  const onPaused = (): void => {
+  const applyPaused = (): void => {
     const status = snapshot.status;
     if (status === 'ended' || status === 'seeking' || status === 'loading') return;
     // While waiting for `playing`, a pause means `play()` was refused (autoplay policy):
     // show the paused state so the user can start it.
     set(status === 'ready' ? { status: 'paused', playWhenReady: false } : { status: 'paused' });
     if (reporting.started && !reporting.lastPaused) reportProgress();
+  };
+
+  const onPaused = (current: StreamState): void => {
+    const status = snapshot.status;
+    if (status === 'ended' || status === 'seeking' || status === 'loading') return;
+    cancelStall();
+    const end = snapshot.durationSeconds;
+    if (
+      snapshot.playWhenReady &&
+      status !== 'ready' &&
+      end !== undefined &&
+      snapshot.positionSeconds >= end - END_PAUSE_WINDOW_SECONDS
+    ) {
+      // `<video>` fires `pause` right before `ended`: wait for `ended`.
+      if (endPauseTimer === undefined) {
+        endPauseTimer = clock.setTimeout(() => {
+          endPauseTimer = undefined;
+          if (stream === current) applyPaused();
+        }, END_PAUSE_GRACE_MS);
+      }
+      return;
+    }
+    applyPaused();
   };
 
   const onSeeked = (current: StreamState, backendPosition: number): void => {
@@ -750,7 +1214,12 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       status: snapshot.playWhenReady ? 'playing' : 'paused',
       seekTargetSeconds: undefined,
     });
-    reportProgress();
+    if (snapshot.playWhenReady && !reporting.started && current.playingSeen) {
+      // `playing` arrived while the seek was in flight.
+      startReporting(current);
+    } else {
+      reportProgress();
+    }
   };
 
   const onTimeUpdate = (current: StreamState, backendPosition: number, buffered: number): void => {
@@ -759,15 +1228,37 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       if (!current.loaded) return;
     }
     const position = current.offset + backendPosition;
+    let recovered = false;
     if (!current.progressed) {
       current.firstPosition ??= backendPosition;
       if (backendPosition - current.firstPosition >= 0.5) {
         current.progressed = true;
         cancelTimer(watchdog);
         watchdog = undefined;
+        recovered = snapshot.recovery !== undefined;
       }
     }
-    applyPosition(position, { bufferedSeconds: Math.max(position, current.offset + buffered) });
+    const patch: Partial<PlayerSnapshot> = {
+      bufferedSeconds: Math.max(position, current.offset + buffered),
+      ...(recovered ? { recovery: undefined } : {}),
+    };
+    if (stallTimer !== undefined && position !== snapshot.positionSeconds) {
+      armStallWatchdog(current);
+    }
+    if (recoveryBudget && position >= recoveryBudget.anchor + RECOVERY_RESET_SECONDS) {
+      recoveryBudget = undefined;
+    }
+    applyPosition(position, patch);
+  };
+
+  /** Optional backend `progress`: data is arriving, so the watchdogs start over. */
+  const onLoadProgress = (current: StreamState): void => {
+    if (!current.loaded) {
+      armLoadWatchdog(current);
+    } else if (!current.progressed && watchdog !== undefined) {
+      armStartWatchdog(current);
+    }
+    if (stallTimer !== undefined) armStallWatchdog(current);
   };
 
   const onEnded = (): void => {
@@ -775,6 +1266,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     const end = snapshot.durationSeconds ?? snapshot.positionSeconds;
     finishReporting({ positionSeconds: end });
     dropStream();
+    recoveryBudget = undefined;
     const autoplay =
       nextEpisode !== undefined && settings().autoplayNextEpisode && !nextUpCancelled;
     const ask = autoplay && askStillWatching();
@@ -783,12 +1275,13 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       positionSeconds: end,
       skipOffer: undefined,
       scrub: undefined,
+      recovery: undefined,
       stillWatchingPrompt: ask,
       nextUp: nextEpisode
         ? { episode: nextEpisode, visible: true, countdownSeconds: undefined }
         : undefined,
     });
-    if (autoplay && !ask) startNextEpisode(true);
+    if (autoplay && !ask) startNextEpisode(true, true);
   };
 
   const onBackendEvent = (event: VideoBackendEvent): void => {
@@ -802,10 +1295,13 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         onPlaying(current);
         return;
       case 'paused':
-        onPaused();
+        onPaused(current);
         return;
       case 'waiting':
-        if (snapshot.status === 'playing') set({ status: 'buffering' });
+        if (snapshot.status === 'playing') {
+          set({ status: 'buffering' });
+          if (current.progressed) armStallWatchdog(current);
+        }
         return;
       case 'seeked':
         onSeeked(current, event.positionSeconds);
@@ -817,7 +1313,20 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         onEnded();
         return;
       case 'error':
-        streamFailed(event.code, event.detail);
+        streamFailed(current, classifyError(event));
+        return;
+      case 'progress':
+        onLoadProgress(current);
+        return;
+      case 'audioTrackChanged':
+        return;
+      case 'audioTrackFailed':
+        log('audio track switch failed in the backend', event.detail);
+        if (current.plan.method === 'directPlay') {
+          restartForAudio(current, current.seeking ?? snapshot.positionSeconds);
+        }
+        return;
+      default:
         return;
     }
   };
@@ -838,6 +1347,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     const provided = typeof target === 'string' ? undefined : target;
     const itemId = typeof target === 'string' ? target : target.id;
     if (!auto) autoStartedInARow = 0;
+    lastStart = { target, options };
     segments = [];
     skipTracker = undefined;
     nextEpisode = undefined;
@@ -846,7 +1356,9 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     nextUpCancelled = false;
     cueIndex = undefined;
     cueIndexFor = -1;
+    cueKey = undefined;
     suspendedState = undefined;
+    autoBurnInCandidate = undefined;
     mediaSourceId = options.mediaSourceId;
     set({
       ...INITIAL,
@@ -885,19 +1397,30 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       item.mediaSources.find((s) => s.id === options.mediaSourceId) ?? item.mediaSources[0];
     mediaSourceId = options.mediaSourceId ?? source?.id;
     const defaults = source
-      ? selectDefaultTracks(source, config.tracks)
+      ? selectDefaultTracks(source, config.tracks, { capabilities })
       : { audioStreamIndex: undefined, subtitleStreamIndex: -1 };
+    const explicitSubtitle =
+      selectionOverride.subtitle !== undefined || options.subtitleStreamIndex !== undefined;
     selection = {
       audio: selectionOverride.audio ?? options.audioStreamIndex ?? defaults.audioStreamIndex,
       subtitle:
         selectionOverride.subtitle ?? options.subtitleStreamIndex ?? defaults.subtitleStreamIndex,
     };
+    const skipped = explicitSubtitle
+      ? undefined
+      : source?.streams.find(
+          (s) => s.type === 'subtitle' && s.index === defaults.skippedSubtitleStreamIndex,
+        );
+    autoBurnInCandidate = skipped?.index;
     set({
       item,
       durationSeconds: source?.durationSeconds ?? item.durationSeconds,
       positionSeconds: startSeconds,
       audioStreamIndex: selection.audio,
       subtitle: { index: selection.subtitle, status: selection.subtitle >= 0 ? 'pending' : 'off' },
+      skippedSubtitle: skipped
+        ? { index: skipped.index, forced: isForcedStream(skipped), reason: 'burnIn' }
+        : undefined,
     });
 
     // Side data; never blocks playback.
@@ -930,12 +1453,26 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     await loadStream({ stage: 'direct', positionSeconds: startSeconds, status: 'loading' });
   };
 
-  const startNextEpisode = (auto: boolean): void => {
+  /**
+   * Starts the next episode. `completed`: a deliberate move on from the
+   * credits (card / countdown / skip outro): the current item is reported as
+   * watched to the end, like `ended`, so it does not stay in "Continue watching".
+   */
+  const startNextEpisode = (auto: boolean, completed: boolean): void => {
     const next = nextEpisode;
     if (!next || isDisposed()) return;
+    if (completed && reporting.started) {
+      finishReporting({ positionSeconds: duration() ?? snapshot.positionSeconds });
+    }
     autoStartedInARow = auto ? autoStartedInARow + 1 : 0;
     void beginItem(next, {}, true);
   };
+
+  /** Whether "play next" now means "this one is finished" (card window / credits / ended). */
+  const inCredits = (): boolean =>
+    snapshot.status === 'ended' ||
+    snapshot.nextUp?.visible === true ||
+    (nextUpStart !== undefined && snapshot.positionSeconds >= nextUpStart);
 
   // ------------------------------------------------------------ seeking
 
@@ -952,6 +1489,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       set({ seekTargetSeconds: target, positionSeconds: target });
       return;
     }
+    cancelStall();
     if (current.seekMode === 'native') {
       current.seeking = target;
       set({ status: 'seeking', seekTargetSeconds: target, positionSeconds: target });
@@ -971,7 +1509,10 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       return;
     }
     if (status === 'suspended' && suspendedState) {
-      suspendedState = { ...suspendedState, position: target };
+      suspendedState = {
+        ...suspendedState,
+        options: { ...suspendedState.options, startSeconds: target },
+      };
       set({ positionSeconds: target });
       return;
     }
@@ -1003,34 +1544,37 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       set({ audioStreamIndex: index });
       return;
     }
-    const streams = current.plan.mediaSource.streams;
-    const embedded = streams.filter((s) => s.type === 'audio' && !s.isExternal);
-    const position = embedded.findIndex((s) => s.index === index);
-    if (position < 0 && !streams.some((s) => s.type === 'audio' && s.index === index)) return;
+    const target = current.plan.mediaSource.streams.find(
+      (s) => s.type === 'audio' && s.index === index,
+    );
+    if (!target) return;
     const native =
       current.loaded &&
       current.plan.method === 'directPlay' &&
-      capabilities?.canSwitchAudioTracks === true &&
-      position >= 0 &&
-      backend.setAudioTrack?.(position) === true;
+      !target.isExternal &&
+      switchNativeAudio(current, target);
     selection.audio = index;
+    set({ audioStreamIndex: index });
     if (native) {
-      set({ audioStreamIndex: index });
       reportProgress();
       return;
     }
-    set({ audioStreamIndex: index });
-    void loadStream({
-      stage: current.stage,
-      positionSeconds: current.seeking ?? snapshot.positionSeconds,
-      status: 'loading',
-    });
+    const position = current.seeking ?? snapshot.positionSeconds;
+    if (current.loaded) {
+      // Direct play cannot pick the track (or the TV cannot decode it): the
+      // server remuxes / transcodes the audio.
+      restartForAudio(current, position);
+      return;
+    }
+    void loadStream({ stage: current.stage, positionSeconds: position, status: 'loading' });
   };
 
   const selectSubtitleTrack = (index: number): void => {
     if (disposed) return;
     userInput();
     const normalized = index < 0 ? -1 : index;
+    autoBurnInCandidate = undefined;
+    if (snapshot.skippedSubtitle) set({ skippedSubtitle: undefined });
     if (normalized === selection.subtitle) return;
     selection.subtitle = normalized;
     const current = stream;
@@ -1084,13 +1628,16 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         return;
       }
       if (snapshot.status === 'suspended' && suspendedState) {
-        suspendedState = { ...suspendedState, playWhenReady: true };
+        suspendedState = {
+          ...suspendedState,
+          options: { ...suspendedState.options, paused: false },
+        };
       }
       if (snapshot.playWhenReady) return;
       set({ playWhenReady: true });
       if (stream?.loaded) {
         backend.play();
-        if (!stream.progressed) armWatchdog(stream.gen);
+        if (!stream.progressed) armStartWatchdog(stream);
       }
     },
 
@@ -1098,13 +1645,21 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       if (disposed) return;
       userInput();
       if (snapshot.status === 'suspended' && suspendedState) {
-        suspendedState = { ...suspendedState, playWhenReady: false };
+        suspendedState = {
+          ...suspendedState,
+          options: { ...suspendedState.options, paused: true },
+        };
       }
       if (!snapshot.playWhenReady) return;
       set({ playWhenReady: false });
-      cancelTimer(watchdog);
-      watchdog = undefined;
-      if (stream?.loaded) backend.pause();
+      if (stream?.loaded) {
+        // The start watchdog only runs while playback is wanted (the load
+        // watchdog keeps running: loading does not depend on play/pause).
+        cancelTimer(watchdog);
+        watchdog = undefined;
+        cancelStall();
+        backend.pause();
+      }
     },
 
     togglePlay() {
@@ -1181,7 +1736,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         nextEpisode &&
         (end === undefined || target >= end - 1)
       ) {
-        startNextEpisode(false);
+        startNextEpisode(false, true);
         return;
       }
       set({ skipOffer: undefined });
@@ -1197,7 +1752,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     playNext() {
       if (disposed) return;
       userInput();
-      startNextEpisode(false);
+      startNextEpisode(false, inCredits());
     },
 
     dismissNextUp() {
@@ -1218,7 +1773,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       autoStartedInARow = 0;
       if (!snapshot.stillWatchingPrompt) return;
       set({ stillWatchingPrompt: false });
-      startNextEpisode(false);
+      startNextEpisode(false, true);
     },
 
     notifyUserActivity() {
@@ -1226,41 +1781,70 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     },
 
     retry() {
-      if (disposed || snapshot.status !== 'error' || !snapshot.item) return;
+      if (disposed || snapshot.status !== 'error') return;
       userInput();
-      void beginItem(
-        snapshot.item,
-        {
-          startSeconds: snapshot.positionSeconds,
-          audioStreamIndex: selection.audio,
-          subtitleStreamIndex: selection.subtitle,
-          mediaSourceId,
-        },
-        false,
-      );
+      if (snapshot.item) {
+        void beginItem(
+          snapshot.item,
+          {
+            startSeconds: snapshot.positionSeconds,
+            audioStreamIndex: selection.audio,
+            subtitleStreamIndex: selection.subtitle,
+            mediaSourceId,
+          },
+          false,
+        );
+        return;
+      }
+      // The item details never arrived: start over with the original arguments.
+      if (lastStart) void beginItem(lastStart.target, lastStart.options, false);
     },
 
     suspend() {
       if (disposed) return;
       const status = snapshot.status;
-      const item = snapshot.item;
       if (
-        !item ||
         status === 'idle' ||
         status === 'error' ||
         status === 'ended' ||
-        status === 'suspended'
+        status === 'suspended' ||
+        status === 'stopped'
       ) {
         return;
       }
+      const item = snapshot.item;
       const position = stream?.seeking ?? pendingSeek ?? snapshot.positionSeconds;
-      const saved = {
-        item,
-        position,
-        playWhenReady: snapshot.playWhenReady,
-        audio: selection.audio,
-        subtitle: selection.subtitle,
-      };
+      let saved: { target: MediaItem | string; options: StartOptions };
+      if (item) {
+        saved = {
+          target: item,
+          options: {
+            startSeconds: position,
+            paused: !snapshot.playWhenReady,
+            mediaSourceId,
+            audioStreamIndex: selection.audio,
+            subtitleStreamIndex: selection.subtitle,
+          },
+        };
+      } else if (lastStart) {
+        // Still fetching the item details: keep the original start arguments.
+        saved = {
+          target: lastStart.target,
+          options: {
+            ...lastStart.options,
+            paused: !snapshot.playWhenReady,
+            ...(pendingSeek !== undefined ? { startSeconds: pendingSeek } : {}),
+            ...(selectionOverride.audio !== undefined
+              ? { audioStreamIndex: selectionOverride.audio }
+              : {}),
+            ...(selectionOverride.subtitle !== undefined
+              ? { subtitleStreamIndex: selectionOverride.subtitle }
+              : {}),
+          },
+        };
+      } else {
+        return;
+      }
       endItem({ positionSeconds: position });
       suspendedState = saved;
       set({
@@ -1269,23 +1853,14 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         seekTargetSeconds: undefined,
         scrub: undefined,
         activeCues: [],
+        recovery: undefined,
       });
     },
 
     resume() {
       if (disposed || snapshot.status !== 'suspended' || !suspendedState) return;
       const saved = suspendedState;
-      void beginItem(
-        saved.item,
-        {
-          startSeconds: saved.position,
-          paused: !saved.playWhenReady,
-          mediaSourceId,
-          audioStreamIndex: saved.audio,
-          subtitleStreamIndex: saved.subtitle,
-        },
-        true,
-      );
+      void beginItem(saved.target, saved.options, true);
     },
 
     stop() {

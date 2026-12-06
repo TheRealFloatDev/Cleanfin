@@ -106,8 +106,28 @@ describe('next-up timing', () => {
     expect(card.update(100)).toEqual({ visible: true, remainingSeconds: 10, due: false });
     // Paused: same position, same remaining time.
     expect(card.update(100).remainingSeconds).toBe(10);
+    card.update(102);
     expect(card.update(104).remainingSeconds).toBe(6);
+    card.update(107);
     expect(card.update(110)).toEqual({ visible: true, remainingSeconds: 0, due: true });
+  });
+
+  it('restarts the countdown after a jump (seek inside the credits)', () => {
+    const card = createNextUpCardTracker({ startSeconds: 100, countdown: true });
+    for (let t = 100; t <= 103; t++) card.update(t);
+    expect(card.state.remainingSeconds).toBe(7);
+    // Seek forward to a post-credit scene: no autoplay, a fresh countdown.
+    expect(card.update(230)).toEqual({ visible: true, remainingSeconds: 10, due: false });
+    for (let t = 231; t <= 239; t++) card.update(t);
+    expect(card.update(240).due).toBe(true);
+    // Larger steps count as continuous with a higher threshold.
+    const coarse = createNextUpCardTracker({
+      startSeconds: 100,
+      countdown: true,
+      maxStepSeconds: 10,
+    });
+    coarse.update(100);
+    expect(coarse.update(105).remainingSeconds).toBe(5);
   });
 
   it('can be dismissed until the position goes back before the start', () => {
@@ -125,6 +145,7 @@ describe('next-up timing', () => {
     expect(card.update(105)).toEqual({ visible: true, remainingSeconds: undefined, due: false });
     card.setCountdown(true);
     expect(card.state.remainingSeconds).toBe(10);
+    for (let t = 106; t < 115; t++) card.update(t);
     expect(card.update(115).due).toBe(true);
   });
 

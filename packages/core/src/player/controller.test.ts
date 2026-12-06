@@ -230,7 +230,8 @@ describe('PlayerController – fallback chain', () => {
     t.backend.emit({ type: 'error', code: 'decode', detail: 'pipeline error' });
     await flush();
     expect(t.controller.get()).toMatchObject({ status: 'loading', stage: 'remux' });
-    t.backend.emit({ type: 'error', code: 'network' });
+    // (A network error would reload the same stage first; see review.test.ts.)
+    t.backend.emit({ type: 'error', code: 'notSupported' });
     await flush();
     expect(t.controller.get().stage).toBe('transcode');
     t.backend.emit({ type: 'error', code: 'decode' });
@@ -256,10 +257,14 @@ describe('PlayerController – fallback chain', () => {
       {
         stage: 'direct',
         method: 'directPlay',
-        error: { code: 'decode', detail: 'pipeline error' },
+        error: { code: 'decode', reason: 'decode', detail: 'pipeline error' },
       },
-      { stage: 'remux', method: 'directStream', error: { code: 'network' } },
-      { stage: 'transcode', method: 'transcode', error: { code: 'decode' } },
+      {
+        stage: 'remux',
+        method: 'directStream',
+        error: { code: 'notSupported', reason: 'notSupported' },
+      },
+      { stage: 'transcode', method: 'transcode', error: { code: 'decode', reason: 'decode' } },
     ]);
     // Never played: no start/stopped reports.
     expect(t.fake.reports).toEqual([]);
@@ -286,24 +291,29 @@ describe('PlayerController – fallback chain', () => {
     expect(t.controller.get()).toMatchObject({ stage: 'remux', status: 'playing' });
   });
 
-  it('falls back mid-playback at the current position without a second start report', async () => {
+  it('mid-playback: reloads the stage once, then falls back, keeping the position and the start report', async () => {
     const t = setup();
     await t.startPlaying();
     t.playTo(1, 100);
     t.fake.take();
     t.backend.emit({ type: 'error', code: 'decode' });
     await flush();
+    // After playback had run, the same stage gets one more try first.
+    expect(t.fake.take()).toEqual(['playbackInfo ep1 direct start=100 a=1 s=-1']);
+    expect(t.controller.get().recovery).toMatchObject({ attempt: 1, maxAttempts: 1 });
+    t.backend.emit({ type: 'error', code: 'decode' });
+    await flush();
     expect(t.fake.take()).toEqual(['playbackInfo ep1 remux start=100 a=1 s=-1']);
-    expect(t.controller.get().positionSeconds).toBe(100);
+    expect(t.controller.get()).toMatchObject({ positionSeconds: 100, recovery: undefined });
     t.backend.emit({ type: 'loaded', durationSeconds: 1400 });
     t.backend.emit({ type: 'playing' });
     await flush();
     // The new play session is reported as progress, not as a new start.
-    expect(t.fake.take()).toEqual(['progress ep1 ps2 pos=100 paused=false a=1 s=-1']);
+    expect(t.fake.take()).toEqual(['progress ep1 ps3 pos=100 paused=false a=1 s=-1']);
     await t.controller.stop();
     expect(t.fake.take()).toEqual([
-      'stopped ep1 ps2 pos=100 paused=false a=1 s=-1',
-      'stopTranscoding ps2',
+      'stopped ep1 ps3 pos=100 paused=false a=1 s=-1',
+      'stopTranscoding ps3',
     ]);
   });
 
@@ -316,8 +326,11 @@ describe('PlayerController – fallback chain', () => {
     t.playTo(1, 50);
     t.backend.emit({ type: 'error', code: 'decode' });
     await flush();
+    t.backend.emit({ type: 'error', code: 'decode' }); // the reload fails as well
+    await flush();
     expect(t.fake.calls.filter((c) => c.startsWith('playbackInfo'))).toEqual([
       'playbackInfo ep1 direct start=0 a=1 s=-1',
+      'playbackInfo ep1 direct start=50 a=1 s=-1',
       'playbackInfo ep1 remux start=50 a=1 s=-1',
       'playbackInfo ep1 transcode start=50 a=1 s=-1',
     ]);
@@ -329,7 +342,7 @@ describe('PlayerController – fallback chain', () => {
     expect(reportsOf(t.fake.calls)).toEqual([
       'start ep1 ps1 pos=0 paused=false a=1 s=-1',
       'stopped ep1 ps1 pos=50 paused=false a=1 s=-1 failed',
-      'stopTranscoding ps3',
+      'stopTranscoding ps4',
     ]);
   });
 
@@ -504,7 +517,7 @@ describe('PlayerController – tracks', () => {
     expect(t.fake.take()).toEqual(['progress ep1 ps1 pos=1 paused=false a=2 s=-1']);
   });
 
-  it('restarts at the current position when the backend cannot switch', async () => {
+  it('remuxes at the current position when the backend cannot switch', async () => {
     const t = setup();
     t.backend.audioTrackSupport = false;
     await t.startPlaying();
@@ -512,7 +525,8 @@ describe('PlayerController – tracks', () => {
     t.fake.take();
     t.controller.selectAudioTrack(2);
     await flush();
-    expect(t.fake.take()).toEqual(['playbackInfo ep1 direct start=42 a=2 s=-1']);
+    // Direct play cannot select the track: the server remuxes with it.
+    expect(t.fake.take()).toEqual(['playbackInfo ep1 remux start=42 a=2 s=-1']);
     expect(last(t.backend.loads)?.startSeconds).toBe(42);
     t.backend.emit({ type: 'loaded', durationSeconds: 1400 });
     t.backend.emit({ type: 'playing' });
@@ -663,9 +677,10 @@ describe('PlayerController – next up', () => {
     t.playTo(1306, 1310);
     await flush();
     const calls = t.fake.take();
+    // Moving on from the credits counts as watched to the end (like `ended`).
     expect(reportsOf(calls)).toEqual([
       'progress ep1 ps1 pos=1290 paused=false a=1 s=-1',
-      'stopped ep1 ps1 pos=1310 paused=false a=1 s=-1',
+      'stopped ep1 ps1 pos=1400 paused=false a=1 s=-1',
     ]);
     expect(requestsOf(calls)).toEqual(['getItem ep2', 'playbackInfo ep2 direct start=0 a=1 s=-1']);
     expect(t.controller.get().item?.id).toBe('ep2');

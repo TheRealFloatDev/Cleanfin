@@ -228,7 +228,8 @@ export function makePlan(
       .filter((s) => s.deliveryMethod === 'External')
       .map((s) => ({
         index: s.index,
-        url: `${base}/${item.id}/Subtitles/${s.index}/0/Stream.vtt?ApiKey=tok`,
+        // Like Jellyfin: progressive transcodes get cues shifted to the stream start.
+        url: `${base}/${item.id}/Subtitles/${s.index}/${shape === 'progressive' ? Math.round((options.startSeconds ?? 0) * TICKS_PER_SECOND) : 0}/Stream.vtt?ApiKey=tok`,
         format: 'vtt',
         language: s.language,
         isDefault: s.isDefault,
@@ -347,6 +348,10 @@ export function createFakeApi(config: {
     },
     stopTranscoding(playSessionId) {
       calls.push(`stopTranscoding ${playSessionId}`);
+      return Promise.resolve();
+    },
+    pingSession(playSessionId) {
+      calls.push(`ping ${playSessionId}`);
       return Promise.resolve();
     },
     async fetchText(url, signal) {

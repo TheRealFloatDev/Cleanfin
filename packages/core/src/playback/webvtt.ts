@@ -96,7 +96,11 @@ export function parseCueText(raw: string): CueSpan[] {
   };
   // `{\an8}`-style ASS overrides sometimes survive conversion: drop them.
   const source = raw.replace(/\{\\[^}]*\}/g, '');
-  const tag = /<\s*(\/?)\s*([a-z0-9]*)[^>]*>/gi;
+  // Only real tags: `<name…>` (name starts with a letter, then classes
+  // `.x` and/or an annotation after whitespace), `</name>`, and timestamp
+  // tags `<00:01.000>`. A literal `<` (`5 < 6`) is text.
+  const tag =
+    /<(\/?)([a-z][a-z0-9]*)(?:\.[^\s.<>]+)*(?:[ \t][^<>]*)?>|<(?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d+)?>/gi;
   let last = 0;
   let match: RegExpExecArray | null;
   while ((match = tag.exec(source)) !== null) {
@@ -184,7 +188,10 @@ export function parseWebVtt(input: string): WebVttParseResult {
 /**
  * Fast "which cues are visible at t" lookup for large files: binary search
  * over the cues sorted by start plus a running maximum of end times, so only
- * cues that can still overlap `t` are inspected.
+ * cues that can still overlap `t` are inspected. Unusually long cues (a sign
+ * shown for the whole film, karaoke headers) are kept in a separate list that
+ * is scanned linearly; otherwise one of them would keep the running maximum
+ * high and turn every lookup after it into a walk back to its position.
  */
 export interface CueIndex {
   readonly cues: readonly SubtitleCue[];
@@ -194,26 +201,42 @@ export interface CueIndex {
 
 const NONE: readonly SubtitleCue[] = [];
 
+/** Cues longer than this many times the median duration (and > 30 s) count as long. */
+const LONG_CUE_FACTOR = 4;
+const LONG_CUE_MIN_SECONDS = 30;
+
 export function createCueIndex(cues: readonly SubtitleCue[]): CueIndex {
   const sorted = [...cues].sort(
     (a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds,
   );
+  const durations = sorted.map((c) => c.endSeconds - c.startSeconds).sort((a, b) => a - b);
+  const median = durations[durations.length >> 1] ?? 0;
+  const longThreshold = Math.max(LONG_CUE_MIN_SECONDS, median * LONG_CUE_FACTOR);
+  const short: SubtitleCue[] = [];
+  const long: SubtitleCue[] = [];
+  for (const cue of sorted) {
+    (cue.endSeconds - cue.startSeconds > longThreshold ? long : short).push(cue);
+  }
+  const shortEnds: number[] = [];
   const maxEnd: number[] = [];
   let running = -Infinity;
-  for (const cue of sorted) {
+  for (const cue of short) {
+    shortEnds.push(cue.endSeconds);
     running = Math.max(running, cue.endSeconds);
     maxEnd.push(running);
   }
+  const order = new Map<SubtitleCue, number>();
+  sorted.forEach((cue, i) => order.set(cue, i));
   return {
     cues: sorted,
     activeAt(t) {
-      // Last cue starting at or before t.
+      // Last short cue starting at or before t.
       let lo = 0;
-      let hi = sorted.length - 1;
+      let hi = short.length - 1;
       let last = -1;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
-        if ((sorted[mid]?.startSeconds ?? Infinity) <= t) {
+        if ((short[mid]?.startSeconds ?? Infinity) <= t) {
           last = mid;
           lo = mid + 1;
         } else {
@@ -222,10 +245,18 @@ export function createCueIndex(cues: readonly SubtitleCue[]): CueIndex {
       }
       let result: SubtitleCue[] | undefined;
       for (let i = last; i >= 0 && (maxEnd[i] ?? -Infinity) > t; i--) {
-        const cue = sorted[i];
-        if (cue && cue.endSeconds > t) (result ??= []).push(cue);
+        const cue = short[i];
+        if (cue && (shortEnds[i] ?? -Infinity) > t) (result ??= []).push(cue);
       }
-      return result ? result.reverse() : NONE;
+      let fromLong: SubtitleCue[] | undefined;
+      for (const cue of long) {
+        if (cue.startSeconds > t) break;
+        if (cue.endSeconds > t) (fromLong ??= []).push(cue);
+      }
+      if (!result && !fromLong) return NONE;
+      const all = [...(result ?? []).reverse(), ...(fromLong ?? [])];
+      if (result && fromLong) all.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+      return all;
     },
   };
 }
