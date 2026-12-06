@@ -1,0 +1,81 @@
+/* Home screen (prefix home). Layout in px on the 1920×1080 stage. */
+
+.home {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+  background: var(--cf-color-bg);
+}
+
+/* Extra static scrim behind the hero text: bright artwork stays legible on the left. */
+.home__scrim {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1200px;
+  height: 1080px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.55) 0%,
+    rgba(0, 0, 0, 0.35) 45%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+/* Hero text: above the first row; lifts a little once the top bar is gone. */
+.home__hero {
+  position: absolute;
+  top: 146px;
+  left: var(--cf-safe-area-x);
+  z-index: 1;
+  pointer-events: none;
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--cf-duration-screen) var(--cf-easing-standard);
+}
+
+.home__hero.is-lifted {
+  transform: translate3d(0, -56px, 0);
+}
+
+/* Hero text over bright artwork: a soft shadow keeps it legible without a heavier scrim. */
+.home__hero .cf-hero-info__title,
+.home__hero .cf-hero-info__facts,
+.home__hero .cf-hero-info__overview {
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+}
+
+.home__focus {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
+.home__rows {
+  position: absolute;
+  top: 548px;
+  left: 0;
+  z-index: 2;
+}
+
+.home__state {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+
+.home__state-actions {
+  margin-top: 40px;
+}

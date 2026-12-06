@@ -122,24 +122,18 @@ describe('App', () => {
     const { host } = await start();
     press('Enter'); // → profiles
     await tick();
-    press('Enter'); // → home
-    await tick();
-    expect(topScreen(host)).toBe('home');
-    press('ArrowRight');
-    await tick();
-    expect(host.querySelector('[data-testid="home-crash"]')?.hasAttribute('data-focused')).toBe(
-      true,
-    );
-    press('Enter');
+    press('Enter'); // → home without an active profile: the screen throws
     await tick();
     expect(host.querySelector('[data-testid="error-screen"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="error-retry"]')?.hasAttribute('data-focused')).toBe(
       true,
     );
-    press('Enter');
+    press('Enter'); // retry: still no profile, so the error screen comes back
     await tick();
-    expect(host.querySelector('[data-testid="error-screen"]')).toBeNull();
-    expect(host.querySelector('[data-testid="screen-home"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="error-screen"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="error-retry"]')?.hasAttribute('data-focused')).toBe(
+      true,
+    );
   });
 
   it('follows the language setting', async () => {

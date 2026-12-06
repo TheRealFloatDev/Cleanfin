@@ -1,0 +1,567 @@
+import type { MediaItem } from '@cleanfin/core';
+import { createFocusable, FocusGroup } from '@cleanfin/focus';
+import {
+  Badge,
+  Button,
+  ButtonRow,
+  cardArtElement,
+  createToaster,
+  ErrorState,
+  IconCheck,
+  IconInfo,
+  IconPlay,
+  IconPlus,
+  PosterCard,
+  Rail,
+  RailList,
+  railHeight,
+  railSectionHeight,
+  Skeleton,
+  tile,
+  Toast,
+  type RailListSection,
+} from '@cleanfin/ui';
+import {
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  Show,
+  Switch,
+  type Accessor,
+  type JSX,
+} from 'solid-js';
+import { backdropUrl, logoUrl, personImage, posterImage } from '../../data/images';
+import {
+  fileInfo,
+  isFavorite,
+  isPlayed,
+  itemProgress,
+  qualityBadges,
+  remainingSeconds,
+} from '../../data/media';
+import { useUserDataActions } from '../../data/mutations';
+import {
+  useCollectionItems,
+  useItemDetails,
+  useNextEpisode,
+  useSimilarItems,
+} from '../../data/queries';
+import { useI18n } from '../../i18n';
+import {
+  onScreenDeactivate,
+  useRouter,
+  useScreen,
+  useSharedElementTarget,
+  type ScreenProps,
+} from '../../router';
+import { useActiveSession } from '../../session';
+import type { ScreenParams } from '../params';
+import { DetailBackdrop } from './DetailBackdrop';
+import { ItemMenu } from './ItemMenu';
+import { DETAIL_SHARED, useMediaNavigation } from './navigation';
+import { PERSON_SIZE, PersonCard } from './PersonCard';
+import { seriesMainAction } from './series';
+import { EPISODES_SECTION_HEIGHT, SeriesEpisodes } from './SeriesEpisodes';
+import './detail.css';
+
+/** Height of the header section; the next section peeks in below it. */
+export const DETAIL_HEADER_HEIGHT = 860;
+/** y where a focused lower section is held. */
+const DETAIL_ANCHOR = 150;
+const CAST_LIMIT = 24;
+const FILE_INFO_HEIGHT = 380;
+
+type SectionKey = 'header' | 'episodes' | 'cast' | 'similar' | 'collection' | 'file';
+
+/**
+ * Detail page of a movie, show or collection. Renders at once from the list
+ * item it was opened with (details are usually prefetched while the tile had
+ * focus) and fills in what arrives later. Sections: header (logo, meta,
+ * badges, overview, actions) · episodes (shows) · cast · similar titles ·
+ * collection items · file info. Scrolling down dims the backdrop and slides
+ * the header away (RailList: transform + opacity only).
+ */
+export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.Element {
+  const { t, formatDuration } = useI18n();
+  const screen = useScreen<'detail'>();
+  const session = useActiveSession();
+  const router = useRouter();
+  const navigation = useMediaNavigation();
+  const actions = useUserDataActions();
+  const toaster = createToaster();
+  const enabled = screen.isActive;
+  const sharedTarget = useSharedElementTarget(DETAIL_SHARED, { radius: 0 });
+
+  // eslint-disable-next-line solid/reactivity -- params are fixed per screen instance
+  const params = props.params;
+  const details = useItemDetails(
+    () => params.itemId,
+    () => params.item,
+    { enabled },
+  );
+  /** Best data so far: details, else the list item. */
+  const item = (): MediaItem | undefined => details.data ?? params.item;
+  const ofItem = <R,>(fn: (value: MediaItem) => R): R | undefined => {
+    const value = item();
+    return value ? fn(value) : undefined;
+  };
+  const badges = (): readonly string[] => ofItem(qualityBadges) ?? [];
+  const backdrop = (): string | undefined => ofItem((value) => backdropUrl(session.api, value));
+  const loaded = (): boolean => details.isSuccess && !details.isPlaceholderData;
+  const kind = (): MediaItem['kind'] | undefined => item()?.kind;
+
+  const nextEpisode = useNextEpisode(() => (kind() === 'Series' ? params.itemId : undefined), {
+    enabled,
+  });
+  const nextEpisodeValue = (): MediaItem | null | undefined =>
+    kind() === 'Series' ? nextEpisode.data : undefined;
+  const similar = useSimilarItems(() => params.itemId, {
+    enabled: () => enabled() && kind() !== undefined && kind() !== 'BoxSet',
+  });
+  const collection = useCollectionItems(() => (kind() === 'BoxSet' ? params.itemId : undefined), {
+    enabled,
+  });
+
+  const [scrolled, setScrolled] = createSignal(false);
+  const [menu, setMenu] = createSignal<{ item: MediaItem; season?: MediaItem } | null>(null);
+
+  onScreenDeactivate(() => {
+    toaster.hide();
+  });
+
+  // ---- Sections (structure follows the data; content follows the key) --------------------
+  const people = createMemo(() =>
+    (item()?.people ?? [])
+      .filter((p) => p.type === 'Actor' || p.type === 'Director')
+      .slice(0, CAST_LIMIT),
+  );
+  const info = createMemo(() => {
+    const current = item();
+    return current ? fileInfo(current) : undefined;
+  });
+  const sectionKeys = createMemo<SectionKey[]>(
+    () => {
+      const keys: SectionKey[] = ['header'];
+      if (kind() === 'Series') keys.push('episodes');
+      if (kind() === 'BoxSet' && (collection.data?.length ?? 0) > 0) keys.push('collection');
+      if (people().length > 0) keys.push('cast');
+      if ((similar.data?.length ?? 0) > 0) keys.push('similar');
+      if (info() && kind() !== 'Series') keys.push('file');
+      return keys;
+    },
+    ['header'],
+    { equals: (a, b) => a.length === b.length && a.every((k, i) => k === b[i]) },
+  );
+
+  const heightOf = (key: SectionKey): number => {
+    switch (key) {
+      case 'header':
+        return DETAIL_HEADER_HEIGHT;
+      case 'episodes':
+        return EPISODES_SECTION_HEIGHT;
+      case 'cast':
+        return railHeight('poster', true, PERSON_SIZE) + tile.rowGap;
+      case 'similar':
+      case 'collection':
+        return railSectionHeight('poster');
+      case 'file':
+        return FILE_INFO_HEIGHT;
+    }
+  };
+
+  const sections = createMemo<RailListSection[]>(() =>
+    sectionKeys().map((key, index) => ({
+      key,
+      height: heightOf(key),
+      render: () => <SectionSlot index={index} />,
+    })),
+  );
+
+  function SectionSlot(slot: { index: number }): JSX.Element {
+    const key = createMemo(() => sectionKeys()[slot.index]);
+    return (
+      <Show when={key()} keyed>
+        {(k) => renderSection(k)}
+      </Show>
+    );
+  }
+
+  const openMenu = (target: MediaItem, season?: MediaItem): void => {
+    setMenu({ item: target, season });
+  };
+
+  const renderSection = (key: SectionKey): JSX.Element => {
+    switch (key) {
+      case 'header':
+        return <Header />;
+      case 'episodes':
+        return (
+          <SeriesEpisodes
+            seriesId={params.itemId}
+            host={session.api}
+            nextEpisode={nextEpisodeValue}
+            enabled={enabled}
+            onPlay={(episode) => {
+              navigation.play(episode);
+            }}
+            onMenu={openMenu}
+          />
+        );
+      case 'cast':
+        return (
+          <Rail
+            title={t('details.cast')}
+            items={people()}
+            itemWidth={PERSON_SIZE}
+            itemHeight={PERSON_SIZE}
+            imageUrl={(p) => personImage(session.api, p).src}
+            renderItem={(person, index) => (
+              <PersonCard
+                index={index()}
+                name={person().name}
+                role={person().type === 'Director' ? t('details.director') : person().role}
+                image={personImage(session.api, person()).src}
+                blurhash={person().blurHash}
+              />
+            )}
+          />
+        );
+      case 'similar':
+      case 'collection':
+        return (
+          <PosterRail
+            title={key === 'similar' ? t('details.similar') : t('details.inCollection')}
+            items={() => (key === 'similar' ? similar.data : collection.data) ?? []}
+          />
+        );
+      case 'file':
+        return <FileInfoSection />;
+    }
+  };
+
+  function PosterRail(rail: { title: string; items: Accessor<readonly MediaItem[]> }): JSX.Element {
+    return (
+      <Rail<MediaItem>
+        title={rail.title}
+        kind="poster"
+        items={rail.items()}
+        imageUrl={(m) => posterImage(session.api, m).src}
+        onSelect={(m, _i, card) => {
+          if (m.kind === 'Episode') navigation.play(m);
+          else navigation.openDetail(m, card ? cardArtElement(card) : undefined);
+        }}
+        onLongSelect={(m) => {
+          openMenu(m);
+        }}
+        renderItem={(m, index) => {
+          const image = () => posterImage(session.api, m());
+          return (
+            <PosterCard
+              index={index()}
+              title={m().name}
+              subtitle={m().productionYear?.toString()}
+              image={image().src}
+              blurhash={image().blurhash}
+              watched={isPlayed(m())}
+            />
+          );
+        }}
+      />
+    );
+  }
+
+  // ---- Header --------------------------------------------------------------------------------
+  const meta = createMemo<string[]>(() => {
+    const current = item();
+    if (!current) return [];
+    const parts: string[] = [];
+    if (current.productionYear) {
+      const end =
+        current.kind === 'Series' && current.endDate && current.status === 'Ended'
+          ? new Date(current.endDate).getFullYear()
+          : undefined;
+      parts.push(
+        end && end !== current.productionYear
+          ? `${String(current.productionYear)}–${String(end)}`
+          : String(current.productionYear),
+      );
+    }
+    if (current.kind === 'Series') {
+      if (current.childCount) parts.push(t('details.seasonCount', { count: current.childCount }));
+    } else if (current.durationSeconds) {
+      parts.push(formatDuration(current.durationSeconds));
+    }
+    if (current.genres.length > 0) parts.push(current.genres.slice(0, 2).join(', '));
+    return parts;
+  });
+
+  function Header(): JSX.Element {
+    const logo = (): string | undefined => {
+      const current = item();
+      return current ? logoUrl(session.api, current) : undefined;
+    };
+    const [logoFailed, setLogoFailed] = createSignal(false);
+    const title = (): string => item()?.name ?? params.title ?? '';
+    return (
+      <div class="detail-header">
+        <div class="detail-header__brand">
+          <Show
+            when={logo() && !logoFailed()}
+            fallback={
+              <Show when={title()} fallback={<Skeleton shape="line" width={520} height={72} />}>
+                <h1 class="detail-header__title">{title()}</h1>
+              </Show>
+            }
+          >
+            <img
+              class="detail-header__logo"
+              src={logo()}
+              alt={title()}
+              draggable={false}
+              onError={() => setLogoFailed(true)}
+            />
+          </Show>
+        </div>
+        <div class="detail-header__meta">
+          <span class="detail-header__facts">{meta().join(' · ')}</span>
+          <Show when={item()?.officialRating}>
+            {(rating) => <Badge class="detail-header__badge">{rating()}</Badge>}
+          </Show>
+          <For each={badges()}>
+            {(badge) => <Badge class="detail-header__badge">{badge}</Badge>}
+          </For>
+        </div>
+        <Show
+          when={item()?.overview}
+          fallback={
+            <Show
+              when={!loaded()}
+              fallback={<p class="detail-header__overview is-empty">{t('details.noOverview')}</p>}
+            >
+              <div class="detail-header__overview-skeleton">
+                <Skeleton shape="line" width={820} height={26} />
+                <Skeleton shape="line" width={760} height={26} />
+              </div>
+            </Show>
+          }
+        >
+          <p class="detail-header__overview">{item()?.overview}</p>
+        </Show>
+        <Actions />
+      </div>
+    );
+  }
+
+  function Actions(): JSX.Element {
+    const target = (): MediaItem | undefined => {
+      const current = item();
+      if (!current) return undefined;
+      if (current.kind === 'Series') return nextEpisodeValue() ?? undefined;
+      return current;
+    };
+    const progress = (): number | undefined => {
+      const current = target();
+      return current ? itemProgress(current) : undefined;
+    };
+    const mainLabel = (): string => {
+      const current = item();
+      if (current?.kind === 'Series') {
+        const action = seriesMainAction(nextEpisodeValue());
+        if (
+          action.kind === 'resume' &&
+          action.season !== undefined &&
+          action.episode !== undefined
+        ) {
+          return t('details.resumeEpisode', { season: action.season, episode: action.episode });
+        }
+        if (action.kind === 'play' && action.season !== undefined && action.episode !== undefined) {
+          return t('details.playEpisodeShort', { season: action.season, episode: action.episode });
+        }
+        return action.kind === 'resume' ? t('details.resume') : t('details.play');
+      }
+      const left = current ? remainingSeconds(current) : undefined;
+      if (left !== undefined)
+        return t('details.resumeRemaining', { duration: formatDuration(left) });
+      return t('details.play');
+    };
+    const favorite = (): boolean => {
+      const current = item();
+      return current ? isFavorite(current) : false;
+    };
+    const played = (): boolean => {
+      const current = item();
+      return current ? isPlayed(current) : false;
+    };
+    const toggle = (change: (current: MediaItem) => Promise<string>): void => {
+      const current = item();
+      if (!current) return;
+      change(current).then(
+        (message) => {
+          toaster.show(message, IconCheck);
+        },
+        () => {
+          toaster.show(t('details.actionFailed'), IconInfo);
+        },
+      );
+    };
+    return (
+      <ButtonRow class="detail-header__actions" preferred={0}>
+        <Show when={kind() !== 'BoxSet'}>
+          <Button
+            id="detail-play"
+            label={mainLabel()}
+            icon={IconPlay}
+            // Stays focusable while loading (start focus); disabled only when nothing is playable.
+            disabled={
+              item()?.kind === 'Series' && seriesMainAction(nextEpisodeValue()).kind === 'none'
+            }
+            onSelect={() => {
+              const current = target();
+              if (current) navigation.play(current);
+            }}
+          />
+        </Show>
+        <Show when={progress() !== undefined}>
+          <Button
+            id="detail-restart"
+            label={t('details.startOver')}
+            variant="secondary"
+            onSelect={() => {
+              const current = target();
+              if (current) navigation.play(current, { fromStart: true });
+            }}
+          />
+        </Show>
+        <Button
+          id="detail-list"
+          label={favorite() ? t('details.inList') : t('details.addToList')}
+          icon={favorite() ? IconCheck : IconPlus}
+          variant="secondary"
+          disabled={!item()}
+          onSelect={() => {
+            toggle(async (current) => {
+              const value = !isFavorite(current);
+              await actions.setFavorite(current, value);
+              return value ? t('details.addedToList') : t('details.removedFromList');
+            });
+          }}
+        />
+        <Show when={kind() !== 'BoxSet'}>
+          <Button
+            id="detail-watched"
+            label={played() ? t('details.watched') : t('details.markWatched')}
+            icon={played() ? IconCheck : undefined}
+            variant="secondary"
+            disabled={!item()}
+            onSelect={() => {
+              toggle(async (current) => {
+                const value = !isPlayed(current);
+                await actions.setPlayed(current, value);
+                return value ? t('details.markedWatched') : t('details.markedUnwatched');
+              });
+            }}
+          />
+        </Show>
+        <Show when={(item()?.localTrailerCount ?? 0) > 0}>
+          <Button
+            id="detail-trailer"
+            label={t('details.trailer')}
+            variant="secondary"
+            onSelect={() => {
+              const current = item();
+              if (current) navigation.play(current, { trailer: true });
+            }}
+          />
+        </Show>
+      </ButtonRow>
+    );
+  }
+
+  function FileInfoSection(): JSX.Element {
+    const focusable = createFocusable({});
+    const rows = (): [string, string][] => {
+      const current = info();
+      if (!current) return [];
+      const out: [string, string][] = [];
+      if (current.resolution) out.push([t('details.resolution'), current.resolution]);
+      if (current.video) out.push([t('details.video'), current.video]);
+      if (current.audio.length > 0)
+        out.push([t('details.audioTracks'), current.audio.slice(0, 4).join('\n')]);
+      if (current.subtitles.length > 0) {
+        out.push([t('details.subtitles'), current.subtitles.join(', ')]);
+      }
+      if (current.container) out.push([t('details.container'), current.container]);
+      return out;
+    };
+    return (
+      <div class="file-info">
+        <h2 class="file-info__title">{t('details.fileInfo')}</h2>
+        <div ref={focusable.ref} class="file-info__table">
+          <For each={rows()}>
+            {([label, value]) => (
+              <div class="file-info__row">
+                <div class="file-info__label">{label}</div>
+                <div class="file-info__value">{value}</div>
+              </div>
+            )}
+          </For>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div class="detail" data-testid="screen-detail">
+      <DetailBackdrop ref={sharedTarget} src={backdrop()} dimmed={scrolled()} />
+      <Switch
+        fallback={
+          <FocusGroup orientation="vertical" class="detail__focus">
+            <RailList
+              id="detail-sections"
+              class="detail__sections"
+              sections={sections()}
+              anchor={DETAIL_ANCHOR}
+              overscan={600}
+              onFocusChange={(focus) => setScrolled(focus.sectionIndex > 0)}
+            />
+          </FocusGroup>
+        }
+      >
+        <Match when={details.isError && !item()}>
+          <div class="detail__state" data-testid="detail-error">
+            <ErrorState
+              icon={IconInfo}
+              title={t('errors.networkTitle')}
+              message={t('errors.networkBody')}
+            />
+            <ButtonRow class="detail__state-actions" align="center">
+              <Button
+                label={t('common.retry')}
+                onSelect={() => {
+                  void details.refetch();
+                }}
+              />
+              <Button
+                label={t('common.back')}
+                variant="secondary"
+                onSelect={() => {
+                  router.back();
+                }}
+              />
+            </ButtonRow>
+          </div>
+        </Match>
+      </Switch>
+      <ItemMenu
+        item={menu()?.item ?? null}
+        season={menu()?.season}
+        onClose={() => setMenu(null)}
+        actions={actions}
+        navigation={navigation}
+        toast={toaster.show}
+      />
+      <Toast message={toaster.current()} />
+    </div>
+  );
+}

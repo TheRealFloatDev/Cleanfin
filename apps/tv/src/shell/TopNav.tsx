@@ -1,0 +1,96 @@
+import { getUserAvatarUrl } from '@cleanfin/core';
+import { FocusGroup } from '@cleanfin/focus';
+import { IconSearch, IconSettings, IconUser, TopBar, type TopBarItem } from '@cleanfin/ui';
+import type { JSX } from 'solid-js';
+import { useI18n } from '../i18n';
+import { useRouter } from '../router';
+import { useProfiles, useSession } from '../session';
+
+export type NavKey = 'home' | 'movies' | 'shows' | 'search' | 'settings' | 'profile';
+
+/** Id of the top bar's focus group (`manager.focus(TOP_NAV_ID)`). */
+export const TOP_NAV_ID = 'top-nav';
+
+export interface TopNavProps {
+  /** The section the screen belongs to (marked, entered first). */
+  active: NavKey;
+  /** Shown (default true). Hidden = slid up, faded, not focusable. */
+  visible?: boolean;
+  /** Visible but not reachable yet (e.g. while the first row loads). Default true. */
+  focusable?: boolean;
+}
+
+/**
+ * The tvOS-style top bar of the main sections: Home · Movies · Shows ·
+ * Search · Settings · Profile. Lives inside each main screen (it scrolls away
+ * with it and is absent on detail pages). OK switches the section by
+ * replacing the stack root – sections never stack up; the profile entry
+ * leaves the profile ("Who's watching?").
+ */
+export function TopNav(props: TopNavProps): JSX.Element {
+  const { t } = useI18n();
+  const router = useRouter();
+  const profiles = useProfiles();
+  const session = useSession();
+
+  const avatar = (): string | undefined => {
+    const s = session();
+    if (!s) return undefined;
+    return getUserAvatarUrl(
+      s.api,
+      { id: s.profile.user.id, primaryImageTag: s.profile.user.primaryImageTag },
+      { maxWidth: 96, maxHeight: 96, quality: 85 },
+    );
+  };
+
+  const items = (): TopBarItem[] => {
+    const image = avatar();
+    return [
+      { key: 'home', label: t('nav.home') },
+      { key: 'movies', label: t('nav.movies') },
+      { key: 'shows', label: t('nav.shows') },
+      { key: 'search', label: t('nav.search'), icon: IconSearch, iconOnly: true },
+      { key: 'settings', label: t('nav.settings'), icon: IconSettings, iconOnly: true },
+      image
+        ? { key: 'profile', label: t('nav.profile'), image, iconOnly: true }
+        : { key: 'profile', label: t('nav.profile'), icon: IconUser, iconOnly: true },
+    ];
+  };
+
+  const select = (key: string): void => {
+    if (key === props.active) return;
+    switch (key as NavKey) {
+      case 'home':
+        router.reset('home', { focusNav: true });
+        break;
+      case 'movies':
+        router.reset('library', { kind: 'movies' });
+        break;
+      case 'shows':
+        router.reset('library', { kind: 'shows' });
+        break;
+      case 'search':
+        router.reset('search');
+        break;
+      case 'settings':
+        router.reset('settings');
+        break;
+      case 'profile':
+        // The shell resets to "Who's watching?" when no profile is active.
+        profiles.deactivate();
+        break;
+    }
+  };
+
+  return (
+    <FocusGroup orientation="horizontal" disabled={props.focusable === false} class="cf-topnav">
+      <TopBar
+        id={TOP_NAV_ID}
+        items={items()}
+        active={props.active}
+        visible={props.visible !== false}
+        onSelect={select}
+      />
+    </FocusGroup>
+  );
+}
