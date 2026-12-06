@@ -1,0 +1,127 @@
+import type {
+  PlaybackProgressInfo,
+  PlaybackStartInfo,
+  PlaybackStopInfo,
+  PlayMethod,
+} from '../api/dto';
+import type { UserSession } from '../session';
+import { secondsToTicks } from '../util/ticks';
+import type { PlaybackMethod, PlaybackPlan } from './playback-info';
+
+/** Player state reported to the server. */
+export interface PlaybackState {
+  readonly itemId: string;
+  readonly mediaSourceId?: string | undefined;
+  readonly playSessionId?: string | undefined;
+  readonly liveStreamId?: string | undefined;
+  readonly method: PlaybackMethod;
+  readonly positionSeconds: number;
+  readonly isPaused?: boolean | undefined;
+  readonly isMuted?: boolean | undefined;
+  /** 0–100. */
+  readonly volumeLevel?: number | undefined;
+  readonly audioStreamIndex?: number | undefined;
+  /** `-1` or `undefined` for no subtitles. */
+  readonly subtitleStreamIndex?: number | undefined;
+  readonly canSeek?: boolean | undefined;
+}
+
+const PLAY_METHODS: Record<PlaybackMethod, PlayMethod> = {
+  directPlay: 'DirectPlay',
+  directStream: 'DirectStream',
+  transcode: 'Transcode',
+};
+
+/** Initial {@link PlaybackState} for a plan (position = the plan's start). */
+export function playbackStateFromPlan(plan: PlaybackPlan): PlaybackState {
+  return {
+    itemId: plan.itemId,
+    mediaSourceId: plan.mediaSource.id,
+    playSessionId: plan.playSessionId,
+    liveStreamId: plan.liveStreamId,
+    method: plan.method,
+    positionSeconds: plan.startSeconds,
+    audioStreamIndex: plan.audioStream?.index,
+    subtitleStreamIndex: plan.subtitleStream?.index ?? -1,
+    canSeek: true,
+  };
+}
+
+function toProgressInfo(state: PlaybackState): PlaybackStartInfo & PlaybackProgressInfo {
+  return {
+    ItemId: state.itemId,
+    MediaSourceId: state.mediaSourceId ?? null,
+    PlaySessionId: state.playSessionId ?? null,
+    LiveStreamId: state.liveStreamId ?? null,
+    PlayMethod: PLAY_METHODS[state.method],
+    PositionTicks: secondsToTicks(state.positionSeconds),
+    IsPaused: state.isPaused ?? false,
+    IsMuted: state.isMuted ?? false,
+    VolumeLevel: state.volumeLevel ?? null,
+    AudioStreamIndex: state.audioStreamIndex ?? null,
+    SubtitleStreamIndex: state.subtitleStreamIndex ?? -1,
+    CanSeek: state.canSeek ?? true,
+  };
+}
+
+/** Reports the start of playback (`POST /Sessions/Playing`). */
+export async function reportPlaybackStart(
+  session: UserSession,
+  state: PlaybackState,
+  options: { signal?: AbortSignal } = {},
+): Promise<void> {
+  await session.api.post<undefined>('/Sessions/Playing', {
+    body: toProgressInfo(state),
+    signal: options.signal,
+  });
+}
+
+/** Reports position/pause state (`POST /Sessions/Playing/Progress`); call every ~10 s and on changes. */
+export async function reportPlaybackProgress(
+  session: UserSession,
+  state: PlaybackState,
+  options: { signal?: AbortSignal } = {},
+): Promise<void> {
+  await session.api.post<undefined>('/Sessions/Playing/Progress', {
+    body: toProgressInfo(state),
+    signal: options.signal,
+  });
+}
+
+/**
+ * Reports the end of playback (`POST /Sessions/Playing/Stopped`); the server
+ * stores the resume position and marks the item watched near the end.
+ */
+export async function reportPlaybackStopped(
+  session: UserSession,
+  state: Pick<
+    PlaybackState,
+    'itemId' | 'mediaSourceId' | 'playSessionId' | 'liveStreamId' | 'positionSeconds'
+  > & { failed?: boolean },
+  options: { signal?: AbortSignal } = {},
+): Promise<void> {
+  const body: PlaybackStopInfo = {
+    ItemId: state.itemId,
+    MediaSourceId: state.mediaSourceId ?? null,
+    PlaySessionId: state.playSessionId ?? null,
+    LiveStreamId: state.liveStreamId ?? null,
+    PositionTicks: secondsToTicks(state.positionSeconds),
+    Failed: state.failed ?? false,
+  };
+  await session.api.post<undefined>('/Sessions/Playing/Stopped', { body, signal: options.signal });
+}
+
+/**
+ * Stops the server's transcode for this device / play session
+ * (`DELETE /Videos/ActiveEncodings`), e.g. before switching audio tracks.
+ */
+export async function stopTranscoding(
+  session: UserSession,
+  playSessionId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<void> {
+  await session.api.delete<undefined>('/Videos/ActiveEncodings', {
+    query: { deviceId: session.api.device.deviceId, playSessionId },
+    signal: options.signal,
+  });
+}

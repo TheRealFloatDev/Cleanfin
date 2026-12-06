@@ -1,0 +1,158 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { Profile } from '../profile';
+import type { KeyValueStorage } from '../storage';
+import { createProfileStore, MAX_RECENT_ADDRESSES, PROFILE_STORE_KEY } from './store';
+
+function memoryStorage(initial: Record<string, string> = {}): KeyValueStorage & {
+  data: Record<string, string>;
+} {
+  const data = { ...initial };
+  return {
+    data,
+    get: (key) => data[key] ?? null,
+    set: (key, value) => {
+      data[key] = value;
+    },
+    remove: (key) => {
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+      delete data[key];
+    },
+  };
+}
+
+function profile(id: string, lastUsedAt: number): Profile {
+  const [serverId = '', userId = ''] = id.split(':');
+  return {
+    id,
+    server: { id: serverId, name: 'Home', address: 'http://srv:8096', version: '10.11.0' },
+    user: { id: userId, name: userId },
+    accessToken: `token-${id}`,
+    lastUsedAt,
+  };
+}
+
+describe('createProfileStore', () => {
+  it('adds, lists by lastUsedAt and persists', () => {
+    const storage = memoryStorage();
+    const store = createProfileStore(storage);
+    store.saveProfile(profile('s:a', 10));
+    store.saveProfile(profile('s:b', 30));
+    store.saveProfile(profile('s:c', 20));
+    expect(store.get().profiles.map((p) => p.id)).toEqual(['s:b', 's:c', 's:a']);
+
+    const reloaded = createProfileStore(storage);
+    expect(reloaded.get().profiles.map((p) => p.id)).toEqual(['s:b', 's:c', 's:a']);
+    expect(JSON.parse(storage.data[PROFILE_STORE_KEY] ?? '{}')).toMatchObject({ version: 1 });
+  });
+
+  it('replaces profiles with the same id', () => {
+    const store = createProfileStore(memoryStorage());
+    store.saveProfile(profile('s:a', 1));
+    store.saveProfile({ ...profile('s:a', 1), accessToken: 'new' });
+    expect(store.get().profiles).toHaveLength(1);
+    expect(store.getProfile('s:a')?.accessToken).toBe('new');
+  });
+
+  it('sets the active profile and bumps lastUsedAt', () => {
+    let now = 100;
+    const store = createProfileStore(memoryStorage(), { now: () => now });
+    store.saveProfile(profile('s:a', 10));
+    store.saveProfile(profile('s:b', 50));
+    now = 200;
+    store.setActiveProfile('s:a');
+    const snapshot = store.get();
+    expect(snapshot.activeProfileId).toBe('s:a');
+    expect(snapshot.activeProfile?.lastUsedAt).toBe(200);
+    expect(snapshot.profiles[0]?.id).toBe('s:a');
+    expect(() => {
+      store.setActiveProfile('nope');
+    }).toThrow();
+    store.setActiveProfile(null);
+    expect(store.get().activeProfile).toBeNull();
+  });
+
+  it('clears the active profile when it is removed', () => {
+    const store = createProfileStore(memoryStorage());
+    store.saveProfile(profile('s:a', 1));
+    store.setActiveProfile('s:a');
+    store.removeProfile('s:a');
+    expect(store.get()).toMatchObject({ profiles: [], activeProfileId: null, activeProfile: null });
+  });
+
+  it('keeps a deduplicated, capped history of server addresses', () => {
+    const store = createProfileStore(memoryStorage());
+    for (let i = 0; i < MAX_RECENT_ADDRESSES + 3; i += 1) store.addRecentAddress(`host${i}`);
+    store.addRecentAddress(' host5 ');
+    store.addRecentAddress('');
+    const recent = store.get().recentAddresses;
+    expect(recent[0]).toBe('host5');
+    expect(recent).toHaveLength(MAX_RECENT_ADDRESSES);
+    expect(new Set(recent).size).toBe(recent.length);
+    store.removeRecentAddress('host5');
+    expect(store.get().recentAddresses).not.toContain('host5');
+  });
+
+  it('notifies subscribers with new snapshots and supports unsubscribe', () => {
+    const store = createProfileStore(memoryStorage());
+    const listener = vi.fn();
+    const unsubscribe = store.subscribe(listener);
+    expect(listener).not.toHaveBeenCalled();
+    store.saveProfile(profile('s:a', 1));
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenLastCalledWith(store.get());
+    unsubscribe();
+    store.saveProfile(profile('s:b', 1));
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['invalid JSON', '{not json'],
+    ['a string', '"hello"'],
+    ['an array', '[1,2]'],
+    ['null', 'null'],
+    ['a future version', JSON.stringify({ version: 99, profiles: [profile('s:a', 1)] })],
+  ])('starts empty for %s', (_, raw) => {
+    const store = createProfileStore(memoryStorage({ [PROFILE_STORE_KEY]: raw }));
+    expect(store.get()).toMatchObject({ profiles: [], activeProfileId: null, recentAddresses: [] });
+  });
+
+  it('keeps valid entries and drops broken ones', () => {
+    const raw = JSON.stringify({
+      version: 1,
+      activeProfileId: 's:missing',
+      recentAddresses: ['nas', 42, null, ''],
+      profiles: [
+        profile('s:a', 5),
+        { ...profile('s:b', 1), accessToken: '' },
+        { id: 's:c', server: { id: 's' }, user: { id: 'c' }, accessToken: 't' },
+        { ...profile('s:d', 1), lastUsedAt: 'yesterday' },
+        profile('s:a', 7),
+        'garbage',
+        null,
+      ],
+    });
+    const store = createProfileStore(memoryStorage({ [PROFILE_STORE_KEY]: raw }));
+    const snapshot = store.get();
+    expect(snapshot.profiles.map((p) => p.id)).toEqual(['s:a', 's:d']);
+    expect(snapshot.profiles[1]?.lastUsedAt).toBe(0);
+    expect(snapshot.activeProfileId).toBeNull();
+    expect(snapshot.recentAddresses).toEqual(['nas']);
+  });
+
+  it('survives storage that throws', () => {
+    const broken: KeyValueStorage = {
+      get: () => {
+        throw new Error('denied');
+      },
+      set: () => {
+        throw new Error('quota');
+      },
+      remove: () => undefined,
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const store = createProfileStore(broken);
+    store.saveProfile(profile('s:a', 1));
+    expect(store.get().profiles).toHaveLength(1);
+    warn.mockRestore();
+  });
+});
