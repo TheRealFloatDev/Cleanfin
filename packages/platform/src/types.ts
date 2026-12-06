@@ -66,6 +66,21 @@ export interface VideoCodecSupport {
   readonly maxWidth: number;
   readonly maxHeight: number;
   readonly maxBitDepth: 8 | 10 | 12;
+  /**
+   * Highest codec level, in Jellyfin's numbering: H.264 `level * 10` (5.1 → 51),
+   * HEVC `level * 30` (5.1 → 153), AV1 `seq_level_idx` (5.1 → 13). Absent = unknown.
+   */
+  readonly maxLevel?: number;
+  /** Dynamic-range formats this codec can carry on this device. Absent = SDR only. */
+  readonly hdr?: readonly HdrFormat[];
+}
+
+/** Dolby Vision details; only present when `hdr` contains `'dolbyVision'`. */
+export interface DolbyVisionSupport {
+  /** Supported DV profiles, e.g. `[5, 8]` (profile 7 dual-layer is never listed). */
+  readonly profiles: readonly number[];
+  /** Containers in which DV is decoded as DV (others fall back to the base layer). */
+  readonly containers: readonly ContainerFormat[];
 }
 
 /**
@@ -84,7 +99,14 @@ export interface MediaCapabilities {
   readonly hdr: readonly HdrFormat[];
   /** Upper bound in bits/s for direct streaming, if known. */
   readonly maxStreamingBitrate?: number;
+  /** Dolby Vision profile/container limits. Absent when DV is unsupported. */
+  readonly dolbyVision?: DolbyVisionSupport;
+  /** Per-codec channel limits for decoded audio, e.g. `{ flac: 2 }`. */
+  readonly audioMaxChannels?: Readonly<Partial<Record<AudioCodec, number>>>;
 }
+
+/** Foreground state of the app (TV: app switched away / relaunched; browser: tab hidden). */
+export type AppVisibility = 'visible' | 'hidden';
 
 /**
  * Everything platform-specific the app needs. One adapter per platform
@@ -122,4 +144,12 @@ export interface Platform {
    * No-op where unsupported.
    */
   setScreensaverEnabled(enabled: boolean): void;
+
+  /**
+   * Whether the app is in the foreground. Flips to `'hidden'` when the user
+   * switches apps / opens the TV home screen or the tab is hidden, back to
+   * `'visible'` on return (webOS: also on `webOSRelaunch`). The player pauses
+   * and reports progress on `'hidden'`.
+   */
+  readonly visibility: Subscribable<AppVisibility>;
 }
