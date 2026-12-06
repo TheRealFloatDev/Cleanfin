@@ -34,6 +34,7 @@ export const de: Translation = {
     search: 'Suche',
     profile: 'Profil',
     settings: 'Einstellungen',
+    comingSoon: 'Folgt in Kürze',
   },
 
   onboarding: {
@@ -112,6 +113,18 @@ export const de: Translation = {
       resume: 'Fortsetzen',
       moreInfo: 'Mehr Infos',
     },
+    emptyTitle: 'Hier ist noch nichts',
+    emptyBody: 'Füge in Jellyfin eine Film- oder Serienbibliothek hinzu, dann erscheint sie hier.',
+    errorTitle: 'Startseite kann nicht geladen werden',
+    errorBody: 'Prüfe, ob der Server läuft und dein Fernseher mit dem Netzwerk verbunden ist.',
+    switchProfile: 'Profil wechseln',
+  },
+
+  media: {
+    episode: 'S{season} · E{episode}',
+    episodeTitle: 'S{season} · E{episode} {title}',
+    episodeNumber: '{number}. {title}',
+    playerComingSoon: 'Der Player folgt.',
   },
 
   library: {
@@ -175,6 +188,28 @@ export const de: Translation = {
     ends: 'Endet um {time}',
     about: 'Info',
     rating: 'FSK {rating}',
+    resumeRemaining: 'Fortsetzen · noch {duration}',
+    resumeEpisode: 'S{season} · E{episode} fortsetzen',
+    playEpisodeShort: 'S{season} · E{episode} abspielen',
+    startOver: 'Von vorn',
+    addToMyList: 'Zu Meine Liste hinzufügen',
+    removeFromMyList: 'Aus Meiner Liste entfernen',
+    addedToList: 'Zu Meine Liste hinzugefügt',
+    removedFromList: 'Aus Meiner Liste entfernt',
+    markedWatched: 'Als gesehen markiert',
+    markedUnwatched: 'Als ungesehen markiert',
+    markSeasonWatched: 'Ganze Staffel als gesehen markieren',
+    seasonMarkedWatched: 'Staffel als gesehen markiert',
+    goToShow: 'Zur Serie',
+    details: 'Details',
+    actionFailed: 'Das hat nicht geklappt. Bitte versuche es erneut.',
+    fileInfo: 'Infos zur Datei',
+    resolution: 'Auflösung',
+    video: 'Video',
+    container: 'Container',
+    director: 'Regie',
+    inCollection: 'In dieser Sammlung',
+    noOverview: 'Keine Beschreibung vorhanden.',
   },
 
   player: {

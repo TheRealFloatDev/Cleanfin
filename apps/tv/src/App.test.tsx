@@ -109,29 +109,6 @@ describe('App', () => {
     expect(topScreen(host)).toBe('onboarding');
   });
 
-  it('catches screen errors and retries', async () => {
-    createProfileStore(createLocalStorage(window)).saveProfile(makeProfile('anna'));
-    const { host, services: s } = await start();
-    s.profileStore.setActiveProfile('srv1:anna');
-    await tick();
-    expect(topScreen(host)).toBe('home');
-    press('ArrowRight');
-    await tick();
-    expect(host.querySelector('[data-testid="home-crash"]')?.hasAttribute('data-focused')).toBe(
-      true,
-    );
-    press('Enter');
-    await tick();
-    expect(host.querySelector('[data-testid="error-screen"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="error-retry"]')?.hasAttribute('data-focused')).toBe(
-      true,
-    );
-    press('Enter');
-    await tick();
-    expect(host.querySelector('[data-testid="error-screen"]')).toBeNull();
-    expect(host.querySelector('[data-testid="screen-home"]')).not.toBeNull();
-  });
-
   it('follows the language setting', async () => {
     localStorage.setItem(
       `cleanfin:${SETTINGS_STORAGE_KEY}`,

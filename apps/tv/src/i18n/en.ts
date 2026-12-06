@@ -40,6 +40,7 @@ export const en = {
     search: 'Search',
     profile: 'Profile',
     settings: 'Settings',
+    comingSoon: 'Coming soon',
   },
 
   onboarding: {
@@ -117,6 +118,18 @@ export const en = {
       resume: 'Resume',
       moreInfo: 'More Info',
     },
+    emptyTitle: 'Nothing Here Yet',
+    emptyBody: 'Add a movie or TV show library in Jellyfin and it will show up here.',
+    errorTitle: 'Can’t Load Your Home',
+    errorBody: 'Check that the server is running and your TV is connected to the network.',
+    switchProfile: 'Switch Profile',
+  },
+
+  media: {
+    episode: 'S{season} · E{episode}',
+    episodeTitle: 'S{season} · E{episode} {title}',
+    episodeNumber: '{number}. {title}',
+    playerComingSoon: 'The player is coming soon.',
   },
 
   library: {
@@ -180,6 +193,28 @@ export const en = {
     ends: 'Ends at {time}',
     about: 'About',
     rating: 'Rated {rating}',
+    resumeRemaining: 'Resume · {duration} left',
+    resumeEpisode: 'Resume S{season} · E{episode}',
+    playEpisodeShort: 'Play S{season} · E{episode}',
+    startOver: 'Start Over',
+    addToMyList: 'Add to My List',
+    removeFromMyList: 'Remove from My List',
+    addedToList: 'Added to My List',
+    removedFromList: 'Removed from My List',
+    markedWatched: 'Marked as watched',
+    markedUnwatched: 'Marked as unwatched',
+    markSeasonWatched: 'Mark Season as Watched',
+    seasonMarkedWatched: 'Season marked as watched',
+    goToShow: 'Go to Show',
+    details: 'Details',
+    actionFailed: 'That didn’t work. Please try again.',
+    fileInfo: 'File Info',
+    resolution: 'Resolution',
+    video: 'Video',
+    container: 'Container',
+    director: 'Director',
+    inCollection: 'In This Collection',
+    noOverview: 'No description available.',
   },
 
   player: {
