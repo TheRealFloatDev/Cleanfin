@@ -19,6 +19,7 @@ import {
   type TransitionDriver,
 } from './router';
 import type { ScreenParams } from './screens/params';
+import { handleUnauthorized } from './screens/profiles/session-expiry';
 import { screens } from './screens/registry';
 import {
   bindQueryFocusToVisibility,
@@ -138,6 +139,9 @@ export function App(props: AppProps): JSX.Element {
               device={services.device}
               client={services.client}
               queryClient={services.queryClient}
+              onUnauthorized={(profile) => {
+                handleUnauthorized({ store: profileStore, storage: platform.storage }, profile.id);
+              }}
             >
               <RouterProvider router={router}>
                 <LayersProvider layers={layers}>

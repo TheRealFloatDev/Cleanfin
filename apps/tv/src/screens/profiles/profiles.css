@@ -1,0 +1,197 @@
+/*
+ * "Who's watching?" and the profile tiles (also used for the user choice of
+ * the password sign-in). Focus: transform/opacity only.
+ */
+
+.pf-screen {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  background: radial-gradient(ellipse 1500px 820px at 50% -12%, #18191d 0%, #000 72%);
+  color: var(--cf-color-text-primary);
+}
+
+.pf-content {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+}
+
+.pf-title {
+  position: absolute;
+  top: 264px;
+  left: 0;
+  width: 1920px;
+  margin: 0;
+  text-align: center;
+  font-size: var(--cf-type-title1-size);
+  line-height: var(--cf-type-title1-line);
+  font-weight: var(--cf-type-title1-weight);
+  letter-spacing: var(--cf-type-title1-tracking);
+}
+
+.pf-content .pf-row {
+  position: absolute;
+  top: 448px;
+  left: var(--cf-safe-area-x);
+}
+
+/* ---- Row -------------------------------------------------------------------- */
+
+.pf-row {
+  /* Room for the focus lift and glow above/below; no clipping sideways inside the stage. */
+  padding: 24px 0;
+}
+
+.pf-row__track {
+  display: flex;
+  align-items: flex-start;
+}
+
+.pf-row.is-centred .pf-row__track {
+  justify-content: center;
+}
+
+.pf-row__track > * + * {
+  margin-left: var(--pf-gap, 48px);
+}
+
+.pf-row__track.is-animated {
+  transition: transform var(--cf-duration-screen) var(--cf-easing-standard);
+}
+
+/* ---- Tile -------------------------------------------------------------------- */
+
+.pf-tile {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.pf-tile__frame {
+  position: relative;
+  transform: scale(1);
+  transition: transform var(--cf-duration-focus) var(--cf-easing-spring);
+}
+
+.pf-tile[data-focused] .pf-tile__frame {
+  transform: scale(var(--cf-focus-scale));
+}
+
+.pf-tile__art,
+.pf-tile__glow,
+.pf-tile__shadow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+.pf-tile__shadow {
+  box-shadow: var(--cf-shadow-focus);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.pf-tile__glow {
+  box-shadow:
+    inset 0 0 0 4px rgba(255, 255, 255, 0.9),
+    0 0 40px rgba(255, 255, 255, 0.14);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+  pointer-events: none;
+}
+
+.pf-tile[data-focused] .pf-tile__glow,
+.pf-tile[data-focused] .pf-tile__shadow {
+  opacity: 1;
+}
+
+.pf-tile.is-dimmed .pf-tile__art {
+  opacity: 0.45;
+}
+
+.pf-tile.is-outlined .pf-tile__art {
+  background: var(--cf-color-surface1);
+  box-shadow: inset 0 0 0 2px var(--cf-color-hairline);
+}
+
+.pf-tile__meta {
+  width: 100%;
+  margin-top: 32px;
+  text-align: center;
+  opacity: 0.62;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity var(--cf-duration-focus) var(--cf-easing-standard),
+    transform var(--cf-duration-focus) var(--cf-easing-spring);
+}
+
+/* The circle grows by (scale − 1) × size / 2 downwards; the text follows. */
+.pf-tile[data-focused] .pf-tile__meta {
+  opacity: 1;
+  transform: translate3d(0, 8px, 0);
+}
+
+.pf-tile__name {
+  font-size: var(--cf-type-headline-size);
+  line-height: var(--cf-type-headline-line);
+  font-weight: var(--cf-type-headline-weight);
+}
+
+.pf-tile__detail {
+  margin-top: 2px;
+  font-size: var(--cf-type-caption-size);
+  line-height: var(--cf-type-caption-line);
+  color: var(--cf-color-text-secondary);
+}
+
+.pf-tile__detail.is-note {
+  color: var(--cf-color-text-primary);
+}
+
+:root[data-cf-motion='reduced'] .pf-tile[data-focused] .pf-tile__meta {
+  transform: none;
+}
+
+/* ---- Avatar --------------------------------------------------------------------- */
+
+.pf-avatar {
+  position: relative;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pf-avatar__initials {
+  font-weight: var(--cf-font-weight-semibold);
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.pf-avatar__image {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.pf-glyph {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--cf-color-text-secondary);
+}

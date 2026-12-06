@@ -64,6 +64,12 @@ export interface SessionProviderProps {
   device: DeviceInfo;
   client: ClientInfo;
   queryClient: QueryClient;
+  /**
+   * The server rejected the active profile's token (HTTP 401). Forwarded to
+   * core's `onUnauthorized` of the session's API client – takes effect once
+   * `createUserSession` passes that option on to `createApiClient`.
+   */
+  onUnauthorized?: (profile: Profile) => void;
   children?: JSX.Element;
 }
 
@@ -96,7 +102,14 @@ export function SessionProvider(props: SessionProviderProps): JSX.Element {
   const session = createMemo<AppSession | null>(() => {
     const current = activeProfile();
     if (!current) return null;
-    const user = createUserSession(current, { device, client });
+    // Spread: `createUserSession` does not declare `onUnauthorized` yet; it is
+    // ignored until core forwards it to `createApiClient`.
+    const unauthorized = {
+      onUnauthorized: () => {
+        props.onUnauthorized?.(current);
+      },
+    };
+    const user = createUserSession(current, { device, client, ...unauthorized });
     const profileId = current.id;
     return {
       ...user,

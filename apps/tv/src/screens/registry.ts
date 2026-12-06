@@ -1,12 +1,16 @@
 import type { ScreenRegistry } from '../router';
 import { HomeScreen } from './HomeScreen';
-import { OnboardingScreen } from './OnboardingScreen';
+import { LoginPasswordScreen } from './onboarding/LoginPasswordScreen';
+import { LoginScreen } from './onboarding/LoginScreen';
+import { ServerScreen } from './onboarding/ServerScreen';
 import type { ScreenParams } from './params';
-import { ProfilesScreen } from './ProfilesScreen';
+import { ProfilesScreen } from './profiles/ProfilesScreen';
 
 /** Screen name → component. Every key of `ScreenParams` must be here (checked by the type). */
 export const screens: ScreenRegistry<ScreenParams> = {
-  onboarding: OnboardingScreen,
+  onboarding: ServerScreen,
+  login: LoginScreen,
+  loginPassword: LoginPasswordScreen,
   profiles: ProfilesScreen,
   home: HomeScreen,
 };
