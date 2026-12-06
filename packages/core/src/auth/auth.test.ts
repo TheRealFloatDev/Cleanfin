@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createApiClient } from '../http/client';
-import { AbortedError, NetworkError, UnauthorizedError } from '../http/errors';
+import { AbortedError, HttpError, NetworkError, UnauthorizedError } from '../http/errors';
 import { createMockFetch, json, TEST_CLIENT, TEST_DEVICE } from '../testing/mock-fetch';
 import {
   isQuickConnectEnabled,
@@ -123,8 +123,17 @@ describe('Quick Connect', () => {
     ).rejects.toBeInstanceOf(QuickConnectExpiredError);
   });
 
-  it('tolerates transient network errors, then gives up', async () => {
+  it('keeps polling through 5xx, timeouts and network errors with backoff', async () => {
     const { api } = setup();
+    const outcomes: (() => Promise<Response>)[] = [
+      () => Promise.resolve(new Response('', { status: 503 })),
+      () => Promise.reject(new TypeError('offline')),
+      () => Promise.resolve(new Response('', { status: 500 })),
+      () => Promise.resolve(new Response('', { status: 502 })),
+      () => Promise.reject(new TypeError('offline')),
+      () => Promise.resolve(new Response('', { status: 504 })),
+      () => Promise.resolve(json({ Authenticated: true })),
+    ];
     let calls = 0;
     const flaky = createApiClient({
       address: api.address,
@@ -132,18 +141,97 @@ describe('Quick Connect', () => {
       client: TEST_CLIENT,
       fetch: (url) => {
         if (url.includes('/QuickConnect/Initiate'))
-          return Promise.resolve(json({ Code: '1', Secret: 's' }));
+          return Promise.resolve(json({ Code: '1', Secret: 's3cr3t' }));
+        if (url.includes('/Users/AuthenticateWithQuickConnect'))
+          return Promise.resolve(json(AUTH_RESULT));
+        const outcome = outcomes[calls];
         calls += 1;
-        return Promise.reject(new TypeError('offline'));
+        return outcome ? outcome() : Promise.resolve(json({ Authenticated: true }));
       },
     });
     const clock = virtualTime();
     const session = await startQuickConnect(flaky);
-    await expect(
-      session.waitForAuthorization({ now: clock.now, sleep: clock.sleep, initialIntervalMs: 1000 }),
-    ).rejects.toBeInstanceOf(NetworkError);
-    expect(calls).toBe(5);
+    const result = await session.waitForAuthorization({
+      now: clock.now,
+      sleep: clock.sleep,
+      initialIntervalMs: 1000,
+      maxIntervalMs: 8000,
+    });
+    expect(result.accessToken).toBe('token-1');
+    expect(calls).toBe(7);
     expect(clock.sleeps[0]).toBe(2000); // doubled after the failure
+    expect(Math.max(...clock.sleeps)).toBeLessThanOrEqual(8000);
+  });
+
+  it('treats a timed-out poll as transient', async () => {
+    const { api } = setup();
+    let calls = 0;
+    const slow = createApiClient({
+      address: api.address,
+      device: TEST_DEVICE,
+      client: TEST_CLIENT,
+      timeoutMs: 5,
+      fetch: (url, init) => {
+        if (url.includes('/QuickConnect/Initiate'))
+          return Promise.resolve(json({ Code: '1', Secret: 's' }));
+        if (url.includes('/Users/AuthenticateWithQuickConnect'))
+          return Promise.resolve(json(AUTH_RESULT));
+        calls += 1;
+        if (calls > 1) return Promise.resolve(json({ Authenticated: true }));
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        });
+      },
+    });
+    const clock = virtualTime();
+    const session = await startQuickConnect(slow);
+    await expect(
+      session.waitForAuthorization({ now: clock.now, sleep: clock.sleep }),
+    ).resolves.toMatchObject({ accessToken: 'token-1' });
+    expect(calls).toBe(2);
+  });
+
+  it('gives up with the last transient error when the code lifetime ends', async () => {
+    const { api } = setup();
+    const offline = createApiClient({
+      address: api.address,
+      device: TEST_DEVICE,
+      client: TEST_CLIENT,
+      fetch: (url) => {
+        if (url.includes('/QuickConnect/Initiate'))
+          return Promise.resolve(json({ Code: '1', Secret: 's3cr3t' }));
+        return Promise.reject(new TypeError('offline'));
+      },
+    });
+    const clock = virtualTime();
+    const session = await startQuickConnect(offline);
+    const error = await session
+      .waitForAuthorization({ now: clock.now, sleep: clock.sleep, timeoutMs: 60_000 })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(NetworkError);
+    expect(
+      JSON.stringify({ message: (error as Error).message, url: (error as NetworkError).url }),
+    ).not.toContain('s3cr3t');
+    expect(clock.sleeps.length).toBeGreaterThan(5);
+  });
+
+  it('stops on other 4xx answers without leaking the secret', async () => {
+    const { mock, api } = setup();
+    mock
+      .on('POST', '/QuickConnect/Initiate', { Code: '1', Secret: 's3cr3t' })
+      .on('GET', '/QuickConnect/Connect', new Response('bad', { status: 400 }));
+    const session = await startQuickConnect(api);
+    const clock = virtualTime();
+    const error = await session
+      .waitForAuthorization({ now: clock.now, sleep: clock.sleep })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(HttpError);
+    expect((error as HttpError).status).toBe(400);
+    expect((error as HttpError).url).not.toContain('s3cr3t');
+    expect((error as HttpError).message).not.toContain('s3cr3t');
+    expect(clock.sleeps).toEqual([]);
   });
 
   it('reports a disabled server', async () => {

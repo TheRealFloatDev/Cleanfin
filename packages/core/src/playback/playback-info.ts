@@ -11,6 +11,7 @@ import { toMediaSource } from '../library/mapping';
 import type { MediaSource, MediaStream } from '../library/types';
 import type { UserSession } from '../session';
 import { secondsToTicks } from '../util/ticks';
+import { audioCopyVerdict, queryParams, videoCopyVerdict } from './stream-copy';
 
 export type PlaybackMethod = 'directPlay' | 'directStream' | 'transcode';
 export type { TranscodeReason };
@@ -42,17 +43,31 @@ export interface PlaybackPlan {
   readonly mediaSource: MediaSource;
   readonly playSessionId?: string;
   readonly liveStreamId?: string;
-  /** Why the server does not direct-play (empty for direct play). */
+  /**
+   * Why the server does not direct-play (empty for direct play). Informational
+   * only: a reason such as `VideoRangeTypeNotSupported` does not mean the
+   * video is re-encoded (see {@link isVideoDirect}).
+   */
   readonly transcodeReasons: readonly TranscodeReason[];
-  /** Whether the video is passed through unchanged (direct play / remux). */
-  readonly isVideoDirect: boolean;
-  /** Whether the audio is passed through unchanged. */
-  readonly isAudioDirect: boolean;
+  /**
+   * Whether the video is passed through unchanged (direct play, or a remux
+   * that copies it). Derived from the transcoding URL's parameters with the
+   * server's stream-copy rules; `undefined` when they do not decide it.
+   */
+  readonly isVideoDirect: boolean | undefined;
+  /** Whether the audio is passed through unchanged; `undefined` = not decidable. */
+  readonly isAudioDirect: boolean | undefined;
   readonly audioStream?: MediaStream;
   /** Selected subtitle, if any. */
   readonly subtitleStream?: MediaStream;
   /** `true` if the selected subtitle is burned into the video. */
   readonly subtitleBurnedIn: boolean;
+  /**
+   * Subtitle stream indexes the server would burn into the video if selected
+   * (image formats such as PGS/VobSub, ASS), which forces a video transcode.
+   * For marking those tracks in the subtitle menu.
+   */
+  readonly burnInSubtitleIndexes: readonly number[];
   /** All subtitles available as external WebVTT (for the subtitle menu and renderer). */
   readonly externalSubtitles: readonly ExternalSubtitle[];
   /** Start position the plan was requested for. */
@@ -75,7 +90,11 @@ export interface PlaybackInfoOptions {
   readonly mediaSourceId?: string | undefined;
   readonly startSeconds?: number | undefined;
   readonly audioStreamIndex?: number | undefined;
-  /** Subtitle stream index; `-1` disables subtitles. */
+  /**
+   * Subtitle stream index; `-1` (the default) disables subtitles. Sent
+   * explicitly: without it, Jellyfin picks the default subtitle itself and
+   * burns it in if it is an image format (video transcode).
+   */
   readonly subtitleStreamIndex?: number | undefined;
   /** Bitrate cap in bit/s. Default: the device profile's. */
   readonly maxStreamingBitrate?: number | undefined;
@@ -99,6 +118,7 @@ export async function getPlaybackInfo(
   options: PlaybackInfoOptions,
 ): Promise<PlaybackPlan> {
   const startSeconds = options.startSeconds ?? 0;
+  const subtitleStreamIndex = options.subtitleStreamIndex ?? -1;
   const body: PlaybackInfoDto = {
     UserId: session.userId,
     DeviceProfile: options.deviceProfile,
@@ -106,7 +126,7 @@ export async function getPlaybackInfo(
       options.maxStreamingBitrate ?? options.deviceProfile.MaxStreamingBitrate ?? null,
     StartTimeTicks: secondsToTicks(startSeconds),
     AudioStreamIndex: options.audioStreamIndex ?? null,
-    SubtitleStreamIndex: options.subtitleStreamIndex ?? null,
+    SubtitleStreamIndex: subtitleStreamIndex,
     MediaSourceId: options.mediaSourceId ?? null,
     EnableDirectPlay: options.enableDirectPlay ?? true,
     EnableDirectStream: options.enableDirectStream ?? true,
@@ -122,66 +142,48 @@ export async function getPlaybackInfo(
   return normalizePlaybackInfo(session.api, itemId, response, {
     mediaSourceId: options.mediaSourceId,
     audioStreamIndex: options.audioStreamIndex,
-    subtitleStreamIndex: options.subtitleStreamIndex,
+    subtitleStreamIndex,
     startSeconds,
   });
 }
 
-const VIDEO_REASONS: readonly TranscodeReason[] = [
-  'VideoCodecNotSupported',
-  'VideoProfileNotSupported',
-  'VideoLevelNotSupported',
-  'VideoResolutionNotSupported',
-  'VideoBitDepthNotSupported',
-  'VideoFramerateNotSupported',
-  'RefFramesNotSupported',
-  'AnamorphicVideoNotSupported',
-  'InterlacedVideoNotSupported',
-  'VideoBitrateNotSupported',
-  'ContainerBitrateExceedsLimit',
-  'UnknownVideoStreamInfo',
-  'VideoRangeTypeNotSupported',
-  'VideoCodecTagNotSupported',
-  'SubtitleCodecNotSupported',
-];
-
-const AUDIO_REASONS: readonly TranscodeReason[] = [
-  'AudioCodecNotSupported',
-  'AudioIsExternal',
-  'SecondaryAudioNotSupported',
-  'AudioChannelsNotSupported',
-  'AudioProfileNotSupported',
-  'AudioSampleRateNotSupported',
-  'AudioBitDepthNotSupported',
-  'AudioBitrateNotSupported',
-  'UnknownAudioStreamInfo',
-];
-
-const isVideoDirect = (reasons: readonly TranscodeReason[]): boolean =>
-  !reasons.some((r) => VIDEO_REASONS.includes(r));
-const isAudioDirect = (reasons: readonly TranscodeReason[]): boolean =>
-  !reasons.some((r) => AUDIO_REASONS.includes(r));
-
-function parseReasons(url: string): TranscodeReason[] {
-  const match = /[?&]TranscodeReasons=([^&]*)/i.exec(url);
-  if (!match?.[1]) return [];
-  return decodeURIComponent(match[1])
+function parseReasons(params: Map<string, string>): TranscodeReason[] {
+  return (params.get('transcodereasons') ?? '')
     .split(',')
+    .map((r) => r.trim())
     .filter((r) => r !== '') as TranscodeReason[];
 }
 
-function hasTokenParam(url: string): boolean {
-  return /[?&](api_key|ApiKey)=/i.test(url);
+function hasTokenParam(params: Map<string, string>): boolean {
+  return params.has('api_key') || params.has('apikey');
 }
 
-/** Turns a server-relative URL into an absolute one carrying the token. */
+/** Whether `url` points at the server `address` (same origin, path inside its base path). */
+function isOnServer(url: URL, address: string): boolean {
+  let base: URL;
+  try {
+    base = new URL(address);
+  } catch {
+    return false;
+  }
+  if (url.origin !== base.origin) return false;
+  const prefix = base.pathname.replace(/\/+$/, '');
+  return prefix === '' || url.pathname === prefix || url.pathname.startsWith(`${prefix}/`);
+}
+
+/** Turns a server-relative URL into an absolute one carrying the token (only for the server). */
 function absoluteUrl(api: ApiClient, relative: string): string {
   const absolute = /^https?:\/\//i.test(relative)
     ? relative
     : `${api.address}${relative.startsWith('/') ? '' : '/'}${relative}`;
-  if (!api.accessToken || hasTokenParam(absolute) || !absolute.startsWith(api.address)) {
+  if (!api.accessToken || hasTokenParam(queryParams(absolute))) return absolute;
+  let parsed: URL;
+  try {
+    parsed = new URL(absolute);
+  } catch {
     return absolute;
   }
+  if (!isOnServer(parsed, api.address)) return absolute;
   return `${absolute}${absolute.includes('?') ? '&' : '?'}api_key=${encodeURIComponent(api.accessToken)}`;
 }
 
@@ -221,12 +223,14 @@ export function normalizePlaybackInfo(
   const mediaSource = toMediaSource(dto);
   const playSessionId = response?.PlaySessionId ?? undefined;
   const liveStreamId = dto.LiveStreamId ?? undefined;
+  const streams = mediaSource.streams;
 
   let method: PlaybackMethod;
   let url: string;
   let protocol: 'http' | 'hls' = 'http';
   let container: string | undefined;
   let reasons: TranscodeReason[] = [];
+  let params: Map<string, string> | undefined;
 
   const staticUrl = (): string => {
     container = firstContainer(dto.Container);
@@ -252,11 +256,9 @@ export function normalizePlaybackInfo(
     method = 'directStream';
     url = staticUrl();
   } else if (dto.TranscodingUrl) {
-    reasons = parseReasons(dto.TranscodingUrl);
-    // Only container-level reasons (e.g. `ContainerNotSupported`, or
-    // `DirectPlayError` as 10.11+/12.x report it): the server remuxes and
-    // copies both streams.
-    method = isVideoDirect(reasons) && isAudioDirect(reasons) ? 'directStream' : 'transcode';
+    params = queryParams(dto.TranscodingUrl);
+    reasons = parseReasons(params);
+    method = 'transcode'; // refined below once the streams are known
     url = absoluteUrl(api, dto.TranscodingUrl);
     protocol = dto.TranscodingSubProtocol === 'hls' ? 'hls' : 'http';
     container = dto.TranscodingContainer ?? undefined;
@@ -264,15 +266,38 @@ export function normalizePlaybackInfo(
     throw new PlaybackError('NoCompatibleStream', 'No playable stream for this device');
   }
 
-  const streams = mediaSource.streams;
-  const audioIndex = request.audioStreamIndex ?? mediaSource.defaultAudioStreamIndex;
+  const urlAudioIndex = params ? Number(params.get('audiostreamindex') ?? NaN) : NaN;
+  const audioIndex = Number.isInteger(urlAudioIndex)
+    ? urlAudioIndex
+    : (request.audioStreamIndex ?? mediaSource.defaultAudioStreamIndex);
   const audioStream = streams.find((s) => s.type === 'audio' && s.index === audioIndex);
   const subtitleIndex = request.subtitleStreamIndex ?? mediaSource.defaultSubtitleStreamIndex;
   const subtitleStream =
     subtitleIndex !== undefined && subtitleIndex >= 0
       ? streams.find((s) => s.type === 'subtitle' && s.index === subtitleIndex)
       : undefined;
-  const subtitleBurnedIn = subtitleStream?.deliveryMethod === 'Encode' && method !== 'directPlay';
+
+  let isVideoDirect: boolean | undefined = true;
+  let isAudioDirect: boolean | undefined = true;
+  let subtitleBurnedIn = false;
+  if (params) {
+    const video = streams.find((s) => s.type === 'video');
+    isVideoDirect = videoCopyVerdict(params, video);
+    isAudioDirect = audioStream ? audioCopyVerdict(params, audioStream) : undefined;
+    // No audio track at all: nothing to re-encode.
+    if (!streams.some((s) => s.type === 'audio')) isAudioDirect = true;
+    // The server copies both streams: a remux, reported as DirectStream.
+    if (isVideoDirect === true && isAudioDirect === true) method = 'directStream';
+    const burnIndex = Number(params.get('subtitlestreamindex') ?? NaN);
+    subtitleBurnedIn =
+      Number.isInteger(burnIndex) &&
+      burnIndex >= 0 &&
+      params.get('subtitlemethod')?.toLowerCase() === 'encode';
+  }
+
+  const burnInSubtitleIndexes = streams
+    .filter((s) => s.type === 'subtitle' && s.deliveryMethod === 'Encode')
+    .map((s) => s.index);
 
   const externalSubtitles: ExternalSubtitle[] = [];
   for (const stream of dto.MediaStreams ?? []) {
@@ -305,11 +330,12 @@ export function normalizePlaybackInfo(
     playSessionId,
     liveStreamId,
     transcodeReasons: reasons,
-    isVideoDirect: isVideoDirect(reasons),
-    isAudioDirect: isAudioDirect(reasons),
+    isVideoDirect,
+    isAudioDirect,
     audioStream,
     subtitleStream,
     subtitleBurnedIn,
+    burnInSubtitleIndexes,
     externalSubtitles,
     startSeconds: request.startSeconds ?? 0,
   };

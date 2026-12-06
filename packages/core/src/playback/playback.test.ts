@@ -32,6 +32,12 @@ const STREAMS: MediaSourceInfo['MediaStreams'] = [
     Index: 0,
     Type: 'Video',
     Codec: 'hevc',
+    Profile: 'Main 10',
+    Level: 153,
+    BitDepth: 10,
+    Width: 3840,
+    Height: 2160,
+    BitRate: 60_000_000,
     VideoRange: 'HDR',
     VideoRangeType: 'DOVIWithHDR10',
     AudioSpatialFormat: 'None',
@@ -51,6 +57,7 @@ const STREAMS: MediaSourceInfo['MediaStreams'] = [
     Type: 'Audio',
     Codec: 'eac3',
     Channels: 6,
+    BitRate: 768_000,
     VideoRange: 'Unknown',
     VideoRangeType: 'Unknown',
     AudioSpatialFormat: 'DolbyAtmos',
@@ -155,64 +162,167 @@ describe('normalizePlaybackInfo', () => {
     expect(new URL(plan.url).pathname).toBe('/Videos/m1/stream.mp4');
   });
 
-  it('classifies a remux (container-only reasons) as direct stream', () => {
+  /** HLS URL as Jellyfin 10.11 builds it (StreamInfo.ToUrl) for the WEBOS6-like profile. */
+  const HEVC_COPY_OPTIONS =
+    'hevc-level=153&hevc-videobitdepth=10&hevc-profile=main10' +
+    '&hevc-rangetype=SDR,HDR10,HDR10Plus,HLG,DOVI,DOVIWithHDR10,DOVIWithHLG,DOVIWithSDR,DOVIWithHDR10Plus';
+  const hlsUrl = (params: string) =>
+    `/videos/m1/master.m3u8?DeviceId=device-1&MediaSourceId=src1&${params}` +
+    '&VideoBitrate=399232000&AudioBitrate=768000&SegmentContainer=mp4&PlaySessionId=ps2&ApiKey=tok';
+
+  it('classifies a remux from the URL, even with video transcode reasons (DV from MKV)', () => {
     const { api } = setup();
-    const plan = normalizePlaybackInfo(api, 'm1', {
-      PlaySessionId: 'ps2',
-      MediaSources: [
-        source({
-          SupportsDirectStream: true,
-          TranscodingUrl:
-            '/videos/m1/master.m3u8?DeviceId=device-1&MediaSourceId=src1&VideoCodec=h264,hevc&AudioCodec=eac3&PlaySessionId=ps2&ApiKey=tok&TranscodeReasons=ContainerNotSupported',
-          TranscodingSubProtocol: 'hls',
-          TranscodingContainer: 'mp4',
-        }),
-      ],
-    });
+    const url = hlsUrl(
+      `VideoCodec=h264,hevc&AudioCodec=eac3&AudioStreamIndex=2&${HEVC_COPY_OPTIONS}` +
+        '&eac3-audiochannels=6&TranscodeReasons=VideoRangeTypeNotSupported',
+    );
+    const plan = normalizePlaybackInfo(
+      api,
+      'm1',
+      {
+        PlaySessionId: 'ps2',
+        MediaSources: [
+          source({
+            SupportsDirectStream: true,
+            TranscodingUrl: url,
+            TranscodingSubProtocol: 'hls',
+            TranscodingContainer: 'mp4',
+          }),
+        ],
+      },
+      { audioStreamIndex: 2 },
+    );
     expect(plan).toMatchObject({
       method: 'directStream',
       protocol: 'hls',
       container: 'mp4',
-      transcodeReasons: ['ContainerNotSupported'],
+      transcodeReasons: ['VideoRangeTypeNotSupported'],
       isVideoDirect: true,
       isAudioDirect: true,
     });
     // Token already present: not appended twice.
-    expect(plan.url).toBe(
-      'http://srv:8096/videos/m1/master.m3u8?DeviceId=device-1&MediaSourceId=src1&VideoCodec=h264,hevc&AudioCodec=eac3&PlaySessionId=ps2&ApiKey=tok&TranscodeReasons=ContainerNotSupported',
-    );
+    expect(plan.url).toBe(`http://srv:8096${url}`);
   });
 
-  it('classifies audio-only transcodes and burned-in subtitles as transcode', () => {
+  it('detects video and audio re-encodes from the URL', () => {
     const { api } = setup();
-    const audioOnly = normalizePlaybackInfo(api, 'm1', {
-      MediaSources: [
-        source({
-          TranscodingUrl:
-            '/videos/m1/master.m3u8?AudioCodec=ac3&TranscodeReasons=AudioCodecNotSupported',
-          TranscodingSubProtocol: 'hls',
-          TranscodingContainer: 'mp4',
-        }),
-      ],
-    });
+    const plan = (url: string) =>
+      normalizePlaybackInfo(api, 'm1', {
+        MediaSources: [
+          source({
+            TranscodingUrl: url,
+            TranscodingSubProtocol: 'hls',
+            TranscodingContainer: 'mp4',
+          }),
+        ],
+      });
+
+    // TrueHD is not in the audio list: re-encoded; video copied.
+    const audioOnly = plan(
+      hlsUrl(
+        `VideoCodec=h264,hevc&AudioCodec=ac3,eac3,aac&AudioStreamIndex=1&${HEVC_COPY_OPTIONS}` +
+          '&TranscodingMaxAudioChannels=8&TranscodeReasons=AudioCodecNotSupported',
+      ),
+    );
     expect(audioOnly).toMatchObject({
       method: 'transcode',
       isVideoDirect: true,
       isAudioDirect: false,
-      transcodeReasons: ['AudioCodecNotSupported'],
     });
-    expect(audioOnly.url).toBe(
-      'http://srv:8096/videos/m1/master.m3u8?AudioCodec=ac3&TranscodeReasons=AudioCodecNotSupported&api_key=tok',
-    );
+    expect(audioOnly.audioStream?.codec).toBe('truehd');
 
+    // HEVC source, H.264 only: video re-encoded.
+    expect(plan(hlsUrl('VideoCodec=h264&AudioCodec=eac3&AudioStreamIndex=2')).isVideoDirect).toBe(
+      false,
+    );
+    // Level / bit depth / size / range limits below the source: re-encoded.
+    for (const limit of [
+      'hevc-level=150',
+      'hevc-videobitdepth=8',
+      'MaxHeight=1080',
+      'hevc-rangetype=SDR',
+    ]) {
+      const url = hlsUrl(`VideoCodec=h264,hevc&AudioCodec=eac3&AudioStreamIndex=2&${limit}`);
+      expect(plan(url).isVideoDirect, limit).toBe(false);
+    }
+    const base = '/videos/m1/master.m3u8?VideoCodec=h264,hevc';
+    expect(plan(`${base}&VideoBitrate=20000000`).isVideoDirect).toBe(false);
+    expect(plan(`${base}&allowVideoStreamCopy=false`).isVideoDirect).toBe(false);
+    // 6-channel EAC3 above the channel limit: re-encoded.
+    expect(
+      plan(`${base}&AudioCodec=ac3,eac3&AudioStreamIndex=2&TranscodingMaxAudioChannels=2`)
+        .isAudioDirect,
+    ).toBe(false);
+    expect(
+      plan(`${base}&AudioCodec=ac3,eac3&AudioStreamIndex=2&TranscodingMaxAudioChannels=8`)
+        .isAudioDirect,
+    ).toBe(true);
+    // Jellyfin overwrites the stream's Channels with the target count when the
+    // source exceeds TranscodingMaxAudioChannels (observed on demo.jellyfin.org).
+    const overwritten = normalizePlaybackInfo(api, 'm1', {
+      MediaSources: [
+        source({
+          MediaStreams: STREAMS.map((s) => (s.Index === 2 ? { ...s, Channels: 2 } : s)),
+          TranscodingUrl:
+            `${base}&AudioCodec=ac3,eac3,aac&AudioStreamIndex=2&TranscodingMaxAudioChannels=2` +
+            '&eac3-audiochannels=2&TranscodeReasons=AudioChannelsNotSupported',
+          TranscodingSubProtocol: 'hls',
+        }),
+      ],
+    });
+    expect(overwritten.isAudioDirect).toBe(false);
+  });
+
+  it('reports "unknown" where the URL does not decide it', () => {
+    const { api } = setup();
+    // DOVIWithHDR10 is not listed, but HDR10 is: copy allowed (server fallback rule).
+    const fallback = normalizePlaybackInfo(api, 'm1', {
+      MediaSources: [
+        source({
+          TranscodingUrl:
+            '/videos/m1/master.m3u8?VideoCodec=hevc&AudioCodec=eac3&AudioStreamIndex=2&hevc-rangetype=SDR,HDR10',
+          TranscodingSubProtocol: 'hls',
+        }),
+      ],
+    });
+    expect(fallback.isVideoDirect).toBe(true);
+
+    // Profile 7 with HDR10+ but the client lists neither: depends on the
+    // server's ffmpeg (dynamic metadata removal) – not decidable.
+    const p7 = normalizePlaybackInfo(api, 'm1', {
+      MediaSources: [
+        source({
+          MediaStreams: STREAMS.map((s) =>
+            s.Index === 0 ? { ...s, VideoRangeType: 'DOVIWithELHDR10Plus' as const } : s,
+          ),
+          TranscodingUrl:
+            '/videos/m1/master.m3u8?VideoCodec=hevc&AudioCodec=eac3&AudioStreamIndex=2&hevc-rangetype=SDR,HDR10,DOVIWithEL',
+          TranscodingSubProtocol: 'hls',
+        }),
+      ],
+    });
+    expect(p7.isVideoDirect).toBeUndefined();
+    expect(p7.method).toBe('transcode');
+
+    // No codec lists at all.
+    const bare = normalizePlaybackInfo(api, 'm1', {
+      MediaSources: [source({ TranscodingUrl: '/videos/m1/stream.mp4?PlaySessionId=x' })],
+    });
+    expect(bare.isVideoDirect).toBeUndefined();
+    expect(bare.isAudioDirect).toBeUndefined();
+  });
+
+  it('marks burned-in subtitles and the tracks that would be burned in', () => {
+    const { api } = setup();
     const burnIn = normalizePlaybackInfo(
       api,
       'm1',
       {
         MediaSources: [
           source({
-            TranscodingUrl:
-              '/videos/m1/master.m3u8?SubtitleStreamIndex=4&TranscodeReasons=SubtitleCodecNotSupported%2CAudioCodecNotSupported',
+            TranscodingUrl: hlsUrl(
+              `VideoCodec=h264,hevc&AudioCodec=eac3&AudioStreamIndex=2&SubtitleStreamIndex=4&SubtitleMethod=Encode&${HEVC_COPY_OPTIONS}`,
+            ),
             TranscodingSubProtocol: 'hls',
           }),
         ],
@@ -223,9 +333,48 @@ describe('normalizePlaybackInfo', () => {
       method: 'transcode',
       subtitleBurnedIn: true,
       isVideoDirect: false,
-      transcodeReasons: ['SubtitleCodecNotSupported', 'AudioCodecNotSupported'],
+      isAudioDirect: true,
+      burnInSubtitleIndexes: [4],
     });
     expect(burnIn.subtitleStream?.index).toBe(4);
+
+    const direct = normalizePlaybackInfo(
+      api,
+      'm1',
+      { MediaSources: [source({ SupportsDirectPlay: true, DefaultSubtitleStreamIndex: -1 })] },
+      { subtitleStreamIndex: -1 },
+    );
+    expect(direct.subtitleStream).toBeUndefined();
+    expect(direct.subtitleBurnedIn).toBe(false);
+    expect(direct.burnInSubtitleIndexes).toEqual([4]);
+  });
+
+  it('appends the token only to URLs on the server (origin and path prefix)', () => {
+    const api = createApiClient({
+      address: 'http://srv:8096/jf',
+      accessToken: 'tok',
+      device: TEST_DEVICE,
+      client: TEST_CLIENT,
+      fetch: createMockFetch().fetch,
+    });
+    const urlFor = (TranscodingUrl: string) =>
+      normalizePlaybackInfo(api, 'm1', {
+        MediaSources: [source({ TranscodingUrl, TranscodingSubProtocol: 'hls' })],
+      }).url;
+    expect(urlFor('/videos/m1/master.m3u8?a=1')).toBe(
+      'http://srv:8096/jf/videos/m1/master.m3u8?a=1&api_key=tok',
+    );
+    expect(urlFor('http://srv:8096/jf/videos/m1/master.m3u8')).toBe(
+      'http://srv:8096/jf/videos/m1/master.m3u8?api_key=tok',
+    );
+    for (const foreign of [
+      'http://srv:8096.evil.example/jf/videos/m1/master.m3u8',
+      'http://srv:8096/jfx/videos/m1/master.m3u8',
+      'https://srv:8096/jf/videos/m1/master.m3u8',
+      'http://srv:80960/jf/videos/m1/master.m3u8',
+    ]) {
+      expect(urlFor(foreign)).toBe(foreign);
+    }
   });
 
   it('honours "no subtitles" and the requested media source', () => {
@@ -299,6 +448,25 @@ describe('getPlaybackInfo', () => {
       EnableDirectPlay: true,
       EnableTranscoding: true,
     });
+  });
+
+  it('sends SubtitleStreamIndex -1 when no subtitle is chosen (no server-side burn-in)', async () => {
+    const { mock, session } = setup();
+    mock.on('POST', '/Items/m1/PlaybackInfo', {
+      MediaSources: [source({ SupportsDirectPlay: true, DefaultSubtitleStreamIndex: -1 })],
+    });
+    const plan = await getPlaybackInfo(session, 'm1', {
+      deviceProfile: buildDeviceProfile({
+        containers: ['mkv'],
+        video: [{ codec: 'hevc', profiles: [], maxWidth: 3840, maxHeight: 2160, maxBitDepth: 10 }],
+        audio: ['eac3'],
+        audioPassthrough: [],
+        hdr: [],
+      }),
+    });
+    expect(mock.last('/Items/m1/PlaybackInfo')?.body).toMatchObject({ SubtitleStreamIndex: -1 });
+    expect(plan.subtitleStream).toBeUndefined();
+    expect(plan.burnInSubtitleIndexes).toEqual([4]);
   });
 });
 

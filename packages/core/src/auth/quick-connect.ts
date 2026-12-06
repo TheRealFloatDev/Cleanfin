@@ -43,7 +43,7 @@ export interface QuickConnectSession {
   readonly secret: string;
   /**
    * Polls until the code is approved, then signs in.
-   * @throws QuickConnectExpiredError, AbortedError, NetworkError (after repeated failures)
+   * @throws QuickConnectExpiredError, AbortedError, HttpError (4xx), NetworkError (unreachable until the code expired)
    */
   waitForAuthorization(options?: QuickConnectPollOptions): Promise<AuthResult>;
 }
@@ -122,13 +122,21 @@ export async function authenticateWithQuickConnect(
   return toAuthResult(result);
 }
 
-/** Maximum consecutive network failures tolerated while polling. */
-const MAX_CONSECUTIVE_FAILURES = 5;
+/** Network errors, timeouts, 5xx and 429: worth polling again. */
+function isTransient(error: unknown): error is NetworkError | HttpError {
+  if (error instanceof NetworkError) return true; // includes TimeoutError
+  return error instanceof HttpError && (error.status >= 500 || error.status === 429);
+}
 
 /**
  * Polls `checkQuickConnect` with growing delays until approval, then signs in.
- * Transient network errors back off harder (doubling); after
- * {@link MAX_CONSECUTIVE_FAILURES} in a row the last error is thrown.
+ *
+ * Transient failures (network errors, timeouts, 5xx, 429) back off harder
+ * (doubling, capped at `maxIntervalMs`) and polling continues; only 4xx
+ * answers (404/401 → {@link QuickConnectExpiredError}), the end of the code
+ * lifetime (`timeoutMs`) and `signal` stop it. If the lifetime ends while the
+ * server is unreachable, the last transient error is thrown instead of
+ * {@link QuickConnectExpiredError}. Error messages never contain the secret.
  */
 export async function waitForQuickConnect(
   api: ApiClient,
@@ -142,22 +150,24 @@ export async function waitForQuickConnect(
   const factor = options.backoffFactor ?? 1.25;
   const deadline = now() + (options.timeoutMs ?? 10 * 60 * 1000);
   let interval = options.initialIntervalMs ?? 2000;
-  let failures = 0;
+  let lastTransientError: NetworkError | HttpError | undefined;
 
   for (;;) {
     throwIfAborted(signal);
     let approved = false;
     try {
       approved = await checkQuickConnect(api, secret, { signal });
-      failures = 0;
+      lastTransientError = undefined;
     } catch (error) {
-      if (isAbortError(error) || !(error instanceof NetworkError)) throw error;
-      failures += 1;
-      if (failures >= MAX_CONSECUTIVE_FAILURES) throw error;
+      if (isAbortError(error) || !isTransient(error)) throw error;
+      lastTransientError = error;
       interval = Math.min(interval * 2, maxInterval);
     }
     if (approved) return authenticateWithQuickConnect(api, secret, { signal });
-    if (now() + interval > deadline) throw new QuickConnectExpiredError();
+    if (now() + interval > deadline) {
+      if (lastTransientError !== undefined) throw lastTransientError;
+      throw new QuickConnectExpiredError();
+    }
     await wait(interval, signal);
     interval = Math.min(interval * factor, maxInterval);
   }

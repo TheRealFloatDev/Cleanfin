@@ -139,6 +139,79 @@ describe('createProfileStore', () => {
     expect(snapshot.recentAddresses).toEqual(['nas']);
   });
 
+  it('reports ok and writes no backup for valid data', () => {
+    const storage = memoryStorage();
+    const store = createProfileStore(storage);
+    store.saveProfile(profile('s:a', 1));
+    const reloaded = createProfileStore(storage);
+    expect(reloaded.get()).toMatchObject({ status: 'ok', backupKey: null });
+    reloaded.saveProfile(profile('s:b', 1));
+    expect(Object.keys(storage.data)).toEqual([PROFILE_STORE_KEY]);
+  });
+
+  it('backs up unparseable data before the first write', () => {
+    const storage = memoryStorage({ [PROFILE_STORE_KEY]: '{not json' });
+    const store = createProfileStore(storage);
+    expect(store.get()).toMatchObject({ status: 'repaired', backupKey: null, profiles: [] });
+    // Reading alone does not write.
+    expect(storage.data).toEqual({ [PROFILE_STORE_KEY]: '{not json' });
+    store.saveProfile(profile('s:a', 1));
+    const backupKey = `${PROFILE_STORE_KEY}.backup`;
+    expect(storage.data[backupKey]).toBe('{not json');
+    expect(store.get().backupKey).toBe(backupKey);
+    expect(JSON.parse(storage.data[PROFILE_STORE_KEY] ?? '{}')).toMatchObject({ version: 1 });
+    // Only once.
+    store.saveProfile(profile('s:b', 1));
+    expect(storage.data[backupKey]).toBe('{not json');
+  });
+
+  it('backs up the raw state before dropping invalid entries, keeping older backups', () => {
+    const raw = JSON.stringify({
+      version: 1,
+      activeProfileId: null,
+      recentAddresses: [],
+      profiles: [profile('s:a', 5), { id: 's:broken' }],
+    });
+    const backupKey = `${PROFILE_STORE_KEY}.backup`;
+    const storage = memoryStorage({ [PROFILE_STORE_KEY]: raw, [backupKey]: 'older' });
+    const store = createProfileStore(storage, { now: () => 1234 });
+    expect(store.get().status).toBe('repaired');
+    store.addRecentAddress('nas');
+    expect(storage.data[backupKey]).toBe('older');
+    expect(storage.data[`${backupKey}.1234`]).toBe(raw);
+    expect(store.get().backupKey).toBe(`${backupKey}.1234`);
+  });
+
+  it('does not overwrite data of a newer version (read-only, in memory)', () => {
+    const raw = JSON.stringify({ version: 99, profiles: [profile('s:a', 1)] });
+    const storage = memoryStorage({ [PROFILE_STORE_KEY]: raw });
+    const store = createProfileStore(storage);
+    expect(store.get()).toMatchObject({ status: 'newerVersion', profiles: [] });
+    store.saveProfile(profile('s:b', 1));
+    store.clear();
+    store.saveProfile(profile('s:c', 1));
+    expect(store.get().profiles.map((p) => p.id)).toEqual(['s:c']);
+    expect(storage.data).toEqual({ [PROFILE_STORE_KEY]: raw });
+  });
+
+  it('does not overwrite repaired data when the backup cannot be written', () => {
+    const data: Record<string, string> = { [PROFILE_STORE_KEY]: '{broken' };
+    const storage: KeyValueStorage = {
+      get: (key) => data[key] ?? null,
+      set: (key, value) => {
+        if (key !== PROFILE_STORE_KEY) throw new Error('quota');
+        data[key] = value;
+      },
+      remove: () => undefined,
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const store = createProfileStore(storage);
+    store.saveProfile(profile('s:a', 1));
+    expect(data[PROFILE_STORE_KEY]).toBe('{broken');
+    expect(store.get().profiles).toHaveLength(1);
+    warn.mockRestore();
+  });
+
   it('survives storage that throws', () => {
     const broken: KeyValueStorage = {
       get: () => {

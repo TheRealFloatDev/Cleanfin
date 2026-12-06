@@ -10,6 +10,19 @@ export const PROFILE_STORE_VERSION = 1;
 /** How many entered server addresses are remembered. */
 export const MAX_RECENT_ADDRESSES = 8;
 
+/**
+ * State of the persisted data as found when the store was created.
+ *
+ * - `ok`: read completely (or nothing stored yet).
+ * - `repaired`: the stored data was unreadable or had invalid entries; what
+ *   could be read is used, and the raw data is copied to a backup key
+ *   (`backupKey`) before the first write.
+ * - `newerVersion`: written by a newer Cleanfin; it is never overwritten. The
+ *   store starts empty and keeps changes in memory only (read-only storage).
+ * - `unavailable`: the storage could not be read at all.
+ */
+export type ProfileStoreStatus = 'ok' | 'repaired' | 'newerVersion' | 'unavailable';
+
 /** Immutable view of the store. A new object is emitted on every change. */
 export interface ProfileStoreSnapshot {
   /** All profiles, most recently used first. */
@@ -18,6 +31,10 @@ export interface ProfileStoreSnapshot {
   readonly activeProfile: Profile | null;
   /** Server addresses the user entered, most recent first. */
   readonly recentAddresses: readonly string[];
+  /** See {@link ProfileStoreStatus}. */
+  readonly status: ProfileStoreStatus;
+  /** Key holding the backup of the original raw data, once written. */
+  readonly backupKey: string | null;
 }
 
 /**
@@ -63,18 +80,52 @@ export function createProfileStore(
   const now = options.now ?? (() => Date.now());
   const emitter = new Emitter<ProfileStoreSnapshot>();
 
-  let state = load(storage, key);
-  let snapshot = toSnapshot(state);
+  const loaded = load(storage, key);
+  let state = loaded.state;
+  const status = loaded.status;
+  /** Raw data still to be backed up before the first write. */
+  let pendingBackup = loaded.status === 'repaired' ? loaded.raw : null;
+  let backupKey: string | null = null;
+  let snapshot = toSnapshot(state, status, backupKey);
 
-  function commit(next: Omit<PersistedState, 'version'>): void {
-    state = { version: PROFILE_STORE_VERSION, ...next };
-    snapshot = toSnapshot(state);
+  /** Copies the raw data to a free backup key. Returns false if that failed. */
+  function writeBackup(raw: string): boolean {
+    try {
+      let candidate = `${key}.backup`;
+      if (storage.get(candidate) !== null) {
+        const base = `${candidate}.${now()}`;
+        candidate = base;
+        for (let i = 1; storage.get(candidate) !== null; i += 1) candidate = `${base}-${i}`;
+      }
+      storage.set(candidate, raw);
+      backupKey = candidate;
+      return true;
+    } catch (error) {
+      console.warn('[cleanfin/core] could not back up unreadable profile data', error);
+      return false;
+    }
+  }
+
+  function persist(): void {
+    // Never overwrite data of a newer version.
+    if (status === 'newerVersion') return;
+    if (pendingBackup !== null) {
+      // Without a backup, keep the original and work in memory only.
+      if (!writeBackup(pendingBackup)) return;
+      pendingBackup = null;
+    }
     try {
       storage.set(key, JSON.stringify(state));
     } catch (error) {
       // Quota or a broken backend: keep working in memory.
       console.warn('[cleanfin/core] could not persist profiles', error);
     }
+  }
+
+  function commit(next: Omit<PersistedState, 'version'>): void {
+    state = { version: PROFILE_STORE_VERSION, ...next };
+    persist();
+    snapshot = toSnapshot(state, status, backupKey);
     emitter.emit(snapshot);
   }
 
@@ -137,7 +188,11 @@ export function createProfileStore(
   };
 }
 
-function toSnapshot(state: PersistedState): ProfileStoreSnapshot {
+function toSnapshot(
+  state: PersistedState,
+  status: ProfileStoreStatus,
+  backupKey: string | null,
+): ProfileStoreSnapshot {
   const profiles = [...state.profiles].sort((a, b) => b.lastUsedAt - a.lastUsedAt);
   const activeProfile = profiles.find((p) => p.id === state.activeProfileId) ?? null;
   return Object.freeze({
@@ -145,6 +200,8 @@ function toSnapshot(state: PersistedState): ProfileStoreSnapshot {
     activeProfileId: activeProfile ? activeProfile.id : null,
     activeProfile,
     recentAddresses: Object.freeze([...state.recentAddresses]),
+    status,
+    backupKey,
   });
 }
 
@@ -155,24 +212,42 @@ const EMPTY: PersistedState = {
   recentAddresses: [],
 };
 
-/** Reads persisted state; anything unreadable degrades to an empty store. */
-function load(storage: KeyValueStorage, key: string): PersistedState {
+interface LoadResult {
+  readonly state: PersistedState;
+  readonly status: ProfileStoreStatus;
+  /** The raw stored string (for the backup), if any. */
+  readonly raw: string | null;
+}
+
+/**
+ * Reads persisted state. Unreadable data degrades to an empty store, invalid
+ * entries are dropped – in both cases with status `repaired`, so the raw data
+ * is backed up before it is overwritten.
+ */
+function load(storage: KeyValueStorage, key: string): LoadResult {
   let raw: string | null;
   try {
     raw = storage.get(key);
   } catch {
-    return EMPTY;
+    return { state: EMPTY, status: 'unavailable', raw: null };
   }
-  if (!raw) return EMPTY;
+  if (!raw) return { state: EMPTY, status: 'ok', raw: null };
+  const repaired = (state: PersistedState = EMPTY): LoadResult => ({
+    state,
+    status: 'repaired',
+    raw,
+  });
   let data: unknown;
   try {
     data = JSON.parse(raw);
   } catch {
-    return EMPTY;
+    return repaired();
   }
-  if (!isRecord(data)) return EMPTY;
-  // Future versions are not understood; start empty rather than misread them.
-  if (typeof data.version === 'number' && data.version > PROFILE_STORE_VERSION) return EMPTY;
+  if (!isRecord(data)) return repaired();
+  // Future versions are not understood: start empty and never overwrite them.
+  if (typeof data.version === 'number' && data.version > PROFILE_STORE_VERSION) {
+    return { state: EMPTY, status: 'newerVersion', raw };
+  }
 
   const profiles: Profile[] = [];
   if (Array.isArray(data.profiles)) {
@@ -190,7 +265,29 @@ function load(storage: KeyValueStorage, key: string): PersistedState {
         .filter((a): a is string => typeof a === 'string' && a.trim() !== '')
         .slice(0, MAX_RECENT_ADDRESSES)
     : [];
-  return { version: PROFILE_STORE_VERSION, profiles, activeProfileId, recentAddresses };
+  const state: PersistedState = {
+    version: PROFILE_STORE_VERSION,
+    profiles,
+    activeProfileId,
+    recentAddresses,
+  };
+  // Anything that would not survive the next write (dropped or defaulted
+  // entries, unknown fields) counts as a repair and is backed up first.
+  return sameJson(data, state) ? { state, status: 'ok', raw } : repaired(state);
+}
+
+/** Deep equality of JSON values; object key order and `undefined` members are ignored. */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, index) => sameJson(item, b[index]));
+  }
+  if (!isRecord(a) || !isRecord(b)) return false;
+  const keys = (o: Record<string, unknown>) => Object.keys(o).filter((k) => o[k] !== undefined);
+  const aKeys = keys(a);
+  const bKeys = keys(b);
+  return aKeys.length === bKeys.length && aKeys.every((k) => sameJson(a[k], b[k]));
 }
 
 function parseProfile(value: unknown): Profile | null {

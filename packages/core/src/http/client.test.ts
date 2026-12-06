@@ -138,4 +138,98 @@ describe('createApiClient', () => {
     );
     expect(authed.authorizationHeader()).toContain('Token="t"');
   });
+
+  it('redacts secrets and tokens in error URLs and messages', async () => {
+    const mock = createMockFetch()
+      .on('GET', '/jf/QuickConnect/Connect', new Response('', { status: 500 }))
+      .on('GET', '/jf/Gone', new Response('', { status: 401 }));
+    const api = make(mock);
+    const http = await api
+      .get('/QuickConnect/Connect', { query: { secret: 's3cr3t', x: 1 } })
+      .catch((e: unknown) => e);
+    expect(http).toBeInstanceOf(HttpError);
+    expect((http as HttpError).url).toBe(
+      'http://srv:8096/jf/QuickConnect/Connect?secret=REDACTED&x=1',
+    );
+    expect((http as HttpError).message).not.toContain('s3cr3t');
+
+    const unauthorized = await api
+      .get('/Gone', { query: { api_key: 'k1', ApiKey: 'k2', Token: 'k3', SECRET: 'k4' } })
+      .catch((e: unknown) => e);
+    expect(unauthorized).toBeInstanceOf(UnauthorizedError);
+    for (const value of ['k1', 'k2', 'k3', 'k4']) {
+      expect((unauthorized as UnauthorizedError).url).not.toContain(value);
+      expect((unauthorized as UnauthorizedError).message).not.toContain(value);
+    }
+
+    const failing = createApiClient({
+      address: 'http://srv:8096',
+      device: TEST_DEVICE,
+      client: TEST_CLIENT,
+      fetch: () => Promise.reject(new TypeError('offline')),
+    });
+    const network = await failing
+      .get('/QuickConnect/Connect', { query: { secret: 's3cr3t' } })
+      .catch((e: unknown) => e);
+    expect(network).toBeInstanceOf(NetworkError);
+    expect((network as NetworkError).url).toBe(
+      'http://srv:8096/QuickConnect/Connect?secret=REDACTED',
+    );
+    const slow = createApiClient({
+      address: 'http://srv:8096',
+      device: TEST_DEVICE,
+      client: TEST_CLIENT,
+      timeoutMs: 5,
+      fetch: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        }),
+    });
+    const timeout = await slow
+      .get('/QuickConnect/Connect', { query: { secret: 's3cr3t' } })
+      .catch((e: unknown) => e);
+    expect(timeout).toBeInstanceOf(TimeoutError);
+    expect((timeout as TimeoutError).url).not.toContain('s3cr3t');
+  });
+
+  it('calls onUnauthorized once per client for 401s of authenticated requests', async () => {
+    const mock = createMockFetch()
+      .on('GET', '/Users/Me', new Response('', { status: 401 }))
+      .on('GET', '/Ok', { ok: true });
+    const calls: UnauthorizedError[] = [];
+    const anonymous = createApiClient({
+      address: 'http://srv:8096',
+      device: TEST_DEVICE,
+      client: TEST_CLIENT,
+      fetch: mock.fetch,
+      onUnauthorized: (error) => {
+        calls.push(error);
+      },
+    });
+    // Without a token (e.g. a wrong password): not a revoked session.
+    await expect(anonymous.get('/Users/Me')).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(calls).toHaveLength(0);
+
+    const authed = anonymous.withAccessToken('t');
+    await expect(authed.get('/Ok')).resolves.toEqual({ ok: true });
+    await expect(authed.get('/Users/Me')).rejects.toBeInstanceOf(UnauthorizedError);
+    await expect(authed.get('/Users/Me')).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toBeInstanceOf(UnauthorizedError);
+
+    // A throwing callback does not replace the error.
+    const throwing = createApiClient({
+      address: 'http://srv:8096',
+      accessToken: 't',
+      device: TEST_DEVICE,
+      client: TEST_CLIENT,
+      fetch: mock.fetch,
+      onUnauthorized: () => {
+        throw new Error('boom');
+      },
+    });
+    await expect(throwing.get('/Users/Me')).rejects.toBeInstanceOf(UnauthorizedError);
+  });
 });
