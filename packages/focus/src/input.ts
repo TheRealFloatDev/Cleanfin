@@ -20,6 +20,40 @@ export const DEFAULT_KEY_REPEAT: Readonly<KeyRepeatOptions> = {
   minInterval: 50,
 };
 
+/**
+ * Protection against lost `keyup` events (system overlays, IME, remotes that
+ * drop events). A held key is never trusted forever.
+ */
+export interface KeyWatchdogOptions {
+  /**
+   * Once OS auto-repeat keydowns have been seen for a held direction, the key
+   * counts as released when no further OS repeat arrives for `factor` × the
+   * measured OS repeat interval (at least `minTimeout`). Default 4.
+   */
+  factor: number;
+  /** Lower bound of that timeout, ms. Default 250. */
+  minTimeout: number;
+  /**
+   * Hard limit for repeating a held direction while no OS repeat has been
+   * seen (remotes without OS auto-repeat), ms. Default 10000.
+   */
+  maxHold: number;
+  /**
+   * On platforms that do not set `KeyboardEvent.repeat`, a second keydown of
+   * OK/back/a media key without a keyup in between counts as a new press
+   * (the keyup was lost) when the previous keydown is older than this, ms.
+   * OS repeats arrive much faster and keep refreshing it. Default 1000.
+   */
+  staleAfter: number;
+}
+
+export const DEFAULT_KEY_WATCHDOG: Readonly<KeyWatchdogOptions> = {
+  factor: 4,
+  minTimeout: 250,
+  maxHold: 10000,
+  staleAfter: 1000,
+};
+
 export interface InputControllerOptions {
   /** Maps a key event to an action, or `null` to leave the event alone. */
   mapKey: (event: KeyboardEvent) => InputAction | null;
@@ -27,7 +61,10 @@ export interface InputControllerOptions {
   target?: EventTarget;
   /** Window whose `blur` cancels held keys. Default `window`. */
   window?: EventTarget;
+  /** Document whose `visibilitychange` (hidden) cancels held keys. Default `document`. */
+  document?: Document;
   repeat?: Partial<KeyRepeatOptions>;
+  watchdog?: Partial<KeyWatchdogOptions>;
   /** Hold time of OK that triggers `onLongSelect`, ms. Default 500. */
   longPressMs?: number;
   /** Called when no node handled back. Return `true` to mark the key as handled. */
@@ -48,10 +85,23 @@ function isDirection(action: InputAction): action is Direction {
 /** At most this many discrete presses are queued while a frame is pending. */
 const MAX_QUEUED_MOVES = 2;
 
+interface KeyState {
+  /** Time of the last keydown (initial or OS repeat). */
+  last: number;
+  /** The initial press was handled, so its repeats and keyup are prevented too. */
+  handled: boolean;
+}
+
 /**
  * Keyboard/remote input: D-pad with own key repeat, OK with long press, back,
  * and media keys. Focus moves are coupled to animation frames: at most one
  * move per frame, so a slow TV never builds up a backlog of moves.
+ *
+ * `preventDefault()`: D-pad and OK keys are ALWAYS prevented (keydown and
+ * keyup), even when focus cannot move or nothing handles OK – on a TV they
+ * must never scroll the page or activate a native element. Back and media
+ * keys are prevented only when handled (including their repeats and keyup),
+ * so an unhandled Back reaches the platform.
  */
 export function createInputController(
   manager: FocusManager,
@@ -59,13 +109,24 @@ export function createInputController(
 ): InputController {
   const target = options.target ?? document;
   const win = options.window ?? (typeof window === 'undefined' ? null : window);
+  const doc = options.document ?? (typeof document === 'undefined' ? null : document);
   const repeat: KeyRepeatOptions = { ...DEFAULT_KEY_REPEAT, ...options.repeat };
+  const watchdog: KeyWatchdogOptions = { ...DEFAULT_KEY_WATCHDOG, ...options.watchdog };
   const longPressMs = options.longPressMs ?? 500;
   const requestFrame =
     options.requestFrame ??
     ((callback: () => void) => {
       requestAnimationFrame(callback);
     });
+
+  /** The platform sets `KeyboardEvent.repeat`: trust it instead of timing. */
+  let repeatFlagSeen = false;
+
+  function isOsRepeat(e: KeyboardEvent, last: number | undefined, now: number): boolean {
+    if (e.repeat) return true;
+    if (last === undefined || repeatFlagSeen) return false;
+    return now - last < watchdog.staleAfter;
+  }
 
   // ---- frame-coupled moves ----
   let frameBusy = false;
@@ -88,13 +149,29 @@ export function createInputController(
     else if (queue.length < MAX_QUEUED_MOVES) queue.push(dir);
   }
 
-  // ---- key repeat ----
+  // ---- key repeat (with lost-keyup watchdog) ----
   let held: Direction | null = null;
+  let heldSince = 0;
+  let lastHeldEvent = 0;
+  let osInterval = 0; // measured gap between OS keydowns of the held key; 0 = none seen
   let repeatTimer: ReturnType<typeof setTimeout> | undefined;
   let currentInterval = repeat.interval;
 
+  /** The held key is presumably released although no keyup arrived. */
+  function heldKeyLost(now: number): boolean {
+    if (osInterval > 0) {
+      const timeout = Math.max(watchdog.minTimeout, watchdog.factor * osInterval);
+      return now - lastHeldEvent > timeout;
+    }
+    return now - heldSince > watchdog.maxHold;
+  }
+
   const onRepeatFrame = (): void => {
     if (!held) return;
+    if (heldKeyLost(Date.now())) {
+      stopRepeat();
+      return;
+    }
     // Skip (do not queue) if a move is still waiting for its frame.
     if (!frameBusy) runMove(held);
     repeatTimer = setTimeout(onRepeatTimer, currentInterval);
@@ -106,9 +183,12 @@ export function createInputController(
     if (held) requestFrame(onRepeatFrame);
   }
 
-  function startRepeat(dir: Direction): void {
+  function startRepeat(dir: Direction, now: number): void {
     stopRepeat();
     held = dir;
+    heldSince = now;
+    lastHeldEvent = now;
+    osInterval = 0;
     currentInterval = repeat.interval;
     repeatTimer = setTimeout(onRepeatTimer, repeat.initialDelay);
   }
@@ -121,63 +201,82 @@ export function createInputController(
 
   // ---- select / long select ----
   let selectDown = false;
+  let lastSelectEvent: number | undefined;
   let longFired = false;
   let longTimer: ReturnType<typeof setTimeout> | undefined;
 
   const onLongPress = (): void => {
     longTimer = undefined;
+    // In the background the keyup is lost: never fire a long press then.
+    if (doc?.hidden === true) {
+      cancelSelect();
+      return;
+    }
     if (selectDown && manager.longSelect()) longFired = true;
   };
 
   function cancelSelect(): void {
+    if (selectDown) manager.setSelectKeyDown(false);
     selectDown = false;
+    lastSelectEvent = undefined;
     if (longTimer !== undefined) clearTimeout(longTimer);
     longTimer = undefined;
   }
 
   // ---- back / media: ignore OS repeats ----
-  const down = new Set<InputAction>();
+  const down = new Map<InputAction, KeyState>();
 
   const onKeyDown = (event: Event): void => {
     const e = event as KeyboardEvent;
     if (e.defaultPrevented) return;
     const action = options.mapKey(e);
     if (!action) return;
+    if (e.repeat) repeatFlagSeen = true;
+    const now = Date.now();
     manager.setInputMode('keys');
 
     if (isDirection(action)) {
       e.preventDefault();
-      if (held === action) return; // OS auto-repeat: we repeat ourselves
+      if (held === action && isOsRepeat(e, lastHeldEvent, now)) {
+        // OS auto-repeat: we repeat ourselves, but it proves the key is held.
+        osInterval = now - lastHeldEvent;
+        lastHeldEvent = now;
+        return;
+      }
       requestMove(action);
-      startRepeat(action);
+      startRepeat(action, now);
       return;
     }
 
     if (action === 'select') {
       e.preventDefault();
-      if (selectDown) return;
+      if (selectDown) {
+        if (isOsRepeat(e, lastSelectEvent, now)) {
+          lastSelectEvent = now;
+          return;
+        }
+        cancelSelect(); // the previous keyup was lost: this is a new press
+      }
       selectDown = true;
+      lastSelectEvent = now;
       longFired = false;
+      manager.setSelectKeyDown(true);
       longTimer = setTimeout(onLongPress, longPressMs);
       return;
     }
 
-    const repeated = e.repeat || down.has(action);
-    down.add(action);
-    if (action === 'back') {
-      if (repeated) {
-        e.preventDefault();
-        return;
-      }
-      if (manager.back() || options.onUnhandledBack?.() === true) e.preventDefault();
+    const state = down.get(action);
+    if (state && isOsRepeat(e, state.last, now)) {
+      state.last = now;
+      if (state.handled) e.preventDefault();
       return;
     }
-
-    if (repeated) {
-      e.preventDefault();
-      return;
-    }
-    if (manager.media(action)) e.preventDefault();
+    const handled =
+      action === 'back'
+        ? manager.back() || options.onUnhandledBack?.() === true
+        : manager.media(action);
+    down.set(action, { last: now, handled });
+    if (handled) e.preventDefault();
   };
 
   const onKeyUp = (event: Event): void => {
@@ -197,26 +296,33 @@ export function createInputController(
       if (fire) manager.select();
       return;
     }
+    if (down.get(action)?.handled) e.preventDefault();
     down.delete(action);
   };
 
-  const onBlur = (): void => {
+  const reset = (): void => {
     stopRepeat();
     cancelSelect();
     down.clear();
   };
 
+  const onVisibility = (): void => {
+    if (doc?.hidden === true) reset();
+  };
+
   target.addEventListener('keydown', onKeyDown);
   target.addEventListener('keyup', onKeyUp);
-  win?.addEventListener('blur', onBlur);
+  win?.addEventListener('blur', reset);
+  doc?.addEventListener('visibilitychange', onVisibility);
 
   return {
     dispose() {
-      onBlur();
+      reset();
       queue.length = 0;
       target.removeEventListener('keydown', onKeyDown);
       target.removeEventListener('keyup', onKeyUp);
-      win?.removeEventListener('blur', onBlur);
+      win?.removeEventListener('blur', reset);
+      doc?.removeEventListener('visibilitychange', onVisibility);
     },
   };
 }

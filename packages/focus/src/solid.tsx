@@ -4,13 +4,15 @@ import {
   createSignal,
   on,
   onCleanup,
+  onMount,
   splitProps,
   untrack,
   useContext,
   type Accessor,
   type JSX,
 } from 'solid-js';
-import { bindElement, compareDomOrder } from './dom';
+import { DEV, devWarn } from './dev';
+import { bindElement, compareDomOrder, nodeFromElement } from './dom';
 import { createInputController, type InputControllerOptions } from './input';
 import {
   createFocusManager,
@@ -18,6 +20,7 @@ import {
   type FocusContainerOptions,
   type FocusLeaf,
   type FocusManager,
+  type FocusNode,
   type FocusNodeOptions,
   type FocusScope,
   type FocusScopeOptions as CoreScopeOptions,
@@ -25,7 +28,7 @@ import {
   type NodeRef,
 } from './manager';
 import { createPointerController, type PointerControllerOptions } from './pointer';
-import type { InputAction, InputMode, Orientation } from './types';
+import type { FocusReason, InputAction, InputMode, Orientation, Rect } from './types';
 
 /** A plain value or a Solid accessor; accessors are tracked. */
 export type MaybeAccessor<T> = T | Accessor<T>;
@@ -130,10 +133,17 @@ export interface FocusableOptions {
   /** Position in the parent; required in virtualized groups. Pass `index` of `<For>` as accessor. */
   index?: MaybeAccessor<number | undefined>;
   neighbors?: FocusNodeOptions['neighbors'];
-  onFocus?: () => void;
+  /**
+   * Rect for geometric decisions. Default: `getBoundingClientRect()` of the
+   * `ref` element. Override it with a *logical* rect (final position without
+   * running transform animations or focus scale), e.g. in virtualized rows.
+   */
+  getRect?: () => Rect | null;
+  onFocus?: (reason: FocusReason) => void;
   onBlur?: () => void;
-  onSelect?: () => void;
-  onLongSelect?: () => void;
+  /** Bubbles: a group's handler runs for children without their own. */
+  onSelect?: (target: FocusLeaf) => void;
+  onLongSelect?: (target: FocusLeaf) => void;
   onDirection?: FocusNodeOptions['onDirection'];
   onBack?: FocusNodeOptions['onBack'];
 }
@@ -156,6 +166,7 @@ export interface FocusGroupOptions extends FocusableOptions {
   /** Total item count for virtualized groups (children then need `index`). */
   count?: MaybeAccessor<number | undefined>;
   onRevealIndex?: FocusContainerOptions['onRevealIndex'];
+  visibleRange?: FocusContainerOptions['visibleRange'];
   onChildFocus?: FocusContainerOptions['onChildFocus'];
   onWheel?: FocusContainerOptions['onWheel'];
 }
@@ -163,6 +174,14 @@ export interface FocusGroupOptions extends FocusableOptions {
 export interface FocusScopeOptions extends FocusGroupOptions {
   /** Whether the scope is on the scope stack. Default `true`. */
   active?: MaybeAccessor<boolean>;
+  /**
+   * Container the scope registers in. Default: modal scopes (`trap`, the
+   * default) register in the topmost active scope (`manager.activeScope()`),
+   * NOT where they are declared – a sheet opened from a card must not become
+   * a child of the card's row. Non-trapping scopes (screens) register in the
+   * surrounding group. Read once.
+   */
+  parent?: FocusContainer;
 }
 
 /**
@@ -186,14 +205,17 @@ function coreOptions(
     trap: read(options.trap),
     count: read(options.count),
     active: read(options.active) !== false,
-    getRect: () => getElement()?.getBoundingClientRect() ?? null,
+    getRect: () => {
+      const custom = options.getRect;
+      return custom ? custom() : (getElement()?.getBoundingClientRect() ?? null);
+    },
     get neighbors() {
       return options.neighbors;
     },
-    onFocus: () => {
+    onFocus: (reason) => {
       setFlag(true);
       getElement()?.setAttribute(attribute, '');
-      options.onFocus?.();
+      options.onFocus?.(reason);
     },
     onBlur: () => {
       setFlag(false);
@@ -214,6 +236,9 @@ function coreOptions(
     },
     get onRevealIndex() {
       return options.onRevealIndex;
+    },
+    get visibleRange() {
+      return options.visibleRange;
     },
     get onChildFocus() {
       return options.onChildFocus;
@@ -246,12 +271,14 @@ export function createFocusable(options: FocusableOptions = {}): Focusable {
   onCleanup(() => {
     node.remove();
     bindElement(node, null);
+    element = undefined;
   });
   return {
     ref(el) {
       element = el;
       bindElement(node, el);
       if (node.hasFocus) el.setAttribute('data-focused', '');
+      if (DEV) checkPlacement(node, el);
     },
     focused,
     focus: () => node.focus(),
@@ -271,14 +298,60 @@ export interface FocusGroup<N extends FocusContainer = FocusContainer> {
   Provider: (props: { children?: JSX.Element }) => JSX.Element;
 }
 
+/**
+ * Development check for a forgotten `group.Provider`: the element is rendered
+ * inside a group's element, but the node registered in an ancestor of it.
+ */
+function checkPlacement(node: FocusNode, el: Element): void {
+  queueMicrotask(() => {
+    if (!node.alive || !el.isConnected) return;
+    const owner = nodeFromElement(el.parentElement);
+    if (!owner || owner === node.parent || owner.kind !== 'container') return;
+    for (let p = owner.parent; p; p = p.parent) {
+      if (p === node.parent) {
+        devWarn(
+          "a focusable is rendered inside a group's element but registered outside the group – wrap the children in `group.Provider`.",
+        );
+        return;
+      }
+    }
+  });
+}
+
 function setupGroup<N extends FocusContainer>(
   options: FocusScopeOptions,
   create: (opts: CoreScopeOptions) => N,
+  isScope: boolean,
 ): FocusGroup<N> {
   const [focusWithin, setFocusWithin] = createSignal(false);
   let element: Element | undefined;
   let observer: MutationObserver | undefined;
+  let observed: Element | undefined;
   const node = create(coreOptions(options, () => element, setFocusWithin, 'data-focus-within'));
+
+  // A keyed <For> moves DOM nodes without re-registering them: re-sort lazily.
+  // Only mutations of the group's own DOM (between the group element and its
+  // children's elements) can change the order; mutations inside a child
+  // (e.g. a card showing its title) never invalidate. Virtualized groups are
+  // ordered by `index` and need no observer at all.
+  const onMutations = (records: MutationRecord[]): void => {
+    for (const record of records) {
+      const t = record.target;
+      if (t === element || (t instanceof Element && nodeFromElement(t) === node)) {
+        node.invalidateOrder();
+        return;
+      }
+    }
+  };
+  const syncObserver = (): void => {
+    const el = node.count === undefined ? element : undefined;
+    if (el === observed) return;
+    observer?.disconnect();
+    observed = el;
+    if (!el) return;
+    observer ??= new MutationObserver(onMutations);
+    observer.observe(el, { childList: true, subtree: true });
+  };
 
   watch(options.disabled, (disabled) => {
     node.update({ disabled: disabled === true });
@@ -303,12 +376,26 @@ function setupGroup<N extends FocusContainer>(
   });
   watch(options.count, (count) => {
     node.update({ count });
+    syncObserver();
   });
+
+  if (DEV) {
+    onMount(() => {
+      if (!element) {
+        devWarn(
+          'a focus group has no `ref`: it gets no data-focus-within, no rect and no DOM ordering of its children.',
+        );
+      }
+    });
+  }
 
   onCleanup(() => {
     observer?.disconnect();
+    observer = undefined;
+    observed = undefined;
     node.remove();
     bindElement(node, null);
+    element = undefined;
   });
 
   const Provider = (props: { children?: JSX.Element }): JSX.Element => (
@@ -320,12 +407,8 @@ function setupGroup<N extends FocusContainer>(
       element = el;
       bindElement(node, el);
       if (node.hasFocus) el.setAttribute('data-focus-within', '');
-      // A keyed <For> moves DOM nodes without re-registering them: re-sort lazily.
-      observer?.disconnect();
-      observer = new MutationObserver(() => {
-        node.invalidateOrder();
-      });
-      observer.observe(el, { childList: true, subtree: true });
+      syncObserver();
+      if (DEV && !isScope) checkPlacement(node, el);
     },
     focusWithin,
     focus: () => node.focus(),
@@ -339,19 +422,21 @@ function setupGroup<N extends FocusContainer>(
 export function createFocusGroup(options: FocusGroupOptions = {}): FocusGroup {
   const manager = useFocusManager();
   const parent = useFocusParent();
-  return setupGroup(options, (opts) => manager.createContainer(parent, opts));
+  return setupGroup(options, (opts) => manager.createContainer(parent, opts), false);
 }
 
 /**
  * Registers a focus scope (layer). While active it is on the scope stack and
  * receives focus; when deactivated or removed, focus returns exactly to where
  * it was before. `trap` defaults to `true` (modal); use `trap: false` for
- * screens that should keep e.g. the top bar reachable.
+ * screens that should keep e.g. the top bar reachable. Modal scopes register
+ * in the topmost active scope unless `parent` is given.
  */
 export function createFocusScope(options: FocusScopeOptions = {}): FocusGroup<FocusScope> {
   const manager = useFocusManager();
-  const parent = useFocusParent();
-  const group = setupGroup(options, (opts) => manager.createScope(parent, opts));
+  const modal = read(options.trap) !== false;
+  const parent = options.parent ?? (modal ? manager.activeScope() : useFocusParent());
+  const group = setupGroup(options, (opts) => manager.createScope(parent, opts), true);
   watch(options.active, (active) => {
     group.node.setActive(active !== false);
   });
@@ -379,13 +464,15 @@ export interface FocusGroupProps extends DivAttributes {
   trap?: boolean;
   count?: number;
   neighbors?: FocusNodeOptions['neighbors'];
-  onFocus?: () => void;
+  getRect?: () => Rect | null;
+  onFocus?: (reason: FocusReason) => void;
   onBlur?: () => void;
-  onSelect?: () => void;
-  onLongSelect?: () => void;
+  onSelect?: (target: FocusLeaf) => void;
+  onLongSelect?: (target: FocusLeaf) => void;
   onDirection?: FocusNodeOptions['onDirection'];
   onBack?: FocusNodeOptions['onBack'];
   onRevealIndex?: FocusContainerOptions['onRevealIndex'];
+  visibleRange?: FocusContainerOptions['visibleRange'];
   onChildFocus?: FocusContainerOptions['onChildFocus'];
   onWheel?: FocusContainerOptions['onWheel'];
   ref?: (element: HTMLDivElement) => void;
@@ -395,6 +482,8 @@ export interface FocusGroupProps extends DivAttributes {
 export interface FocusScopeProps extends FocusGroupProps {
   /** Default `true`. */
   active?: boolean;
+  /** See `FocusScopeOptions.parent`. Read once. */
+  parent?: FocusContainer;
 }
 
 const GROUP_KEYS = [
@@ -408,6 +497,7 @@ const GROUP_KEYS = [
   'trap',
   'count',
   'neighbors',
+  'getRect',
   'onFocus',
   'onBlur',
   'onSelect',
@@ -415,6 +505,7 @@ const GROUP_KEYS = [
   'onDirection',
   'onBack',
   'onRevealIndex',
+  'visibleRange',
   'onChildFocus',
   'onWheel',
 ] as const;
@@ -431,8 +522,12 @@ function propsToOptions(p: FocusScopeProps, defaultTrap: boolean): FocusScopeOpt
     trap: () => p.trap ?? defaultTrap,
     count: () => p.count,
     active: () => p.active ?? true,
+    parent: untrack(() => p.parent),
     get neighbors() {
       return p.neighbors;
+    },
+    get getRect() {
+      return p.getRect;
     },
     get onFocus() {
       return p.onFocus;
@@ -454,6 +549,9 @@ function propsToOptions(p: FocusScopeProps, defaultTrap: boolean): FocusScopeOpt
     },
     get onRevealIndex() {
       return p.onRevealIndex;
+    },
+    get visibleRange() {
+      return p.visibleRange;
     },
     get onChildFocus() {
       return p.onChildFocus;
@@ -486,7 +584,7 @@ export function FocusScope(props: FocusScopeProps): JSX.Element {
   const [local, scopeProps, rest] = splitProps(
     props,
     ['ref', 'children'],
-    [...GROUP_KEYS, 'active'],
+    [...GROUP_KEYS, 'active', 'parent'],
   );
   const scope = createFocusScope(propsToOptions(scopeProps, true));
   return (

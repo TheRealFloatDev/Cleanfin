@@ -4,6 +4,8 @@
  */
 export type {
   Direction,
+  FocusReason,
+  IndexRange,
   InputAction,
   InputMode,
   MediaAction,
@@ -29,14 +31,17 @@ export {
   type MediaHandler,
   type NeighborOverride,
   type NodeRef,
+  SELECT_KEY_CLICK_GRACE_MS,
 } from './manager';
 export { bindElement, compareDomOrder, elementRect, getElement, nodeFromElement } from './dom';
 export {
   createInputController,
   DEFAULT_KEY_REPEAT,
+  DEFAULT_KEY_WATCHDOG,
   type InputController,
   type InputControllerOptions,
   type KeyRepeatOptions,
+  type KeyWatchdogOptions,
 } from './input';
 export {
   createPointerController,

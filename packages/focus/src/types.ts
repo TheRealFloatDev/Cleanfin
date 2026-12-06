@@ -22,6 +22,17 @@ export type Direction = 'up' | 'down' | 'left' | 'right';
 /** Input actions that are neither navigation, select nor back. */
 export type MediaAction = Exclude<InputAction, Direction | 'select' | 'back'>;
 
+/**
+ * Why focus moved, passed to `onFocus` and `onChildFocus`:
+ * - `navigation`: D-pad / keyboard movement (animate scrolling),
+ * - `pointer`: the pointer moved over the node or clicked it (do NOT scroll –
+ *   the content would slide away under the pointer),
+ * - `restore`: focus was restored or repaired (scope closed/opened, focused
+ *   node removed, pending reveal mounted): jump without animation,
+ * - `programmatic`: `focus()` / `focusIndex()` called by the app.
+ */
+export type FocusReason = 'navigation' | 'pointer' | 'restore' | 'programmatic';
+
 /** How the user is currently driving the UI. */
 export type InputMode = 'keys' | 'pointer';
 
@@ -57,4 +68,10 @@ export interface WheelInput {
   readonly deltaY: number;
   /** 0 = pixels, 1 = lines, 2 = pages (as in `WheelEvent.deltaMode`). */
   readonly deltaMode: number;
+}
+
+/** Inclusive range of indices, e.g. the visible items of a virtualized list. */
+export interface IndexRange {
+  readonly first: number;
+  readonly last: number;
 }
