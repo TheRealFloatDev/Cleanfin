@@ -1,11 +1,12 @@
 import { createSignal, Match, onCleanup, onMount, Show, Switch, type JSX } from 'solid-js';
 import { reducedMotion, setReducedMotion } from '../motion/reduced-motion';
 import { ComponentsPage } from './ComponentsPage';
+import { AppDemo } from './demo/AppDemo';
 import { HomePage } from './HomePage';
 import { MotionPage } from './MotionPage';
 import { TokensPage } from './TokensPage';
 
-const PAGES = ['home', 'tokens', 'components', 'motion'] as const;
+const PAGES = ['home', 'tokens', 'components', 'motion', 'app'] as const;
 type Page = (typeof PAGES)[number];
 
 function pageFromHash(): Page {
@@ -46,7 +47,7 @@ export function App(): JSX.Element {
       setPage(pageFromHash());
     };
     const onKey = (e: KeyboardEvent): void => {
-      const index = ['1', '2', '3', '4'].indexOf(e.key);
+      const index = ['1', '2', '3', '4', '5'].indexOf(e.key);
       const target = PAGES[index];
       if (target) location.hash = target;
       if (e.key === 'r' || e.key === 'R') setReducedMotion(!reducedMotion());
@@ -74,10 +75,13 @@ export function App(): JSX.Element {
         <Match when={page() === 'motion'}>
           <MotionPage />
         </Match>
+        <Match when={page() === 'app'}>
+          <AppDemo />
+        </Match>
       </Switch>
       <Show when={!location.hash.includes('clean')}>
         <div class="pv-hint cf-type-caption">
-          1 Home · 2 Tokens · 3 Bausteine · 4 Motion · R Bewegung reduzieren:{' '}
+          1 Home · 2 Tokens · 3 Bausteine · 4 Motion · 5 Demo · R Bewegung reduzieren:{' '}
           {reducedMotion() ? 'an' : 'aus'}
         </div>
       </Show>

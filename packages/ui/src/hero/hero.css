@@ -1,0 +1,155 @@
+/* ---- HeroBackdrop ---------------------------------------------------------- */
+
+.cf-hero-backdrop {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--cf-color-bg);
+}
+
+.cf-hero-backdrop__zoom {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  transform: scale(1);
+  transform-origin: 70% 30%;
+}
+
+/* ~40 s per direction: barely perceptible, one composited layer. */
+.cf-hero-backdrop__zoom.is-zooming {
+  animation: cf-ken-burns 40s ease-in-out infinite alternate both;
+}
+
+/* Frozen in place (no jump) while the user browses the rows. */
+.cf-hero-backdrop__zoom.is-paused {
+  animation-play-state: paused;
+}
+
+@keyframes cf-ken-burns {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.08);
+  }
+}
+
+.cf-hero-backdrop__scrim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
+/* Left gradient for the hero text, bottom gradient for the rows. */
+.cf-hero-backdrop__scrim--home {
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.84) 0%, rgba(0, 0, 0, 0.55) 30%, rgba(0, 0, 0, 0) 62%),
+    linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.35) 0%,
+      rgba(0, 0, 0, 0) 18%,
+      rgba(0, 0, 0, 0) 38%,
+      rgba(0, 0, 0, 0.6) 62%,
+      rgba(0, 0, 0, 0.94) 84%,
+      #000 100%
+    );
+}
+
+.cf-hero-backdrop__scrim--detail {
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.7) 0%, rgba(0, 0, 0, 0.3) 40%, rgba(0, 0, 0, 0) 70%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0.75) 80%, #000 100%);
+}
+
+/* ---- HeroInfo --------------------------------------------------------------- */
+
+.cf-hero-info {
+  position: relative;
+  width: 880px;
+}
+
+.cf-hero-info__brand {
+  display: flex;
+  align-items: flex-end;
+  height: 180px;
+}
+
+.cf-hero-info__logo {
+  display: block;
+  max-width: 620px;
+  max-height: 180px;
+  object-fit: contain;
+  object-position: 0 100%;
+}
+
+.cf-hero-info__title {
+  margin: 0;
+  font-size: var(--cf-type-display-size);
+  line-height: var(--cf-type-display-line);
+  font-weight: var(--cf-type-display-weight);
+  letter-spacing: var(--cf-type-display-tracking);
+  color: var(--cf-color-text-primary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.cf-hero-info__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  height: 40px;
+  margin-top: 24px;
+  white-space: nowrap;
+}
+
+.cf-hero-info__facts {
+  font-size: var(--cf-type-callout-size);
+  line-height: 1;
+  font-weight: var(--cf-font-weight-medium);
+  color: var(--cf-color-text-secondary);
+}
+
+.cf-hero-info__facts + .cf-hero-info__badge {
+  margin-left: 20px;
+}
+
+.cf-hero-info__badge + .cf-hero-info__badge {
+  margin-left: 8px;
+}
+
+/*
+ * Overview: at most 3 lines. -webkit-line-clamp needs display:-webkit-box in
+ * Chromium 79; the max-height (exactly n lines, no vertical padding) keeps a
+ * 4th line from ever peeking out below the ellipsis.
+ */
+.cf-hero-info__overview {
+  margin: 16px 0 0;
+  padding: 0;
+  font-size: var(--cf-type-body-size);
+  line-height: var(--cf-type-body-line);
+  color: var(--cf-color-text-secondary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  max-height: calc(var(--cf-type-body-size) * var(--cf-type-body-line) * 3);
+}
+
+.cf-hero-info__overview--2 {
+  -webkit-line-clamp: 2;
+  max-height: calc(var(--cf-type-body-size) * var(--cf-type-body-line) * 2);
+}
+
+.cf-hero-info__actions {
+  margin-top: 36px;
+}

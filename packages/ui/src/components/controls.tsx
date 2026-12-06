@@ -80,8 +80,13 @@ export function ButtonView(props: ButtonViewProps): JSX.Element {
 }
 
 export interface PillViewProps extends DivAttributes {
+  /** Text; for `iconOnly` pills the accessible name. */
   label: string;
   icon?: IconComponent;
+  /** Round image instead of the icon (profile avatar). */
+  image?: string;
+  /** Round pill showing only the icon/image (search, profile). */
+  iconOnly?: boolean;
   /** Current section / active filter. */
   selected?: boolean;
   focused?: boolean;
@@ -93,16 +98,34 @@ export interface PillViewProps extends DivAttributes {
  * glass. Focused: white fill with dark text.
  */
 export function PillView(props: PillViewProps): JSX.Element {
-  const [local, rest] = splitProps(props, ['label', 'icon', 'selected', 'focused', 'class', 'ref']);
+  const [local, rest] = splitProps(props, [
+    'label',
+    'icon',
+    'image',
+    'iconOnly',
+    'selected',
+    'focused',
+    'class',
+    'ref',
+  ]);
   const content = (): JSX.Element => (
     <>
-      <Show when={local.icon}>
-        {(Icon) => {
-          const I = Icon();
-          return <I size={28} class="cf-control__icon" />;
-        }}
+      <Show
+        when={local.image}
+        fallback={
+          <Show when={local.icon}>
+            {(Icon) => {
+              const I = Icon();
+              return <I size={local.iconOnly ? 30 : 28} class="cf-control__icon" />;
+            }}
+          </Show>
+        }
+      >
+        {(src) => <img class="cf-pill__image" src={src()} alt="" draggable={false} />}
       </Show>
-      <span class="cf-control__label">{local.label}</span>
+      <Show when={!local.iconOnly}>
+        <span class="cf-control__label">{local.label}</span>
+      </Show>
     </>
   );
   return (
@@ -111,9 +134,11 @@ export function PillView(props: PillViewProps): JSX.Element {
       ref={local.ref}
       role="tab"
       aria-selected={local.selected ? 'true' : 'false'}
+      aria-label={local.iconOnly ? local.label : undefined}
       class={cx(
         'cf-control',
         'cf-pill',
+        local.iconOnly && 'cf-pill--icon',
         local.selected && 'is-selected',
         local.focused && 'is-focused',
         local.class,

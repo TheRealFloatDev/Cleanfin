@@ -192,6 +192,18 @@ export const shadow = {
   control: '0 12px 28px rgba(0, 0, 0, 0.45)',
 } as const;
 
+/** Timing of non-animated behaviour in ms (debounces, timeouts, repeats). */
+export const timing = {
+  /** Focus rest before the dynamic hero follows the focused tile (no flicker while scrolling). */
+  settle: 300,
+  /** How long a toast stays on screen. */
+  toast: 3200,
+  /** Interval of repeated deletion while the delete key is held. */
+  deleteRepeat: 80,
+  /** Hold time before a pointer press on the delete key starts repeating. */
+  holdDelay: 500,
+} as const;
+
 /** Stage size; all tokens are relative to it. */
 export const stage = {
   width: 1920,

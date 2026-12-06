@@ -26,6 +26,8 @@ export interface CardViewBaseProps extends DivAttributes {
   meta?: 'focus' | 'always' | 'never';
   /** Loading priority of the artwork (default `high`; use `low` off-screen). */
   priority?: 'high' | 'low';
+  /** Skeleton state: pulsing placeholder, no title (data not loaded yet). */
+  loading?: boolean;
   ref?: (el: HTMLDivElement) => void;
 }
 
@@ -54,6 +56,7 @@ const BASE_KEYS = [
   'class',
   'style',
   'watched',
+  'loading',
 ] as const;
 
 interface CardShellProps {
@@ -67,6 +70,7 @@ interface CardShellProps {
   image?: CardImage;
   priority?: 'high' | 'low';
   watched?: boolean;
+  loading?: boolean;
   class?: string;
   style?: JSX.CSSProperties | string;
   ref?: (el: HTMLDivElement) => void;
@@ -89,6 +93,7 @@ function CardShell(props: CardShellProps): JSX.Element {
         `cf-card--${props.kind}`,
         props.focused && 'is-focused',
         props.meta === 'always' && 'cf-card--meta-always',
+        props.loading && 'cf-card--loading',
         props.class,
       )}
       style={
@@ -101,6 +106,7 @@ function CardShell(props: CardShellProps): JSX.Element {
             }
       }
       aria-label={props.subtitle ? `${props.title}, ${props.subtitle}` : props.title}
+      aria-busy={props.loading ? 'true' : undefined}
     >
       <div class="cf-card__frame" style={{ height: `${String(props.height)}px` }}>
         <div class="cf-card__shadow" />
@@ -150,6 +156,7 @@ export function PosterCardView(props: PosterCardViewProps): JSX.Element {
       image={local.image}
       priority={local.priority}
       watched={local.watched}
+      loading={local.loading}
       class={local.class}
       style={local.style}
       ref={local.ref}
@@ -191,6 +198,7 @@ export function LandscapeCardView(props: LandscapeCardViewProps): JSX.Element {
       image={local.image}
       priority={local.priority}
       watched={local.watched}
+      loading={local.loading}
       class={local.class}
       style={local.style}
       ref={local.ref}

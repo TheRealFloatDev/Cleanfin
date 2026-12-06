@@ -4,9 +4,16 @@ Visual foundation of Cleanfin: design tokens, Chromium-79 layout helpers, the
 motion system, artwork loading and presentational views. Everything is laid
 out in px on the fixed **1920×1080 stage** (see `apps/tv/src/Stage.tsx`).
 
-Focus-aware components (rows, cards with focus logic, top bar) are built on top
-of these views once `@cleanfin/focus` exists. Everything here receives its
-state (`focused`, `selected`, `progress` …) as props.
+Two layers:
+
+- **Views** (`PosterCardView`, `ButtonView` …) are presentational and receive
+  their state (`focused`, `selected`, `progress` …) as props.
+- **Focusable components** (`PosterCard`, `Rail`, `RailList`, `Grid`, `TopBar`,
+  `Sheet`, `OnScreenKeyboard` …) register with `@cleanfin/focus` and must be
+  rendered inside its `FocusProvider`. Focus styling is pure CSS on
+  `[data-focused]` (set by the engine); the DOM never changes on focus.
+
+All components are data-agnostic: no Jellyfin types, items are generic `T`.
 
 ```ts
 // once, in the app entry
@@ -25,15 +32,32 @@ pnpm --filter @cleanfin/ui dev            # http://localhost:5180/preview/
 node packages/ui/scripts/screenshots.mjs  # while dev runs: 1920×1080 screenshots
 ```
 
-Keys: `1` Home mock · `2` Tokens · `3` Views · `4` Motion · `R` toggle reduced
-motion · arrows move a demo focus · on Motion: `Enter` shared-element
-transition, `Esc` back, `C` crossfade. Add `&clean` to the hash to hide the
-hint line. The artwork is generated on canvas (`src/preview/art.ts`).
+Keys: `1` Home mock · `2` Tokens · `3` Views · `4` Motion · `5` App (the
+interactive demo) · `R` toggle reduced motion · arrows move a demo focus · on
+Motion: `Enter` shared-element transition, `Esc` back, `C` crossfade. Add
+`&clean` to the hash to hide the hint line. The artwork is generated on canvas
+(`src/preview/art.ts`).
+
+**App demo** (`#app`, `src/preview/demo/`) – real focus engine, keyboard and
+mouse: TopBar (Home · Filme · Serien · Suche · Profil, chosen with OK), hero
+backdrop + info following the focused tile (debounced), 10 rails of 60–120
+cards, a 2000-item library grid with paged loading (120 per page, 700 ms
+latency), search with the on-screen keyboard (physical typing works too),
+context sheet on long OK (hold Enter), profile sheet, exit dialog on Back at
+the root, toasts. `Enter` = OK, `Esc`/`Backspace` = Back. Hash options:
+`&tab=movies|series|search`.
 
 | Home (hero)                                     | Home (rows)                                   |
 | ----------------------------------------------- | --------------------------------------------- |
 | ![Home](preview/screenshots/01-home-hero.png)   | ![Rows](preview/screenshots/02-home-rows.png) |
 | ![Views](preview/screenshots/03-components.png) | ![Tokens](preview/screenshots/04-tokens.png)  |
+
+| App: home                                              | App: rows (hero follows focus)                     |
+| ------------------------------------------------------ | -------------------------------------------------- |
+| ![App](preview/screenshots/06-app-home.png)            | ![Rows](preview/screenshots/07-app-rows.png)       |
+| ![Sheet](preview/screenshots/08-app-context-sheet.png) | ![Grid](preview/screenshots/09-app-grid.png)       |
+| ![Keyboard](preview/screenshots/10-app-keyboard.png)   | ![Pointer](preview/screenshots/11-app-pointer.png) |
+| ![Profile](preview/screenshots/12-app-profile.png)     |                                                    |
 
 ## Tokens
 
@@ -54,6 +78,10 @@ constants in `src/tokens/tokens.ts` (a test keeps them in sync).
 | Duration    | `--cf-duration-*`                              | `duration`   | instant 100 · focus 200 · fade 250 · screen 350 · shared 450 · hero 500 ms                                                                                                                                                |
 | Easing      | `--cf-easing-*`                                | `easing`     | standard `cubic-bezier(0.2,0,0,1)` · spring `cubic-bezier(0.2,1.3,0.4,1)` (≈3 % overshoot) · exit · linear                                                                                                                |
 | Shadow/glow | `--cf-shadow-*`                                | `shadow`     | rest · focus (deep) · glow (white rim + soft halo) · control                                                                                                                                                              |
+
+Behaviour timings (TS only, `timing`): `settle` 300 ms (debounce of the
+focused-item report → hero), `toast` 3200 ms, `deleteRepeat` 80 ms (held ⌫),
+`holdDelay` 500 ms (pointer hold before the ⌫ repeat).
 
 Type utility classes: `.cf-type-display` … `.cf-type-caption`,
 `.cf-text-primary|secondary|tertiary`.
@@ -129,7 +157,7 @@ Children of `Stack`/`Inline` must not set their own leading margin (an inline
 | `PosterCardView`    | `title`, `subtitle?`, `image?: { src?, blurhash? }`, `focused?`, `watched?`, `width?` (default 248, height 2:3), `meta?: 'focus' \| 'always' \| 'never'`, `priority?`, `ref?`, plus any `div` attributes (events, `data-*`).                                                                                                                                                                                         |
 | `LandscapeCardView` | as above + `progress?: 0…1`, `logo?: string`; default 380×214.                                                                                                                                                                                                                                                                                                                                                       |
 | `ButtonView`        | `label?`, `icon?: IconComponent`, `variant?: 'primary' \| 'secondary'`, `focused?`, `disabled?`, `ariaLabel?`, `ref?`, div attributes. No label → round icon button. Primary turns solid white with dark text when focused; secondary brightens its glass.                                                                                                                                                           |
-| `PillView`          | `label`, `icon?`, `selected?`, `focused?`, `ref?`, div attributes.                                                                                                                                                                                                                                                                                                                                                   |
+| `PillView`          | `label`, `icon?`, `image?` (round avatar), `iconOnly?`, `selected?`, `focused?`, `ref?`, div attributes.                                                                                                                                                                                                                                                                                                             |
 | `ProgressBar`       | `value` (0…1, clamped), `height?` (6), `label?`, `class?`, `style?` – fill scales via `scaleX`.                                                                                                                                                                                                                                                                                                                      |
 | `Badge`             | `variant?: 'outline' \| 'filled' \| 'text'`, children (4K, Dolby Vision, Atmos, FSK 12 …).                                                                                                                                                                                                                                                                                                                           |
 | `Skeleton`          | `shape?: 'poster' \| 'landscape' \| 'line'`, `width?`, `height?`, `radius?`, `delay?` – slow opacity pulse, static with reduced motion.                                                                                                                                                                                                                                                                              |
@@ -141,6 +169,157 @@ Focus treatment of tiles: frame `scale(1.06)` with the spring curve; a glow
 layer (white inner rim + soft halo), a deep shadow layer and a soft top-left
 sheen fade in; title/subtitle fade in below and move down by exactly the
 frame's growth. Nothing changes size.
+
+### Focusable components
+
+Render inside `FocusProvider` from `@cleanfin/focus`. OK / long OK bubble: a
+card without its own `onSelect` hands the event to the collection's
+`onSelect(item, index, element)`.
+
+#### Cards, buttons
+
+| Export               | Props                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<PosterCard>`       | `index?` (required inside `Rail`/`Grid`), `id?`, `title`, `subtitle?`, `image?`, `blurhash?`, `watched?`, `loading?` (skeleton, stays focusable, `aria-busy`), `disabled?`, `width?`, `meta?`, `priority?`, `onSelect?(info)`, `onLongSelect?(info)`, `onFocus?(reason)`, `artRef?`. `info = { index, element, art }` (`art` = shared-element source). |
+| `<LandscapeCard>`    | same + `progress?`, `logo?`.                                                                                                                                                                                                                                                                                                                           |
+| `cardArtElement(el)` | the artwork frame inside a card root.                                                                                                                                                                                                                                                                                                                  |
+| `<Button>`           | `label`, `icon?`, `variant?: 'primary' \| 'secondary'`, `id?`, `disabled?`, `onSelect?`, `onLongSelect?`, `onFocus?`.                                                                                                                                                                                                                                  |
+| `<IconButton>`       | `icon`, `label` (accessible name), `variant?`, same events.                                                                                                                                                                                                                                                                                            |
+| `<Pill>`             | `label`, `icon?`, `image?` (round avatar), `iconOnly?`, `selected?`, same events.                                                                                                                                                                                                                                                                      |
+| `<ButtonRow>`        | horizontal focus group: `gap?` (space step, default 4 = 16 px), `preferred?`, `rememberLast?` (true), `align?`.                                                                                                                                                                                                                                        |
+
+```tsx
+<ButtonRow>
+  <Button id="play" label="Abspielen" icon={IconPlay} onSelect={play} />
+  <Button label="Meine Liste" icon={IconPlus} variant="secondary" onSelect={add} />
+  <IconButton icon={IconInfo} label="Details" onSelect={details} />
+</ButtonRow>
+```
+
+#### Collections (virtualized, constant DOM size)
+
+| Export                                     | Props                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<Rail<T>>`                                | `items: T[] \| undefined`, `renderItem(item: Accessor<T>, index: Accessor<number>)`, `title?`, `kind?: 'poster' \| 'landscape'`, `itemWidth?`, `itemHeight?`, `gap?` (40), `inset?` (90), `viewportWidth?` (1920), `anchor?` (0 = focused tile at the inset), `buffer?` (3), `loading?` + `skeletonCount?`, `imageUrl?(item, i)` + `preloadAhead?` (6), `initialIndex?`, `arrows?` (true), `id?`, `onItemFocus?(item, i, reason)`, `onSelect?(item, i, el)`, `onLongSelect?(item, i, el)`.                                                                           |
+| `railHeight(kind, hasTitle?, itemHeight?)` | total height of a rail (title + tile + meta area).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `<RailList>`                               | `sections: { key, height, render }[]`, `anchor?` (480: y of the focused section; section 0 stays at 0), `viewportHeight?` (1080), `overscan?` (400 px), `fadeAbove?` (true), `onFocusChange?(focus)`, `onFocusSettled?(focus)` (debounced by `settleMs?` = `timing.settle` 300 ms; moving away and back reports nothing), `onAtTopChange?(atTop)`, `id?`. `focus = { sectionIndex, sectionKey, item, itemIndex }`. Rails inside remember their index and scroll offset per section key while unmounted.                                                              |
+| `railSectionHeight(kind, hasTitle?)`       | rail height + row gap, for `sections[].height`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `<Grid<T>>`                                | `items: (T \| undefined)[]` (loaded so far), `count?` (total; unloaded indices render as focusable skeletons), `renderItem(item: Accessor<T \| undefined>, index)`, `columns?` (default: what fits, centred), `itemWidth?`, `itemHeight?`, `gapX?` (40), `gapY?` (24), `viewportWidth?`, `viewportHeight?`, `paddingTop?`, `anchor?`, `buffer?` (2 rows), `onEndReached?` (once per loaded length), `endThreshold?` (3 rows), `initialIndex?`, `onAtTopChange?`, `id?`, `onItemFocus?`, `onSelect?`, `onLongSelect?`. Focus stays on its index while a page arrives. |
+
+How the collections behave (tvOS):
+
+- Only visible items plus a buffer are mounted, in a fixed pool of slots that
+  are recycled (`<Index>`); moving by one item re-assigns one slot. Scrolling
+  is a `translate3d` transition on one track element.
+- `navigation` focus scrolls to the anchor (animated). Held keys retarget the
+  running transition instead of stacking animations; when moves come faster
+  than the motion token, the transition turns linear at about 1.6× the key
+  interval, and the render window grows by the distance the track still lags
+  behind.
+- `pointer` focus (Magic Remote / mouse hover) never scrolls. Arrows appear at
+  the rail edges in pointer mode and page by a screenful; the horizontal wheel
+  steps one tile, the vertical wheel moves between rows.
+- `restore` focus (back from a sheet, re-entering a row) jumps without
+  animation, and only if the item is not fully visible.
+- The focus engine gets **logical rects** (index × pitch from one cached origin
+  read), never measured element rects: no layout reads per key press.
+
+```tsx
+<RailList
+  anchor={470}
+  onAtTopChange={setTopBarVisible}
+  onFocusSettled={(f) => setHero(f.item as Movie | undefined)}
+  sections={rails.map((r) => ({
+    key: r.id,
+    height: railSectionHeight('poster'),
+    render: () => (
+      <Rail
+        title={r.title}
+        items={r.items}
+        imageUrl={(m) => m.poster}
+        onSelect={(m, _i, el) => openDetail(m, el)}
+        onLongSelect={(m) => openMenu(m)}
+        renderItem={(m, i) => <PosterCard index={i()} title={m().name} image={m().poster} />}
+      />
+    ),
+  }))}
+/>
+
+<Grid
+  items={loaded()}
+  count={total()}
+  onEndReached={loadNextPage}
+  renderItem={(m, i) => (
+    <PosterCard index={i()} loading={!m()} title={m()?.name ?? ''} image={m()?.poster} />
+  )}
+/>
+```
+
+The pure geometry is exported as `virtual` (`anchoredOffset`, `maxOffset`,
+`renderWindow`, `slotIndex`, `gridIndexWindow`, `sectionWindow` …), the scroll
+driver as `createAxisScroller`, the debounce as `createSettler(ms, fn, equals?)`.
+
+#### Navigation and overlays
+
+| Export                           | Props                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<TopBar>`                       | `items: { key, label, icon?, image?, iconOnly? }[]`, `active?`, `onSelect(key)` – **only on OK**, moving across entries loads nothing, `visible?` (true; hidden = slid up + faded, not focusable), `blur?` (true), `id?`. Entering from below lands on the active entry.                                                 |
+| `<Sheet>`                        | `open`, `onClose`, `title?`, `subtitle?`, `placement?: 'center' \| 'right'`, `width?`, `mount?` (Portal target, default `body`; pass the stage), `onClosed?`, `id?`, children. `FocusScope` trap; Back closes; focus returns at once to exactly the element that had it on open; scrim and panel animate via `Presence`. |
+| `<Dialog>`                       | `open`, `title`, `message?`, `actions: { label, onSelect, icon?, preferred? }[]`, `onClose`, `mount?`, `id?`.                                                                                                                                                                                                            |
+| `<MenuList>` / `<MenuItem>`      | `MenuList`: `preferred?` (index), `checkColumn?`. `MenuItem`: `label`, `detail?`, `icon?`, `checked?` (check mark), `disabled?`, `onSelect?`, `onFocus?`, `id?`.                                                                                                                                                         |
+| `createToaster(ms?)` / `<Toast>` | `toaster.show(text, icon?)`, `hide()`, `current()`; `<Toast message={toaster.current()} />` (bottom centre, fades).                                                                                                                                                                                                      |
+| `<EmptyState>` / `<ErrorState>`  | `icon?`, `title`, `message?`, `action?: { label, onSelect, icon? }` (focusable); `ErrorState` adds `detail?`.                                                                                                                                                                                                            |
+
+```tsx
+<Sheet open={menuFor() !== null} onClose={() => setMenuFor(null)} title={menuFor()?.name}>
+  <MenuList>
+    <MenuItem label="Abspielen" icon={IconPlay} onSelect={play} />
+    <MenuItem label="Gesehen" checked={watched()} onSelect={toggleWatched} />
+  </MenuList>
+</Sheet>
+```
+
+#### Hero
+
+| Export           | Props                                                                                                                                                                                                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<HeroBackdrop>` | `src`, `position?`, `kenBurns?` (true; off with reduced motion), `kenBurnsPaused?` (freeze the zoom in place, e.g. while browsing rows), `scrim?: 'home' \| 'detail' \| 'none'`, `onShown?`. Full-screen crossfade (new image only after load + decode, stale loads dropped).               |
+| `<HeroInfo>`     | `title`, `logo?` (title text if missing/broken), `meta?: string[]` (joined with ·), `badges?: (string \| { label, variant })[]`, `overview?` (clamped to `lines?` = 3 or 2), `contentKey?` (a change cross-fades: out 160 ms → swap once the logo is loaded, max 350 ms → in), `children?`. |
+
+#### Keyboard and text input
+
+| Export                                                                            | Props                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<OnScreenKeyboard>`                                                              | `value`, `onInput(value)`, `layout?: 'de' \| 'en' \| 'url'`, `onDone?`, `maxLength?`, `physicalKeyboard?` (true), `initialShift?`, `id?`. Shift (ß stays ß), mode key letters ↔ digits/symbols, space, ⌫ (OK deletes one; long OK or holding the pointer repeats every 80 ms until release), ✓ done. `url` starts with digits and `. : / -`, `http://`, `https://`, `:8096`. |
+| `<TextField>`                                                                     | `value`, `placeholder?`, `masked?` (•••), `label?`, `active?`, `width?` (720). Display only – there is never a native `<input>` (it would open the webOS system keyboard); long text keeps its end in view.                                                                                                                                                                  |
+| `KEYBOARD_LAYOUTS`, `physicalKeyEdit(e)`, `deleteLast`, `appendText`, `shiftChar` | building blocks.                                                                                                                                                                                                                                                                                                                                                             |
+
+Physical keyboards: while focus is inside the on-screen keyboard, printable
+keys, Space and Backspace are taken by a capture listener on `window` before
+the focus engine (which maps Backspace to Back and Space to play/pause);
+arrows, Enter and Escape still navigate.
+
+```tsx
+<TextField label="Suche" value={query()} placeholder="Filme, Serien, Personen" active />
+<OnScreenKeyboard value={query()} onInput={setQuery} onDone={search} />
+```
+
+### Performance notes
+
+Measured in headless Chromium (software compositing) on the App demo while
+holding a key: rAF frame deltas in ms, CDP CPU throttling.
+
+| Scenario                     | 1× p50 / p95 | 4× p50 / p95 | 6× p50 / p95 | DOM nodes                    |
+| ---------------------------- | ------------ | ------------ | ------------ | ---------------------------- |
+| Hold → in a 72-tile rail     | 16.7 / 50    | 16.7 / 50    | 33 / 83      | 706, constant                |
+| Hold ↓ through the home list | 16.7 / 133   | 16.7 / 100   | 33 / 150     | 1065–1437 (mounted sections) |
+| Hold ↓ in the 2000-item grid | 16.7 / 33    | 33 / 50      | 33 / 100     | ≤ 681, constant pool         |
+
+Most of the remaining cost is raster/compositing of large artwork layers in
+the software compositor, not script. The full-screen Ken Burns zoom was the
+biggest single cost (rail p95 50 → 33 ms at 1× without it), hence
+`kenBurnsPaused`: avoid continuously animated full-screen layers while the
+user scrolls.
 
 ## Forbidden CSS (Chromium 79 / webOS 6)
 

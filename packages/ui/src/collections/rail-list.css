@@ -1,0 +1,33 @@
+/*
+ * RailList: a clipped viewport with one translated track; sections are
+ * absolutely positioned at their logical top (transform), so mounting and
+ * unmounting a section never shifts the others.
+ */
+
+.cf-list {
+  position: relative;
+  width: 100%;
+}
+
+.cf-list__track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.cf-list__section {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  opacity: 1;
+  transition: opacity var(--cf-duration-screen) var(--cf-easing-standard);
+}
+
+/* Sections that scrolled above the anchor make room for the hero text. */
+.cf-list--fade .cf-list__section[data-above] {
+  opacity: 0;
+  pointer-events: none;
+}

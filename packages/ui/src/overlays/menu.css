@@ -1,0 +1,90 @@
+.cf-menu {
+  position: relative;
+}
+
+.cf-menu__item {
+  position: relative;
+  height: 72px;
+  border-radius: var(--cf-radius-l);
+  color: var(--cf-color-text-primary);
+  transform: scale(1);
+  transition: transform var(--cf-duration-focus) var(--cf-easing-spring);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.cf-menu__item + .cf-menu__item {
+  margin-top: 4px;
+}
+
+.cf-menu__item[data-focused] {
+  transform: scale(var(--cf-focus-control-scale));
+}
+
+.cf-menu__item.is-disabled {
+  opacity: 0.4;
+}
+
+.cf-menu__row {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 24px 0 16px;
+  box-sizing: border-box;
+  font-size: var(--cf-type-callout-size);
+  line-height: 1;
+  font-weight: var(--cf-font-weight-medium);
+  letter-spacing: var(--cf-type-callout-tracking);
+}
+
+.cf-menu__fill {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: inherit;
+  background: var(--cf-color-fill);
+  color: var(--cf-color-text-inverse);
+  box-shadow: var(--cf-shadow-control);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.cf-menu__item[data-focused] .cf-menu__fill {
+  opacity: 1;
+}
+
+.cf-menu__fill .cf-menu__detail {
+  color: rgba(10, 10, 10, 0.6);
+}
+
+.cf-menu__check {
+  display: none;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: 16px;
+}
+
+.cf-menu--checks .cf-menu__check {
+  display: block;
+}
+
+.cf-menu__icon {
+  flex: none;
+  margin-right: 16px;
+}
+
+.cf-menu__label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cf-menu__detail {
+  flex: none;
+  max-width: 45%;
+  margin-left: 24px;
+  color: var(--cf-color-text-secondary);
+  font-weight: var(--cf-font-weight-regular);
+}

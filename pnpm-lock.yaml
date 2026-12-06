@@ -118,6 +118,9 @@ importers:
 
   packages/ui:
     dependencies:
+      '@cleanfin/focus':
+        specifier: workspace:*
+        version: link:../focus
       solid-js:
         specifier: ^1.9.20
         version: 1.9.20

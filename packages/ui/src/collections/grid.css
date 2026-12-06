@@ -1,0 +1,18 @@
+.cf-grid {
+  position: relative;
+  width: 100%;
+}
+
+.cf-grid__track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.cf-grid__cell {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
