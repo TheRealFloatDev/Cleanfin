@@ -1,18 +1,10 @@
 import type { MediaItem } from '@cleanfin/core';
-import {
-  IconCheck,
-  IconInfo,
-  IconPlay,
-  IconPlus,
-  MenuItem,
-  MenuList,
-  Sheet,
-  type IconComponent,
-} from '@cleanfin/ui';
+import { IconCheck, IconInfo, IconPlay, IconPlus, MenuItem, MenuList, Sheet } from '@cleanfin/ui';
 import { createMemo, Show, type JSX } from 'solid-js';
 import type { UserDataActions } from '../../data/mutations';
 import { episodeNumbers, isFavorite, isPlayed, resumePosition } from '../../data/media';
 import { useI18n } from '../../i18n';
+import { useToast } from '../../shell/layers';
 import type { MediaNavigation } from './navigation';
 
 export interface ItemMenuProps {
@@ -21,8 +13,6 @@ export interface ItemMenuProps {
   onClose: () => void;
   actions: UserDataActions;
   navigation: MediaNavigation;
-  /** Short feedback after an action. */
-  toast: (text: string, icon?: IconComponent) => void;
   /** Offer "Details" (not on the item's own page). Default true. */
   details?: boolean;
   /** Offer "Mark season as watched" for this season (episode lists). */
@@ -37,6 +27,7 @@ export interface ItemMenuProps {
  */
 export function ItemMenu(props: ItemMenuProps): JSX.Element {
   const { t } = useI18n();
+  const toast = useToast();
   // Keep the last item while the sheet animates out.
   const shown = createMemo<MediaItem | null>((prev) => props.item ?? prev, null);
 
@@ -51,10 +42,10 @@ export function ItemMenu(props: ItemMenuProps): JSX.Element {
   const report = (change: Promise<void>, message: string): void => {
     change.then(
       () => {
-        props.toast(message, IconCheck);
+        toast.show(message, { icon: IconCheck });
       },
       () => {
-        props.toast(t('details.actionFailed'), IconInfo);
+        toast.show(t('details.actionFailed'), { icon: IconInfo });
       },
     );
   };

@@ -6,7 +6,6 @@ import {
   homeState,
   latestLibraries,
   prefetchTargetFor,
-  refocusRowIndex,
   type HomeRowSource,
   type HomeRowType,
   type RowQueryState,
@@ -140,18 +139,5 @@ describe('cardAction', () => {
   it('a single new episode in "New in <shows>" opens its show', () => {
     expect(cardAction('latest', episode('e', 1, 1))).toBe('show');
     expect(cardAction('favorites', item('e', { kind: 'Episode' }))).toBe('detail');
-  });
-});
-
-describe('refocusRowIndex', () => {
-  it('follows the focused row when rows above appear or vanish', () => {
-    expect(refocusRowIndex(['resume', 'favorites', 'latest'], 'favorites', 0)).toBe(1);
-    expect(refocusRowIndex(['favorites', 'latest'], 'favorites', 1)).toBe(0);
-  });
-
-  it('falls back to the old position (clamped) when the row itself is gone', () => {
-    expect(refocusRowIndex(['a', 'c'], 'b', 1)).toBe(1);
-    expect(refocusRowIndex(['a'], 'b', 3)).toBe(0);
-    expect(refocusRowIndex([], 'b', 0)).toBe(-1);
   });
 });

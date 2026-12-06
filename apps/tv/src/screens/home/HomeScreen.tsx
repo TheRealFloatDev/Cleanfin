@@ -13,8 +13,7 @@ import {
   IconUser,
   RailList,
   railSectionHeight,
-  Toast,
-  createToaster,
+  type RailListApi,
   type RailListFocus,
   type RailListSection,
 } from '@cleanfin/ui';
@@ -62,7 +61,6 @@ import {
   homeState,
   latestLibraries,
   prefetchTargetFor,
-  refocusRowIndex,
   type HomeRow,
   type HomeRowSource,
   type RowQueryState,
@@ -110,7 +108,6 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
   const prefetcher = useDetailPrefetcher();
   const router = useRouter();
   const platform = usePlatform();
-  const toaster = createToaster();
   const enabled = screen.isActive;
   // Back from the player, a detail page …: rows older than a few seconds are refetched.
   useRefreshOnReturn((s) => [queryKeys.home(s)]);
@@ -255,6 +252,7 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
     }
   });
 
+  let listApi: RailListApi | undefined;
   const listNode = (): FocusContainer | undefined =>
     manager.getById(HOME_ROWS_ID) as FocusContainer | undefined;
 
@@ -262,10 +260,11 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
   const focusFirstRow = (): void => {
     setTimeout(() => {
       if (!pristine() || !enabled()) return;
+      const first = rows()[0];
       const list = listNode();
       // Opened from the top bar: focus stays there until the user moves.
-      if (!list || (focusNav && !list.hasFocus)) return;
-      list.focusIndex(0, 'restore');
+      if (!first || !listApi || !list || (focusNav && !list.hasFocus)) return;
+      listApi.scrollToSection(first.key, { animate: false });
     }, 0);
   };
   // The first row (or its skeleton) appeared, or it finished loading.
@@ -281,82 +280,53 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
     ),
   );
 
-  let focusedKey: string | undefined;
-  let focusedIndex = 0;
   const onFocusChange = (focus: RailListFocus): void => {
-    focusedKey = focus.sectionKey;
-    focusedIndex = focus.sectionIndex;
     if (pristine() && focus.sectionIndex !== 0) focusFirstRow();
   };
-
-  // Rows above the focused one appeared/vanished: keep focus (and the view) on the same row.
-  createEffect(
-    on(
-      rowKeys,
-      (keys) => {
-        if (untrack(pristine)) return; // handled above
-        const target = refocusRowIndex(keys, focusedKey, focusedIndex);
-        if (target < 0 || (target === focusedIndex && keys[target] === focusedKey)) return;
-        setTimeout(() => {
-          const list = listNode();
-          if (list?.hasFocus && enabled()) list.focusIndex(target, 'restore');
-        }, 0);
-      },
-      { defer: true },
-    ),
-  );
+  // Rows above the focused one appearing or vanishing need nothing here: the
+  // RailList mounts sections by key and keeps focus and view on the same row;
+  // if the focused row itself goes away, focus moves to the row that takes its place.
 
   onScreenDeactivate(() => {
     // Deferred: the page OK just opened subscribes to its prefetched data first and keeps it.
     prefetcher.cancel({ defer: 300 });
   });
 
+  // One section per row key: the RailList mounts each row once and keeps it
+  // (DOM, focus, scroll position) while rows above it appear or vanish.
   const sections = createMemo<RailListSection[]>(() =>
-    rowKeys().map((key, index) => ({
+    rowKeys().map((key) => ({
       key,
       height: railSectionHeight(rowByKey(key)?.kind ?? 'poster'),
-      render: () => <RowSlot index={index} />,
+      render: () => <RowSection rowKey={key} />,
     })),
   );
 
-  /** Content of the section at `index`: follows the row structure (re-mounts the rail when the row at this position changes). */
-  function RowSlot(slot: { index: number }): JSX.Element {
-    const key = createMemo(() => rowKeys()[slot.index]);
+  /** The rail of the row with `rowKey` (its data follows the row; the kind is fixed per key). */
+  function RowSection(slot: { rowKey: string }): JSX.Element {
+    const row = createMemo(() => rowByKey(slot.rowKey));
     return (
-      <Show when={key()} keyed>
-        {(k) => {
-          const row = createMemo(() => rowByKey(k));
-          return (
-            <Show when={row()}>
-              {(r: Accessor<HomeRow>) => (
-                <HomeRail
-                  row={r}
-                  host={session.api}
-                  onSelect={(current, item, card) => {
-                    const art = card ? cardArtElement(card) : undefined;
-                    const action = cardAction(current.type, item);
-                    if (action === 'play') navigation.play(item);
-                    else if (action === 'show' && item.seriesId) {
-                      navigation.openShow(item.seriesId, item.seriesName, art);
-                    } else navigation.openDetail(item, art);
-                  }}
-                  onLongSelect={(_row, item) => {
-                    setMenuItem(item);
-                  }}
-                />
-              )}
-            </Show>
-          );
-        }}
+      <Show when={row()}>
+        {(r: Accessor<HomeRow>) => (
+          <HomeRail
+            row={r}
+            host={session.api}
+            onSelect={(current, item, card) => {
+              const art = card ? cardArtElement(card) : undefined;
+              const action = cardAction(current.type, item);
+              if (action === 'play') navigation.play(item);
+              else if (action === 'show' && item.seriesId) {
+                navigation.openShow(item.seriesId, item.seriesName, art);
+              } else navigation.openDetail(item, art);
+            }}
+            onLongSelect={(_row, item) => {
+              setMenuItem(item);
+            }}
+          />
+        )}
       </Show>
     );
   }
-
-  const scrollToTop = (): boolean => {
-    const list = listNode();
-    if (!list) return false;
-    return list.focusIndex(0, 'programmatic');
-  };
 
   const [menuItem, setMenuItem] = createSignal<MediaItem | null>(null);
   const retry = (): void => {
@@ -395,7 +365,7 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
         preferredChild={focusNav ? 0 : 1}
         onBack={() => {
           if (atTop() || state() === 'error' || state() === 'empty') return false;
-          return scrollToTop();
+          return listApi?.scrollToTop() ?? false;
         }}
       >
         <TopNav active="home" visible={atTop()} focusable={navReady()} />
@@ -410,6 +380,9 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
               overscan={600}
               onAtTopChange={setAtTop}
               onFocusChange={onFocusChange}
+              apiRef={(api) => {
+                listApi = api;
+              }}
               onFocusSettled={(focus) => {
                 const item = focus.item as MediaItem | undefined;
                 if (!item) return;
@@ -468,9 +441,7 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
         onClose={() => setMenuItem(null)}
         actions={actions}
         navigation={navigation}
-        toast={toaster.show}
       />
-      <Toast message={toaster.current()} />
     </div>
   );
 }

@@ -5,7 +5,6 @@ import {
   Button,
   ButtonRow,
   cardArtElement,
-  createToaster,
   ErrorState,
   IconCheck,
   IconInfo,
@@ -18,7 +17,6 @@ import {
   railSectionHeight,
   Skeleton,
   tile,
-  Toast,
   type RailListSection,
 } from '@cleanfin/ui';
 import { useQuery } from '@tanstack/solid-query';
@@ -62,6 +60,7 @@ import {
   type ScreenProps,
 } from '../../router';
 import { useActiveSession } from '../../session';
+import { useToast } from '../../shell/layers';
 import type { ScreenParams } from '../params';
 import { DetailBackdrop } from './DetailBackdrop';
 import { ItemMenu } from './ItemMenu';
@@ -95,7 +94,7 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
   const router = useRouter();
   const navigation = useMediaNavigation();
   const actions = useUserDataActions();
-  const toaster = createToaster();
+  const toast = useToast();
   const enabled = screen.isActive;
   const sharedTarget = useSharedElementTarget(DETAIL_SHARED, { radius: 0 });
 
@@ -162,7 +161,7 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
   const [menu, setMenu] = createSignal<{ item: MediaItem; season?: MediaItem } | null>(null);
 
   onScreenDeactivate(() => {
-    toaster.hide();
+    toast.hide();
   });
 
   // ---- Sections (structure follows the data; content follows the key) --------------------
@@ -439,6 +438,10 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
         return t('details.resumeRemaining', { duration: formatDuration(left) });
       return t('details.play');
     };
+    // A plain getter, not an inline condition: the compiler would wrap that in a
+    // memo created outside any owner when the focus manager reads it on OK.
+    const nothingToPlay = (): boolean =>
+      isSeries() && seriesMainAction(nextEpisodeValue()).kind === 'none';
     const favorite = (): boolean => {
       const current = item();
       return current ? isFavorite(current) : false;
@@ -452,10 +455,10 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
       if (!current) return;
       change(current).then(
         (message) => {
-          toaster.show(message, IconCheck);
+          toast.show(message, { icon: IconCheck });
         },
         () => {
-          toaster.show(t('details.actionFailed'), IconInfo);
+          toast.show(t('details.actionFailed'), { icon: IconInfo });
         },
       );
     };
@@ -467,7 +470,7 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
             label={mainLabel()}
             icon={IconPlay}
             // Stays focusable while loading (start focus); disabled only when nothing is playable.
-            disabled={isSeries() && seriesMainAction(nextEpisodeValue()).kind === 'none'}
+            disabled={nothingToPlay()}
             onSelect={() => {
               if (isSeries() && nextEpisode.isError && nextEpisodeValue() === undefined) {
                 void nextEpisode.refetch();
@@ -630,9 +633,7 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
         onClose={() => setMenu(null)}
         actions={actions}
         navigation={navigation}
-        toast={toaster.show}
       />
-      <Toast message={toaster.current()} />
     </div>
   );
 }

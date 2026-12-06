@@ -189,6 +189,44 @@ describe('HomeScreen start focus', () => {
     expect(focusedRow(host)).toBe('Up Next');
   });
 
+  it('keeps the focus on the row the user is on when a row above it vanishes', async () => {
+    const resume = deferred<Page<MediaItem>>();
+    vi.mocked(core.getResumeItems).mockReturnValueOnce(resume.promise);
+    const host = await startHome();
+    press('ArrowDown');
+    await wait(20);
+    press('ArrowDown');
+    await wait(20);
+    expect(focusedRow(host)).toBe('My List');
+    const card = focused(host);
+    resume.resolve(pageOf([]));
+    for (let i = 0; i < 4; i++) await wait(10);
+    // The row is not re-mounted: the very same card keeps the focus.
+    expect(focusedRow(host)).toBe('My List');
+    expect(focused(host)).toBe(card);
+    press('ArrowUp');
+    await wait(20);
+    expect(focusedRow(host)).toBe('Up Next');
+  });
+
+  it('shows the description of a My List item once its details arrive, without moving focus', async () => {
+    vi.mocked(core.getItem).mockImplementation((_s: unknown, id: string) =>
+      Promise.resolve(item(id, { name: 'Fav One', overview: 'A story told late.' })),
+    );
+    const host = await startHome();
+    press('ArrowDown');
+    await wait(20);
+    press('ArrowDown');
+    await wait(20);
+    const card = focused(host);
+    expect(card?.getAttribute('aria-label')).toContain('Fav One');
+    await wait(600); // focus settles (hero), then the details are prefetched
+    for (let i = 0; i < 3; i++) await wait(10);
+    expect(heroText(host)).toContain('Fav One');
+    expect(heroText(host)).toContain('A story told late.');
+    expect(focused(host)).toBe(card);
+  });
+
   it('shows the rows that loaded although the libraries (/UserViews) failed', async () => {
     vi.mocked(core.getLibraries).mockRejectedValue(new Error('views failed'));
     const host = await startHome();

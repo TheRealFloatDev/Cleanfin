@@ -112,18 +112,3 @@ export function prefetchTargetFor(
   if (action === 'show' && item.seriesId) return { itemId: item.seriesId, isSeries: true };
   return { itemId: item.id, isSeries: item.kind === 'Series' };
 }
-
-/**
- * Where focus goes after the row structure changed: the row with the same key,
- * else the row that took the old position (or the last one).
- */
-export function refocusRowIndex(
-  keys: readonly string[],
-  focusedKey: string | undefined,
-  previousIndex: number,
-): number {
-  if (keys.length === 0) return -1;
-  const same = focusedKey === undefined ? -1 : keys.indexOf(focusedKey);
-  if (same >= 0) return same;
-  return Math.min(Math.max(previousIndex, 0), keys.length - 1);
-}
