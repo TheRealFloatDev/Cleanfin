@@ -3,6 +3,7 @@ import { Artwork } from '../image/Artwork';
 import { IconCheck } from '../icons/icons';
 import { aspectHeight } from '../layout/layout';
 import { radius, tile } from '../tokens/tokens';
+import { useUiLabels } from '../labels';
 import { cx } from '../util/cx';
 import { ProgressBar, clampProgress } from './ProgressBar';
 import './cards.css';
@@ -84,6 +85,7 @@ interface CardShellProps {
  * meta area is always reserved, so focus never shifts the layout.
  */
 function CardShell(props: CardShellProps): JSX.Element {
+  const labels = useUiLabels();
   return (
     <div
       {...props.rest}
@@ -121,7 +123,7 @@ function CardShell(props: CardShellProps): JSX.Element {
         />
         {props.overlay}
         <Show when={props.watched}>
-          <div class="cf-card__watched" aria-label="Watched">
+          <div class="cf-card__watched" aria-label={labels().watched}>
             <IconCheck size={22} />
           </div>
         </Show>

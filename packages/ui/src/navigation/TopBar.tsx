@@ -25,7 +25,11 @@ export interface TopBarProps {
   onSelect: (key: string) => void;
   /** Show or hide (transform/opacity); a hidden bar is not focusable. Default true. */
   visible?: boolean;
-  /** Real backdrop blur on the small glass bar (default true). */
+  /**
+   * Real backdrop blur (default false). The bar sits over the crossfading,
+   * slowly zooming hero, so a blur would be re-rendered on every frame there;
+   * the default is a cheap translucent gradient. Opt in only over static content.
+   */
   blur?: boolean;
   id?: string;
   class?: string;
@@ -59,7 +63,7 @@ export function TopBar(props: TopBarProps): JSX.Element {
       aria-hidden={hidden() ? 'true' : undefined}
     >
       <GlassSurface
-        blur={props.blur !== false}
+        blur={props.blur === true}
         tone="regular"
         radius="pill"
         class="cf-topbar__glass"

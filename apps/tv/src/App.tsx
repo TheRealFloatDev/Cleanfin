@@ -33,6 +33,7 @@ import { SettingsProvider } from './settings';
 import { ErrorScreen } from './shell/ErrorScreen';
 import { ExitPrompt } from './shell/ExitPrompt';
 import { createLayers, LayerHost, LayersProvider, type LayersApi } from './shell/layers';
+import { UiTexts } from './shell/UiTexts';
 import { Stage } from './Stage';
 
 export interface AppProps {
@@ -146,16 +147,18 @@ export function App(props: AppProps): JSX.Element {
             >
               <RouterProvider router={router}>
                 <LayersProvider layers={layers}>
-                  <Stage>
-                    <ErrorBoundary
-                      fallback={(error: unknown, reset) => (
-                        <ErrorScreen error={error} onRetry={reset} />
-                      )}
-                    >
-                      <Shell router={router} layers={layers} />
-                    </ErrorBoundary>
-                    {renderDevTools()}
-                  </Stage>
+                  <UiTexts>
+                    <Stage>
+                      <ErrorBoundary
+                        fallback={(error: unknown, reset) => (
+                          <ErrorScreen error={error} onRetry={reset} />
+                        )}
+                      >
+                        <Shell router={router} layers={layers} />
+                      </ErrorBoundary>
+                      {renderDevTools()}
+                    </Stage>
+                  </UiTexts>
                 </LayersProvider>
               </RouterProvider>
             </SessionProvider>

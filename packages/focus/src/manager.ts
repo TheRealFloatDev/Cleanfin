@@ -53,6 +53,13 @@ export interface FocusNodeOptions {
    */
   index?: number;
   /**
+   * In a virtualized parent, focus and memory normally belong to the *index*
+   * (slots are recycled for other items). `keyed`: this node keeps its
+   * identity when its `index` changes (keyed lists with insertions/removals),
+   * so focus and memory follow the node instead.
+   */
+  keyed?: boolean;
+  /**
    * Viewport rect; only used for geometric decisions (entering a row from
    * above/below without memory, `free` containers). Return a *logical* rect
    * (final layout position, without running transform animations or focus
@@ -149,6 +156,12 @@ export interface FocusContainerUpdate extends FocusNodeUpdate {
   preferredChild?: NodeRef | number | null;
   trap?: boolean;
   count?: number | undefined;
+  /**
+   * Overrides the remembered child position (what `rememberLast` enters next),
+   * e.g. a rail scrolled by the pointer while focus was elsewhere. Ignored while
+   * focus is inside the container.
+   */
+  rememberedIndex?: number;
 }
 
 export interface FocusNode {
@@ -245,7 +258,8 @@ export interface FocusManager {
   /**
    * Offers wheel input to `target` (the node under the pointer, else the
    * focused leaf) and its ancestors with `onWheel`, up to the modal boundary.
-   * Targets outside an open modal are ignored.
+   * Targets outside an open modal are ignored. If no container on the
+   * target's chain listens for the wheel, the focused leaf's chain gets it.
    */
   wheel(target: FocusNode | null, input: WheelInput): boolean;
   /** Routes any input action to `move`/`select`/`back`/`media`. */
@@ -533,7 +547,24 @@ class ManagerImpl implements FocusManager {
   }
 
   getById(id: string): FocusNode | undefined {
-    return this.ids.get(id);
+    const current = this.ids.get(id);
+    const shadowed = this.shadowedIds.get(id);
+    if (!current || !shadowed || this.inActiveScopes(current)) return current;
+    // A screen that is leaving (or covered) may still hold the same id as the
+    // one on top: resolve to the newest holder that can actually take focus.
+    for (let i = shadowed.length - 1; i >= 0; i--) {
+      const node = shadowed[i];
+      if (node && this.inActiveScopes(node)) return node;
+    }
+    return current;
+  }
+
+  /** No inactive scope above `node` (its screen/layer is the active one or a parent of it). */
+  private inActiveScopes(node: NodeImpl): boolean {
+    for (let n: NodeImpl | null = node; n; n = n.parent) {
+      if (n instanceof ContainerImpl && n.isScope && !n.active) return false;
+    }
+    return node.alive;
   }
 
   activeScope(): FocusScope {
@@ -566,9 +597,20 @@ class ManagerImpl implements FocusManager {
     const previous = this.ids.get(id);
     if (previous) {
       if (DEV) {
-        devWarn(
-          `duplicate id "${id}": the most recently registered node wins until it is removed.`,
-        );
+        // Checked once registration and scope changes have settled: the same
+        // id on a leaving/covered screen and on the new top screen is expected.
+        queueMicrotask(() => {
+          if (
+            previous.alive &&
+            node.alive &&
+            this.inActiveScopes(previous) &&
+            this.inActiveScopes(node)
+          ) {
+            devWarn(
+              `duplicate id "${id}": the most recently registered node wins until it is removed.`,
+            );
+          }
+        });
       }
       let list = this.shadowedIds.get(id);
       if (!list) this.shadowedIds.set(id, (list = []));
@@ -627,7 +669,12 @@ class ManagerImpl implements FocusManager {
       if (parent) {
         parent.orderDirty = true;
         if (virtual && node.index !== undefined) virtual.set(node.index, node);
-        if (virtual && oldIndex !== undefined) {
+        if (virtual && oldIndex !== undefined && node.options.keyed === true) {
+          // Keyed: the node itself moved; focus and memory move with it.
+          if (parent.lastChild === node && node.index !== undefined) {
+            parent.lastIndex = node.index;
+          }
+        } else if (virtual && oldIndex !== undefined) {
           // Focus (and memory) belong to the index, not to the recycled node.
           if (parent.lastChild === node) parent.lastChild = null;
           if (node.inPath) {
@@ -644,6 +691,13 @@ class ManagerImpl implements FocusManager {
       if (patch.columns !== undefined) node.columns = Math.max(1, patch.columns);
       if (patch.rememberLast !== undefined) node.rememberLast = patch.rememberLast;
       if ('preferredChild' in patch) node.preferred = patch.preferredChild ?? null;
+      if (patch.rememberedIndex !== undefined && !node.inPath) {
+        const position = Math.floor(patch.rememberedIndex);
+        if (position >= 0) {
+          node.lastIndex = position;
+          node.lastChild = node.byIndex ? (node.byIndex.get(position) ?? null) : null;
+        }
+      }
       if (patch.trap !== undefined && patch.trap !== node.trap) {
         node.trap = patch.trap;
         this.scopesValid = false;
@@ -1075,7 +1129,10 @@ class ManagerImpl implements FocusManager {
 
   private resolveRef(ref: NodeRef | null | undefined): NodeImpl | null {
     if (ref === null || ref === undefined) return null;
-    if (typeof ref === 'string') return this.ids.get(ref) ?? null;
+    if (typeof ref === 'string') {
+      const node = this.getById(ref);
+      return node ? impl(node) : null;
+    }
     return ref instanceof NodeImpl && ref.manager === this ? ref : null;
   }
 
@@ -1529,13 +1586,27 @@ class ManagerImpl implements FocusManager {
 
   wheel(target: FocusNode | null, input: WheelInput): boolean {
     const boundary = this.modalRoot();
-    const start = target ? impl(target) : this.focusedLeaf;
-    if (!start?.alive || !this.isInside(start, boundary)) return false;
-    for (let n: NodeImpl | null = start; n; n = n.parent) {
-      if (n instanceof ContainerImpl && n.options.onWheel?.(input) === true) return true;
-      if (n === boundary) break;
-    }
-    return false;
+    const seen = { listened: false };
+    const offer = (start: NodeImpl | null): boolean => {
+      if (!start?.alive || !this.isInside(start, boundary)) return false;
+      for (let n: NodeImpl | null = start; n; n = n.parent) {
+        const onWheel = n instanceof ContainerImpl ? n.options.onWheel : undefined;
+        if (onWheel) {
+          seen.listened = true;
+          if (onWheel(input) === true) return true;
+        }
+        if (n === boundary) break;
+      }
+      return false;
+    };
+    const start = target ? impl(target) : null;
+    if (offer(start ?? this.focusedLeaf)) return true;
+    // Nothing under the pointer listens for the wheel (e.g. the pointer is
+    // over a hero area of the active screen): the focused leaf's containers
+    // get it instead. Targets behind a modal stay ignored.
+    if (seen.listened || start === null || start === this.focusedLeaf) return false;
+    if (!start.alive || !this.isInside(start, boundary)) return false;
+    return offer(this.focusedLeaf);
   }
 
   media(action: MediaAction): boolean {

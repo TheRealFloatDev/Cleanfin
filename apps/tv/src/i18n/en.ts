@@ -468,4 +468,20 @@ export const en = {
     today: 'Today',
     yesterday: 'Yesterday',
   },
+
+  // ---- Texts of the ui package and the app shell ------------------------------------
+  uiText: {
+    watched: 'Watched',
+    loading: 'Loading',
+    previous: 'Previous',
+    next: 'Next',
+    keyboard: {
+      space: 'Space',
+      delete: 'Delete',
+      shift: 'Shift',
+      toSymbols: 'Numbers and Symbols',
+      toLetters: 'Letters',
+      done: 'Done',
+    },
+  },
 } as const;

@@ -132,6 +132,8 @@ export interface FocusableOptions {
   disabled?: MaybeAccessor<boolean | undefined>;
   /** Position in the parent; required in virtualized groups. Pass `index` of `<For>` as accessor. */
   index?: MaybeAccessor<number | undefined>;
+  /** Keeps identity when `index` changes (keyed lists): focus follows the node. Read once. */
+  keyed?: boolean;
   neighbors?: FocusNodeOptions['neighbors'];
   /**
    * Rect for geometric decisions. Default: `getBoundingClientRect()` of the
@@ -198,6 +200,7 @@ function coreOptions(
     id: options.id,
     disabled: read(options.disabled) === true,
     index: read(options.index),
+    keyed: options.keyed,
     orientation: read(options.orientation),
     columns: read(options.columns),
     rememberLast: read(options.rememberLast),

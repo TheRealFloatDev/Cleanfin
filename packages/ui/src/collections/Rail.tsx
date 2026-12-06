@@ -14,6 +14,7 @@ import {
   For,
   Index,
   on,
+  onCleanup,
   Show,
   untrack,
   type Accessor,
@@ -22,10 +23,11 @@ import {
 import { Skeleton } from '../components/misc';
 import { IconChevronLeft, IconChevronRight } from '../icons/icons';
 import { imagePreloader } from '../image/preloader';
+import { useUiLabels } from '../labels';
 import { safeArea, stage, tile } from '../tokens/tokens';
 import { cx } from '../util/cx';
 import { CollectionItemContext, createOriginReader } from './context';
-import { createAxisScroller } from './scroller';
+import { createAxisScroller, createLag } from './scroller';
 import { useSection } from './section-context';
 import {
   anchoredOffset,
@@ -90,6 +92,8 @@ export interface RailProps<T> {
   initialIndex?: number;
   /** Page arrows at the edges in pointer mode (default true). */
   arrows?: boolean;
+  /** Accessible names of the page arrows (default: `UiLabelsProvider`, else English). */
+  labels?: RailLabels;
   id?: string;
   /** Focus moved to an item (not debounced). */
   onItemFocus?: (item: T, index: number, reason: FocusReason) => void;
@@ -99,6 +103,12 @@ export interface RailProps<T> {
   onLongSelect?: (item: T, index: number, element: HTMLElement | undefined) => void;
   class?: string;
   style?: JSX.CSSProperties;
+}
+
+/** Accessible names of a rail's page arrows. */
+export interface RailLabels {
+  previous?: string;
+  next?: string;
 }
 
 const DEFAULT_BUFFER = 3;
@@ -118,6 +128,7 @@ const WHEEL_THROTTLE_MS = 110;
 export function Rail<T>(props: RailProps<T>): JSX.Element {
   const section = useSection();
   const inputMode = useInputMode();
+  const uiLabels = useUiLabels();
   const kind = (): RailKind => props.kind ?? 'poster';
   const itemWidth = (): number =>
     props.itemWidth ?? (kind() === 'landscape' ? tile.landscapeWidth : tile.posterWidth);
@@ -143,15 +154,14 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
   );
   const scroller = createAxisScroller({ axis: 'x', initial: initialOffset });
   const [target, setTarget] = createSignal(initialOffset);
-  const [lag, setLag] = createSignal(0);
+  const [lag, updateLag] = createLag(scroller);
 
   const scrollTo = (offset: number, animate: boolean): void => {
     const m = metrics();
     const next = clamp(offset, 0, maxOffset(m));
     scroller.to(next, animate);
-    const limit = buffer() * m.pitch;
     batch(() => {
-      setLag(clamp(scroller.lag(), -limit, limit));
+      updateLag(buffer() * m.pitch);
       setTarget(next);
     });
     section?.remember({ index: focusedIndex, offset: next });
@@ -172,10 +182,20 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
   const win = createMemo(() => renderWindow(metrics(), target(), buffer(), lag()));
   const slots = createMemo(() => Array.from({ length: pool() }, (_, i) => i));
 
+  // Speculative preloads of the tiles ahead, one batch at a time: a new step
+  // aborts the previous batch, so stale low-priority loads never hold the
+  // loader's slots.
+  let preloads: AbortController | undefined;
+  onCleanup(() => {
+    preloads?.abort();
+  });
   const preload = (dir: number): void => {
     const url = props.imageUrl;
     const items = props.items;
     if (!url || !items || dir === 0) return;
+    preloads?.abort();
+    const controller = new AbortController();
+    preloads = controller;
     const w = win();
     const ahead = props.preloadAhead ?? 6;
     for (let k = 1; k <= ahead; k++) {
@@ -183,7 +203,7 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
       const item = items[i];
       if (item === undefined) continue;
       const src = url(item, i);
-      if (src) imagePreloader.preload(src);
+      if (src) imagePreloader.preload(src, { signal: controller.signal });
     }
   };
 
@@ -210,6 +230,7 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
   };
 
   let lastWheel = -Infinity;
+  let followingView = false;
   const group = createFocusGroup({
     get id() {
       return props.id;
@@ -228,7 +249,10 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
       }
       const m = metrics();
       const anchored = anchoredOffset(m, index, anchor());
-      if (reason === 'navigation') {
+      if (followingView) {
+        // A pointer scroll is moving focus onto what it revealed: the
+        // interim focus repair of recycled slots must not scroll back.
+      } else if (reason === 'navigation') {
         scrollTo(anchored, true);
         preload(Math.sign(index - previous));
       } else if (reason === 'restore') {
@@ -252,7 +276,8 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
       const now = performance.now();
       if (now - lastWheel >= WHEEL_THROTTLE_MS) {
         lastWheel = now;
-        scrollTo(target() + Math.sign(input.deltaX) * metrics().pitch, true);
+        const dir = input.deltaX > 0 ? 1 : -1;
+        pointerScroll(target() + dir * metrics().pitch, dir);
       }
       return true;
     },
@@ -278,11 +303,43 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
     },
   });
 
+  /**
+   * After a pointer scroll (page arrow, horizontal wheel): if the focused tile
+   * left the view, the first fully visible tile in the direction of travel
+   * becomes the focused one – focus never stays off-screen and the next D-pad
+   * press continues from what the user sees. Reason `pointer`: no new scroll.
+   */
+  function pointerScroll(offset: number, dir: -1 | 1): void {
+    followingView = true;
+    try {
+      scrollTo(offset, true);
+      followView(dir);
+    } finally {
+      followingView = false;
+    }
+  }
+
+  function followView(dir: -1 | 1): void {
+    const m = metrics();
+    const w = fullyVisibleWindow(m, target());
+    if (m.count === 0 || w.last < w.first) return;
+    if (focusedIndex >= w.first && focusedIndex <= w.last) return;
+    const index = dir > 0 ? w.first : w.last;
+    if (group.focusWithin()) {
+      group.node.focusIndex(index, 'pointer');
+      return;
+    }
+    // Focus is elsewhere: entering the rail later lands on the visible tile.
+    focusedIndex = index;
+    group.node.update({ rememberedIndex: index });
+    section?.remember({ index, offset: target() });
+  }
+
   const page = (dir: -1 | 1): void => {
     const m = metrics();
     const w = fullyVisibleWindow(m, target());
     const perPage = Math.max(1, w.last - w.first + 1);
-    scrollTo(target() + dir * perPage * m.pitch, true);
+    pointerScroll(target() + dir * perPage * m.pitch, dir);
   };
 
   const skeletons = createMemo(() => {
@@ -327,7 +384,7 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
                     <div
                       class="cf-rail__slot"
                       style={{
-                        transform: `translate3d(${String(metrics().leading + index() * metrics().pitch)}px, 0, 0)`,
+                        transform: `translate(${String(metrics().leading + index() * metrics().pitch)}px, 0)`,
                       }}
                     >
                       {props.renderItem(item, index)}
@@ -343,7 +400,7 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
                 <div
                   class="cf-rail__slot"
                   style={{
-                    transform: `translate3d(${String(metrics().leading + i * metrics().pitch)}px, 0, 0)`,
+                    transform: `translate(${String(metrics().leading + i * metrics().pitch)}px, 0)`,
                   }}
                 >
                   <Skeleton width={itemWidth()} height={itemHeight()} radius="m" delay={i * 90} />
@@ -357,7 +414,7 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
             class="cf-rail__arrow cf-rail__arrow--prev"
             style={{ top: `${String(itemHeight() / 2 - 36)}px` }}
             role="button"
-            aria-label="Previous"
+            aria-label={props.labels?.previous ?? uiLabels().railPrevious}
             onClick={() => {
               page(-1);
             }}
@@ -368,7 +425,7 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
             class="cf-rail__arrow cf-rail__arrow--next"
             style={{ top: `${String(itemHeight() / 2 - 36)}px` }}
             role="button"
-            aria-label="Next"
+            aria-label={props.labels?.next ?? uiLabels().railNext}
             onClick={() => {
               page(1);
             }}

@@ -127,7 +127,7 @@
   padding-top: 18px;
   box-sizing: border-box;
   opacity: 0;
-  transform: translate3d(0, -6px, 0);
+  transform: translate(0, -6px);
   transition:
     opacity var(--cf-duration-focus) var(--cf-easing-standard),
     transform var(--cf-duration-focus) var(--cf-easing-standard);
@@ -136,7 +136,7 @@
 .cf-card.is-focused .cf-card__meta,
 .cf-card[data-focused] .cf-card__meta {
   opacity: 1;
-  transform: translate3d(0, calc((var(--cf-focus-scale) - 1) * var(--cf-card-h) / 2), 0);
+  transform: translate(0, calc((var(--cf-focus-scale) - 1) * var(--cf-card-h) / 2));
 }
 
 .cf-card--meta-always .cf-card__meta {
@@ -145,7 +145,7 @@
 }
 .cf-card--meta-always.is-focused .cf-card__meta,
 .cf-card--meta-always[data-focused] .cf-card__meta {
-  transform: translate3d(0, calc((var(--cf-focus-scale) - 1) * var(--cf-card-h) / 2), 0);
+  transform: translate(0, calc((var(--cf-focus-scale) - 1) * var(--cf-card-h) / 2));
 }
 
 .cf-card__title {

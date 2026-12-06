@@ -522,11 +522,12 @@ describe('geometry and bookkeeping', () => {
     expect(focusedId(fm)).toBe('a2');
   });
 
-  it('duplicate ids: the latest wins, the previous one takes over on removal; dev warning', () => {
+  it('duplicate ids: the latest wins, the previous one takes over on removal; dev warning', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const fm = setup();
     const a = fm.createLeaf(null, { id: 'movie-1' });
     const b = fm.createLeaf(null, { id: 'movie-1' });
+    await Promise.resolve();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('duplicate id "movie-1"'));
     expect(fm.getById('movie-1')).toBe(b);
     b.remove();
@@ -534,6 +535,44 @@ describe('geometry and bookkeeping', () => {
     a.remove();
     expect(fm.getById('movie-1')).toBeUndefined();
     warn.mockRestore();
+  });
+
+  it('duplicate ids across screens resolve to the active screen, without a warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fm = setup();
+    // The leaving screen (old root) still holds "top-nav" while the new one mounts.
+    const leaving = fm.createScope(null, { trap: false });
+    const oldNav = fm.createLeaf(leaving, { id: 'top-nav' });
+    fm.flush();
+    leaving.setActive(false);
+    const entering = fm.createScope(null, { trap: false });
+    const newNav = fm.createLeaf(entering, { id: 'top-nav' });
+    await Promise.resolve();
+    expect(warn).not.toHaveBeenCalled();
+    expect(fm.getById('top-nav')).toBe(newNav);
+    expect(fm.focus('top-nav')).toBe(true);
+    expect(fm.focused.get()).toBe(newNav);
+    // Even if the stale holder registers last, lookups prefer the active one.
+    const stale = fm.createLeaf(leaving, { id: 'top-nav' });
+    expect(fm.getById('top-nav')).toBe(newNav);
+    stale.remove();
+    oldNav.remove();
+    expect(fm.getById('top-nav')).toBe(newNav);
+    warn.mockRestore();
+  });
+
+  it('offers the wheel to the focused chain when nothing under the pointer scrolls', () => {
+    const fm = setup();
+    const onWheel = vi.fn(() => true);
+    const list = fm.createContainer(null, { onWheel });
+    leaf(fm, list, 'tile');
+    const hero = fm.createContainer(null, {});
+    const heroButton = fm.createLeaf(hero, { id: 'hero-play' });
+    fm.flush();
+    fm.focus('tile');
+    const input = { deltaX: 0, deltaY: 100, deltaMode: 0 };
+    expect(fm.wheel(heroButton, input)).toBe(true);
+    expect(onWheel).toHaveBeenCalledTimes(1);
   });
 
   it('warns about children without index in virtualized containers', () => {

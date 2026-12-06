@@ -1,5 +1,6 @@
 import { splitProps, type JSX, type ParentProps } from 'solid-js';
 import { radius as radii, tile, type RadiusName } from '../tokens/tokens';
+import { useUiLabels } from '../labels';
 import { cx } from '../util/cx';
 import './misc.css';
 
@@ -80,19 +81,20 @@ export function Skeleton(props: SkeletonProps): JSX.Element {
 export interface SpinnerProps {
   /** px, default 48. */
   size?: number;
-  /** Accessible label, default "Loading". */
+  /** Accessible label (default: `UiLabelsProvider`, else "Loading"). */
   label?: string;
   class?: string;
 }
 
 /** Calm activity indicator: a short arc rotating on the compositor. */
 export function Spinner(props: SpinnerProps): JSX.Element {
+  const labels = useUiLabels();
   const size = (): number => props.size ?? 48;
   return (
     <div
       class={cx('cf-spinner', props.class)}
       role="status"
-      aria-label={props.label ?? 'Loading'}
+      aria-label={props.label ?? labels().loading}
       style={{ width: `${String(size())}px`, height: `${String(size())}px` }}
     >
       <svg class="cf-spinner__svg" width={size()} height={size()} viewBox="0 0 48 48">

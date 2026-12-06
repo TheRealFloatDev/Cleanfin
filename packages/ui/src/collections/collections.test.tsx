@@ -12,7 +12,7 @@ import {
 } from '../test/focus-harness';
 import { Grid } from './Grid';
 import { Rail } from './Rail';
-import { RailList, railSectionHeight, type RailListFocus } from './RailList';
+import { RailList, railSectionHeight, type RailListApi, type RailListFocus } from './RailList';
 
 interface Item {
   id: number;
@@ -32,9 +32,9 @@ afterEach(() => {
 const trackOf = (root: ParentNode, selector = '.cf-rail__track'): HTMLElement =>
   must(root.querySelector<HTMLElement>(selector), selector);
 const translateX = (el: HTMLElement): number =>
-  Number(/translate3d\((-?[\d.]+)px/.exec(el.style.transform)?.[1] ?? 0);
+  Number(/translate(?:3d)?\((-?[\d.]+)px/.exec(el.style.transform)?.[1] ?? 0);
 const translateY = (el: HTMLElement): number =>
-  Number(/translate3d\([^,]+,\s*(-?[\d.]+)px/.exec(el.style.transform)?.[1] ?? 0);
+  Number(/translate(?:3d)?\([^,]+,\s*(-?[\d.]+)px/.exec(el.style.transform)?.[1] ?? 0);
 
 function TestRail(props: { n: number; onSelect?: (item: Item) => void }) {
   return (
@@ -239,5 +239,157 @@ describe('RailList', () => {
     expect(translateY(track)).toBe(-(500 - 300));
     await pressN('ArrowDown', 1);
     expect(translateY(track)).toBe(-(1000 - 300));
+  });
+});
+
+describe('Rail pointer scrolling', () => {
+  const focusedLabel = (): string => focusedElement()?.getAttribute('aria-label') ?? '';
+
+  it('moves focus onto a fully visible tile after paging with the arrows', async () => {
+    h = mountWithFocus(() => <TestRail n={60} />);
+    await tick();
+    expect(focusedLabel()).toContain('Item 0');
+    const next = must(h.host.querySelector<HTMLElement>('.cf-rail__arrow--next'), 'next');
+    next.click();
+    await tick();
+    // 1920 px viewport, pitch 288: tiles 0–5 are fully visible, a page is 6 tiles.
+    expect(focusedLabel()).toContain('Item 6');
+    next.click();
+    await tick();
+    expect(focusedLabel()).toContain('Item 12');
+    // The next D-pad press continues from what is on screen.
+    press('ArrowRight');
+    await tick();
+    expect(focusedLabel()).toContain('Item 13');
+    must(h.host.querySelector<HTMLElement>('.cf-rail__arrow--prev'), 'prev').click();
+    await tick();
+    // Back by a page: the focused tile (13) left the view on the right.
+    expect(focusedLabel()).toContain('Item 12');
+  });
+
+  it('keeps focus on a tile that stays visible after a horizontal wheel step', async () => {
+    h = mountWithFocus(() => <TestRail n={60} />);
+    await tick();
+    await pressN('ArrowRight', 3);
+    const rail = must(h.fm.getById('rail'), 'rail');
+    expect(h.fm.wheel(rail, { deltaX: -120, deltaY: 0, deltaMode: 0 })).toBe(true);
+    await tick();
+    expect(focusedLabel()).toContain('Item 3');
+  });
+
+  it('moves focus along when the wheel scrolls the focused tile out of view', async () => {
+    vi.spyOn(performance, 'now').mockReturnValue(10_000);
+    h = mountWithFocus(() => <TestRail n={60} />);
+    await tick();
+    const rail = must(h.fm.getById('rail'), 'rail');
+    h.fm.wheel(rail, { deltaX: 120, deltaY: 0, deltaMode: 0 });
+    await tick();
+    expect(focusedLabel()).toContain('Item 1');
+  });
+
+  it('labels the page arrows', async () => {
+    h = mountWithFocus(() => (
+      <Rail
+        items={items(30)}
+        labels={{ previous: 'Zurück', next: 'Weiter' }}
+        renderItem={(item, index) => <PosterCard index={index()} title={item().name} />}
+      />
+    ));
+    await tick();
+    expect(h.host.querySelector('.cf-rail__arrow--prev')?.getAttribute('aria-label')).toBe(
+      'Zurück',
+    );
+    expect(h.host.querySelector('.cf-rail__arrow--next')?.getAttribute('aria-label')).toBe(
+      'Weiter',
+    );
+  });
+});
+
+describe('RailList sections', () => {
+  const simpleRail = (key: string, height = 500) => ({
+    key,
+    height,
+    render: () => (
+      <Rail
+        items={items(10)}
+        renderItem={(item, index) => <PosterCard index={index()} title={`${key} ${item().name}`} />}
+      />
+    ),
+  });
+  const keysInDom = (): string[] =>
+    Array.from(h?.host.querySelectorAll<HTMLElement>('.cf-list__section') ?? []).map(
+      (el) => el.dataset.key ?? '',
+    );
+
+  it('keys sections: insertions and removals keep the other sections and focus', async () => {
+    const [sections, setSections] = createSignal([simpleRail('a'), simpleRail('b')]);
+    h = mountWithFocus(() => <RailList anchor={300} sections={sections()} />);
+    await tick();
+    await pressN('ArrowDown', 1);
+    await pressN('ArrowRight', 2);
+    const sectionB = must(h.host.querySelector('[data-key="b"]'), 'b');
+    expect(focusedElement()?.getAttribute('aria-label')).toContain('b Item 2');
+
+    // A new row appears at the top (e.g. "Continue Watching" loaded late).
+    setSections([simpleRail('new'), simpleRail('a'), simpleRail('b')]);
+    await tick();
+    expect(h.host.querySelector('[data-key="b"]')).toBe(sectionB); // not re-mounted
+    expect(focusedElement()?.getAttribute('aria-label')).toContain('b Item 2');
+    expect(translateY(sectionB as HTMLElement)).toBe(1000);
+    // The focused section stays at the anchor.
+    expect(translateY(trackOf(h.host, '.cf-list__track'))).toBe(-(1000 - 300));
+
+    // And goes away again.
+    setSections([simpleRail('a'), simpleRail('b')]);
+    await tick();
+    expect(h.host.querySelector('[data-key="b"]')).toBe(sectionB);
+    expect(keysInDom()).not.toContain('new');
+    expect(focusedElement()?.getAttribute('aria-label')).toContain('b Item 2');
+    await pressN('ArrowUp', 1);
+    expect(focusedElement()?.getAttribute('aria-label')).toContain('a Item');
+  });
+
+  it('scrolls to the top or to a section through its api', async () => {
+    let api: RailListApi | undefined;
+    h = mountWithFocus(() => (
+      <RailList
+        anchor={300}
+        apiRef={(a) => (api = a)}
+        sections={['a', 'b', 'c', 'd', 'e'].map((k) => simpleRail(k))}
+      />
+    ));
+    await tick();
+    const track = trackOf(h.host, '.cf-list__track');
+    expect(must(api, 'api').scrollToSection('d')).toBe(true);
+    await tick();
+    expect(translateY(track)).toBe(-(1500 - 300));
+    expect(focusedElement()?.getAttribute('aria-label')).toContain('d Item');
+    expect(api?.focusedKey()).toBe('d');
+    expect(api?.scrollToSection('missing')).toBe(false);
+    expect(api?.scrollToTop()).toBe(true);
+    await tick();
+    expect(translateY(track)).toBe(0);
+    expect(focusedElement()?.getAttribute('aria-label')).toContain('a Item');
+  });
+
+  it('releases the sections kept for a scroll animation once it has arrived (lag decays)', async () => {
+    h = mountWithFocus(() => (
+      <RailList
+        anchor={300}
+        overscan={0}
+        sections={Array.from({ length: 12 }, (_, i) => simpleRail(`s${String(i)}`))}
+      />
+    ));
+    await tick();
+    press('ArrowDown');
+    press('ArrowDown');
+    press('ArrowDown');
+    await tick();
+    const during = keysInDom().length;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await tick();
+    const after = keysInDom().length;
+    expect(after).toBeLessThan(during);
+    expect(keysInDom()).not.toContain('s0');
   });
 });

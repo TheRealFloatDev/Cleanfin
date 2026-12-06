@@ -106,6 +106,8 @@ const LOGO_WAIT_MS = 350;
  * Hero text block: logo artwork (or the title), a meta line, badges and a
  * short overview. When the content changes it fades out, swaps (after the
  * new logo is decoded, at most 350 ms) and rises in – never a hard cut.
+ * Changes of the *same* item (`contentKey` unchanged: details arriving later,
+ * a new locale) are applied in place, without a fade.
  */
 export function HeroInfo(props: HeroInfoProps): JSX.Element {
   const snapshot = (): HeroContent => ({
@@ -126,6 +128,26 @@ export function HeroInfo(props: HeroInfoProps): JSX.Element {
   });
 
   const key = (): unknown => props.contentKey ?? props.title;
+  /** A swap to another item is fading: in-place updates wait for it. */
+  let swapping = false;
+  /** Key of the item whose content is shown. */
+  let shownKey = untrack(key);
+
+  // Same item, new data (details arrived, locale changed): update in place.
+  createEffect(
+    on(
+      snapshot,
+      (next) => {
+        // A new item is handled by the swap below (which reads the latest props).
+        if (swapping || untrack(key) !== shownKey) return;
+        const current = untrack(content);
+        if (next.logo !== current.logo) setLogoFailed(false);
+        setContent(next);
+      },
+      { defer: true },
+    ),
+  );
+
   createEffect(
     on(
       key,
@@ -134,9 +156,11 @@ export function HeroInfo(props: HeroInfoProps): JSX.Element {
         const g = ++generation;
         const node = el;
         if (!node) {
+          shownKey = untrack(key);
           setContent(next);
           return;
         }
+        swapping = true;
         running?.cancel(true);
         const from = Number(node.style.opacity || '1');
         const out = animate(node, [{ opacity: from }, { opacity: 0 }], 'instant', {
@@ -151,8 +175,11 @@ export function HeroInfo(props: HeroInfoProps): JSX.Element {
           : Promise.resolve();
         void Promise.all([out, logo]).then(() => {
           if (g !== generation) return;
+          swapping = false;
+          shownKey = untrack(key);
           setLogoFailed(false);
-          setContent(next);
+          // The latest props: details may have arrived while fading out.
+          setContent(untrack(snapshot));
           running = animate(
             node,
             [

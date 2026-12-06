@@ -165,3 +165,71 @@ describe('ImagePreloader', () => {
     expect(preloader.isDecoded('legacy')).toBe(true);
   });
 });
+
+describe('ImagePreloader: speculative loads', () => {
+  it('never lets low-priority preloads take all slots', async () => {
+    const { preloader, started } = setup(4);
+    for (const src of ['p1', 'p2', 'p3', 'p4', 'p5']) preloader.preload(src);
+    await flushPromises();
+    // 4 slots, 2 reserved for visible artwork.
+    expect(started()).toEqual(['p1', 'p2']);
+    void preloader.load('visible-1');
+    void preloader.load('visible-2');
+    await flushPromises();
+    expect(started()).toEqual(['p1', 'p2', 'visible-1', 'visible-2']);
+    expect(preloader.active).toBe(4);
+  });
+
+  it('aborts a speculative batch, freeing queue and slots', async () => {
+    const { preloader, images, started } = setup(4);
+    const batch = new AbortController();
+    for (const src of ['p1', 'p2', 'p3']) preloader.preload(src, { signal: batch.signal });
+    await flushPromises();
+    expect(started()).toEqual(['p1', 'p2']);
+    batch.abort();
+    expect(preloader.active).toBe(0);
+    expect(preloader.pending).toBe(0);
+    expect(images.every((i) => i.cleared)).toBe(true);
+  });
+
+  it('caps the low queue, dropping the oldest requests', async () => {
+    const { preloader } = new (class {
+      preloader = new ImagePreloader({
+        maxConcurrent: 1,
+        maxLowQueued: 3,
+        createImage: () => ({
+          src: '',
+          onload: null,
+          onerror: null,
+          decode: () => new Promise<void>(() => undefined),
+          removeAttribute: () => undefined,
+        }),
+      });
+    })();
+    const dropped: string[] = [];
+    for (const src of ['a', 'b', 'c', 'd', 'e', 'f']) {
+      preloader.load(src, { priority: 'low' }).catch((error: unknown) => {
+        if (isAbortError(error)) dropped.push(src);
+      });
+    }
+    await flushPromises();
+    // 'a' is loading; of b–f only the newest three wait.
+    expect(preloader.pending).toBe(3);
+    expect(dropped).toEqual(['b', 'c']);
+  });
+
+  it('promotes a running preload that becomes visible artwork', async () => {
+    const { preloader, started, finish } = setup(3); // 1 low slot
+    preloader.preload('p1');
+    preloader.preload('p2');
+    await flushPromises();
+    expect(started()).toEqual(['p1']);
+    // p1 is now needed on screen: it no longer counts against the low cap.
+    void preloader.load('p1');
+    await flushPromises();
+    expect(started()).toEqual(['p1', 'p2']);
+    finish('p1');
+    await flushPromises();
+    expect(preloader.isDecoded('p1')).toBe(true);
+  });
+});

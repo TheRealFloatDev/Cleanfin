@@ -4,6 +4,7 @@ import { render } from 'solid-js/web';
 import { App } from './App';
 import { bootstrap } from './bootstrap';
 import { applyDevProfile } from './dev/dev-profile';
+import { showStartupError, startupLanguage } from './shell/StartupError';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root missing');
@@ -17,6 +18,6 @@ bootstrap().then(
   },
   (error: unknown) => {
     console.error('[cleanfin] startup failed', error);
-    root.textContent = 'Cleanfin could not start.';
+    showStartupError(root, { language: startupLanguage(navigator.languages) });
   },
 );

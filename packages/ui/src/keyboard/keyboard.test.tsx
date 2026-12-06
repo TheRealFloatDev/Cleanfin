@@ -191,3 +191,64 @@ describe('TextField', () => {
     expect(text).toContain('••••••');
   });
 });
+
+describe('OnScreenKeyboard geometry and labels', () => {
+  it('reads its stage origin per decision, not once (it may still be moving in)', async () => {
+    const [value, setValue] = createSignal('');
+    h = mountWithFocus(() => (
+      <OnScreenKeyboard id="kb" value={value()} onInput={setValue} layout="en" />
+    ));
+    await tick();
+    let left = 100;
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({
+      left,
+      top: 0,
+      right: left + 1000,
+      bottom: 400,
+      width: 1000,
+      height: 400,
+      x: left,
+      y: 0,
+      toJSON: () => ({}),
+    }));
+    const leaf = must(h.fm.focused.get(), 'focused') as unknown as {
+      options: { getRect: () => { left: number } };
+    };
+    // Mid enter animation (translated by 100 px) at the first geometry read …
+    expect(leaf.options.getRect().left).toBe(100);
+    // … then the keyboard arrives at its final place.
+    left = 0;
+    await tick();
+    expect(leaf.options.getRect().left).toBe(0);
+    spy.mockRestore();
+  });
+
+  it('has English key labels by default and takes translations', async () => {
+    const [value, setValue] = createSignal('');
+    h = mountWithFocus(() => <OnScreenKeyboard value={value()} onInput={setValue} layout="en" />);
+    await tick();
+    const space = must(document.querySelector('[data-key="space"]'), 'space');
+    expect(space.getAttribute('aria-label')).toBe('Space');
+    expect(document.querySelector('[data-key="delete"]')?.getAttribute('aria-label')).toBe(
+      'Delete',
+    );
+    h.dispose();
+    h = mountWithFocus(() => (
+      <OnScreenKeyboard
+        value={value()}
+        onInput={setValue}
+        layout="de"
+        labels={{ space: 'Leerzeichen', delete: 'Löschen' }}
+      />
+    ));
+    await tick();
+    expect(document.querySelector('[data-key="space"]')?.getAttribute('aria-label')).toBe(
+      'Leerzeichen',
+    );
+    expect(document.querySelector('[data-key="space"]')?.textContent).toContain('Leerzeichen');
+    expect(document.querySelector('[data-key="delete"]')?.getAttribute('aria-label')).toBe(
+      'Löschen',
+    );
+    expect(document.querySelector('[data-key="done"]')?.getAttribute('aria-label')).toBe('Done');
+  });
+});

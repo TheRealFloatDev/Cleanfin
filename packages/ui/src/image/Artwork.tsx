@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, onCleanup, Show, type JSX } from 'solid-js';
+import { batch, createEffect, createSignal, on, onCleanup, Show, type JSX } from 'solid-js';
 import { radius as radii, type RadiusName } from '../tokens/tokens';
 import { cx } from '../util/cx';
 import { whenIdle } from '../util/schedule';
@@ -50,7 +50,10 @@ export function resolveRadius(
 export function Artwork(props: ArtworkProps): JSX.Element {
   const [shown, setShown] = createSignal<string | null>(null);
   const [instant, setInstant] = createSignal(false);
-  let canvas: HTMLCanvasElement | undefined;
+  // The image is fully opaque over the placeholder: drop the placeholder
+  // (a canvas is a compositing layer of its own on Chromium).
+  const [covered, setCovered] = createSignal(false);
+  const [canvas, setCanvas] = createSignal<HTMLCanvasElement>();
 
   const preloader = (): ImagePreloader => props.preloader ?? imagePreloader;
   const radiusPx = (): string => `${String(resolveRadius(props.radius))}px`;
@@ -61,13 +64,19 @@ export function Artwork(props: ArtworkProps): JSX.Element {
     on(
       () => props.src,
       (src) => {
-        setShown(null);
+        batch(() => {
+          setShown(null);
+          setCovered(false);
+        });
         if (!src) return;
         const loader = preloader();
         if (loader.isDecoded(src)) {
           // Recently decoded: show without fading (e.g. scrolling back).
-          setInstant(true);
-          setShown(src);
+          batch(() => {
+            setInstant(true);
+            setShown(src);
+            setCovered(true);
+          });
           return;
         }
         setInstant(false);
@@ -88,11 +97,13 @@ export function Artwork(props: ArtworkProps): JSX.Element {
     ),
   );
 
-  // Placeholder painting, off the critical path.
+  // Placeholder painting, off the critical path. A recycled slot must never
+  // show the previous item's placeholder: it is cleared synchronously first.
   createEffect(
-    on([() => props.blurhash, canvasSize], ([hash, [w, h]]) => {
-      if (!hash || !canvas) return;
-      const target = canvas;
+    on([() => props.blurhash, canvasSize, canvas], ([hash, [w, h], target]) => {
+      if (!target) return;
+      clearCanvas(target);
+      if (!hash) return;
       const task = whenIdle(() => {
         const pixels = decodeBlurhashCached(hash, w, h);
         const ctx = pixels ? target.getContext('2d') : null;
@@ -119,9 +130,9 @@ export function Artwork(props: ArtworkProps): JSX.Element {
         ...props.style,
       }}
     >
-      <Show when={props.blurhash}>
+      <Show when={props.blurhash && !covered()}>
         <canvas
-          ref={canvas}
+          ref={setCanvas}
           class="cf-artwork__placeholder"
           width={canvasSize()[0]}
           height={canvasSize()[1]}
@@ -141,9 +152,21 @@ export function Artwork(props: ArtworkProps): JSX.Element {
               'object-fit': props.fit ?? 'cover',
               'object-position': props.position ?? '50% 50%',
             }}
+            onAnimationEnd={() => {
+              if (shown() === src()) setCovered(true);
+            }}
           />
         )}
       </Show>
     </div>
   );
+}
+
+function clearCanvas(target: HTMLCanvasElement): void {
+  target.classList.remove('is-painted');
+  try {
+    target.getContext('2d')?.clearRect(0, 0, target.width, target.height);
+  } catch {
+    /* no 2d context (tests) */
+  }
 }

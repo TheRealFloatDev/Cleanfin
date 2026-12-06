@@ -1,13 +1,16 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeAnimate } from '../test-utils';
 import {
   IDENTITY,
   computeFlip,
   correctedRadius,
+  defaultClone,
   flipKeyframes,
   flipToString,
+  parseFlip,
   sharedElementTransition,
   toLocalRect,
+  whenImagesReady,
   type Rect,
 } from './flip';
 
@@ -186,5 +189,112 @@ describe('sharedElementTransition', () => {
     expect(await handle).toBe('cancelled');
     expect(layer.childElementCount).toBe(0);
     expect(source.style.visibility).toBe('');
+  });
+});
+
+describe('shared flight: clone content and reversal', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('parses its own transforms and computed matrices', () => {
+    expect(parseFlip('translate(10px, -20px) scale(0.5, 2)')).toEqual({
+      x: 10,
+      y: -20,
+      scaleX: 0.5,
+      scaleY: 2,
+    });
+    expect(parseFlip('translate(10px, 20px) scale(0.5)')).toMatchObject({ scaleY: 0.5 });
+    expect(parseFlip('matrix(0.6, 0, 0, 0.7, 50, 300)')).toEqual({
+      x: 50,
+      y: 300,
+      scaleX: 0.6,
+      scaleY: 0.7,
+    });
+    expect(parseFlip('none')).toBeNull();
+  });
+
+  it('shows loaded pictures of the clone at full opacity at once', () => {
+    const el = document.createElement('div');
+    const loaded = document.createElement('img');
+    loaded.src = 'https://example.test/a.jpg';
+    loaded.className = 'fades-in'; // opacity 0 until a class says loaded
+    Object.defineProperty(loaded, 'complete', { value: true });
+    Object.defineProperty(loaded, 'naturalWidth', { value: 100 });
+    const pending = document.createElement('img');
+    pending.src = 'https://example.test/b.jpg';
+    Object.defineProperty(pending, 'complete', { value: false });
+    el.append(loaded, pending);
+    const clone = defaultClone(el);
+    const [a, b] = Array.from(clone.querySelectorAll('img'));
+    expect(a?.style.opacity).toBe('1');
+    expect(a?.style.transition).toBe('none');
+    expect(b?.style.opacity).toBe('');
+  });
+
+  it('waits for pictures to decode, with a time cap', async () => {
+    vi.useFakeTimers();
+    const el = document.createElement('div');
+    const img = document.createElement('img');
+    img.src = 'https://example.test/a.jpg';
+    let decoded: () => void = () => undefined;
+    img.decode = () =>
+      new Promise<void>((resolve) => {
+        decoded = resolve;
+      });
+    el.appendChild(img);
+    const late = whenImagesReady(el, 150);
+    await vi.advanceTimersByTimeAsync(151);
+    expect(await late).toBe(false);
+    const quick = whenImagesReady(el, 150);
+    decoded();
+    expect(await quick).toBe(true);
+    expect(await whenImagesReady(document.createElement('div'), 150)).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it('reverse() flies the same clone back from where it is', async () => {
+    const stage = document.createElement('div');
+    const layer = document.createElement('div');
+    const source = document.createElement('div');
+    const target = document.createElement('div');
+    stage.append(layer, source, target);
+    document.body.append(stage);
+    Object.defineProperty(layer, 'offsetParent', { value: stage });
+    Object.defineProperty(stage, 'offsetWidth', { value: 1920 });
+    setRect(stage, { left: 0, top: 0, width: 1920, height: 1080 });
+    setRect(layer, { left: 0, top: 0, width: 0, height: 0 });
+    setRect(source, { left: 100, top: 600, width: 200, height: 100 });
+    setRect(target, { left: 0, top: 0, width: 1000, height: 500 });
+    let animations: ReturnType<typeof fakeAnimate> = [];
+    const handle = sharedElementTransition({
+      source,
+      target,
+      layer,
+      createClone: (el) => {
+        const clone = el.cloneNode(true) as HTMLElement;
+        animations = fakeAnimate(clone);
+        return clone;
+      },
+    });
+    const clone = layer.firstElementChild as HTMLElement;
+    // Mid-flight, as held by cancel(true) in a browser.
+    vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+      transform: 'matrix(3, 0, 0, 3, -50, -300)',
+      opacity: '1',
+    } as CSSStyleDeclaration);
+    const back = handle.reverse();
+    expect(layer.firstElementChild).toBe(clone);
+    expect(source.style.visibility).toBe('hidden');
+    const way = animations[animations.length - 1];
+    expect(way?.keyframes[0]?.transform).toBe('translate(-50px, -300px) scale(3, 3)');
+    expect(lastFrame(way)?.transform).toBe('translate(0px, 0px) scale(1, 1)');
+    way?.finish();
+    expect(await back).toBe('finished');
+    expect(await handle).toBe('cancelled');
+    expect(layer.childElementCount).toBe(0);
+    expect(source.style.visibility).toBe('');
+    expect(target.style.visibility).toBe('');
+    vi.restoreAllMocks();
   });
 });

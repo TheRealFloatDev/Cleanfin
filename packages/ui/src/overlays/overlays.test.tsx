@@ -89,3 +89,33 @@ describe('Sheet', () => {
     expect(untrack(open)).toBe(false);
   });
 });
+
+describe('Sheet placement', () => {
+  it('supports a bottom panel without a fixed width', async () => {
+    h = mountWithFocus(() => (
+      <Sheet open onClose={() => undefined} placement="bottom" title="Audio">
+        <MenuList>
+          <MenuItem label="English" />
+        </MenuList>
+      </Sheet>
+    ));
+    await tick();
+    const sheet = document.querySelector<HTMLElement>('.cf-sheet');
+    expect(sheet?.className).toContain('cf-sheet--bottom');
+    const panel = document.querySelector<HTMLElement>('.cf-sheet__panel');
+    expect(panel?.style.width).toBe('');
+    expect(focusedElement()?.textContent).toContain('English');
+  });
+
+  it('keeps explicit widths', async () => {
+    h = mountWithFocus(() => (
+      <Sheet open onClose={() => undefined} placement="bottom" width={900}>
+        <MenuList>
+          <MenuItem label="A" />
+        </MenuList>
+      </Sheet>
+    ));
+    await tick();
+    expect(document.querySelector<HTMLElement>('.cf-sheet__panel')?.style.width).toBe('900px');
+  });
+});

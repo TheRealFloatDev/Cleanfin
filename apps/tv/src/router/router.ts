@@ -54,6 +54,14 @@ export interface TransitionHandle {
   readonly done: PromiseLike<unknown>;
   /** `holdCurrent`: keep the current visual state in the inline style (for reversing). */
   cancel(holdCurrent: boolean): void;
+  /**
+   * Optional: Back during this (forward) transition. Stops it and plays it
+   * backwards from the current on-screen state – the entering screen fades
+   * out, a shared-element clone flies back to its source – and returns the
+   * handle of that reverse run. `null`: not supported here; the router then
+   * cancels (holding the current state) and runs the driver with `fromCurrent`.
+   */
+  reverse?(): TransitionHandle | null;
 }
 
 export type TransitionDriver = (context: TransitionContext) => TransitionHandle;
@@ -100,6 +108,12 @@ export interface RouterOptions<P extends ScreenParamsMap> {
   readonly driver?: TransitionDriver;
   /** Runs `cb` once the new screen is mounted and styled. Default `requestAnimationFrame`. */
   readonly schedule?: (cb: () => void) => void;
+  /**
+   * Safety net (ms): a transition whose `done` has not settled after this long
+   * is completed by force, so a stuck animation can never block navigation.
+   * Default 4000; `0` disables it.
+   */
+  readonly watchdogMs?: number;
 }
 
 /** The router plus internals for `RouterView` and the screen hooks. */
@@ -122,9 +136,11 @@ interface Run<P extends ScreenParamsMap> {
   handle: TransitionHandle | null;
   done: boolean;
   proxies: HTMLElement[];
+  watchdog?: ReturnType<typeof setTimeout>;
 }
 
 const DEFAULT_MAX_DEPTH = 8;
+const DEFAULT_WATCHDOG_MS = 4000;
 
 function defaultSchedule(cb: () => void): void {
   if (typeof requestAnimationFrame === 'function') {
@@ -142,6 +158,7 @@ export function createRouter<P extends ScreenParamsMap>(
   const maxDepth = Math.max(2, options.maxDepth ?? DEFAULT_MAX_DEPTH);
   const driver = options.driver ?? null;
   const schedule = options.schedule ?? defaultSchedule;
+  const watchdogMs = options.watchdogMs ?? DEFAULT_WATCHDOG_MS;
 
   let nextId = 1;
   const [stack, setStack] = createSignal<readonly InternalEntry<P>[]>([]);
@@ -212,6 +229,7 @@ export function createRouter<P extends ScreenParamsMap>(
   const finish = (run: Run<P>): void => {
     if (run.done) return;
     run.done = true;
+    clearTimeout(run.watchdog);
     if (running === run) running = null;
     for (const proxy of run.proxies) proxy.remove();
     batch(() => {
@@ -228,7 +246,11 @@ export function createRouter<P extends ScreenParamsMap>(
 
   /** Jumps a running transition to its end. */
   const complete = (run: Run<P>): void => {
-    run.handle?.cancel(false);
+    try {
+      run.handle?.cancel(false);
+    } catch (error) {
+      console.error('[router] cancelling a transition failed', error);
+    }
     finish(run);
   };
 
@@ -241,27 +263,53 @@ export function createRouter<P extends ScreenParamsMap>(
     }
     schedule(() => {
       if (run.done) return;
-      const shared = fromCurrent ? null : resolveShared(run);
-      const handle = driver({
-        kind: run.kind,
-        direction: run.direction,
-        entering: run.entering?.element ?? null,
-        leaving: run.leaving.map((e) => e.element).filter(isElement),
-        revealed: run.revealed?.element ?? null,
-        shared,
-        layer,
-        fromCurrent,
-      });
-      run.handle = handle;
-      void Promise.resolve(handle.done).then(
-        () => {
-          finish(run);
-        },
-        () => {
-          finish(run);
-        },
-      );
+      let handle: TransitionHandle;
+      try {
+        const shared = fromCurrent ? null : resolveShared(run);
+        handle = driver({
+          kind: run.kind,
+          direction: run.direction,
+          entering: run.entering?.element ?? null,
+          leaving: run.leaving.map((e) => e.element).filter(isElement),
+          revealed: run.revealed?.element ?? null,
+          shared,
+          layer,
+          fromCurrent,
+        });
+      } catch (error) {
+        // A broken animation must never leave the router "running" forever.
+        console.error('[router] transition driver failed', error);
+        finish(run);
+        return;
+      }
+      attach(run, handle);
     });
+  };
+
+  /** Follows a driver handle: finish on settle, force-finish after the watchdog. */
+  const attach = (run: Run<P>, handle: TransitionHandle): void => {
+    run.handle = handle;
+    if (watchdogMs > 0) {
+      run.watchdog = setTimeout(() => {
+        if (run.done) return;
+        console.error('[router] transition did not settle; completing it');
+        complete(run);
+      }, watchdogMs);
+    }
+    let settled: PromiseLike<unknown>;
+    try {
+      settled = Promise.resolve(handle.done);
+    } catch {
+      settled = Promise.resolve();
+    }
+    void settled.then(
+      () => {
+        finish(run);
+      },
+      () => {
+        finish(run);
+      },
+    );
   };
 
   const resolveShared = (run: Run<P>): ResolvedSharedElement | null => {
@@ -357,15 +405,18 @@ export function createRouter<P extends ScreenParamsMap>(
   const pop = (): boolean => {
     let fromCurrent = false;
     let interrupted: Run<P> | null = null;
+    let reverse: (() => TransitionHandle | null) | null = null;
     if (running) {
       if (running.direction === 'forward') {
         // Reverse the incoming screen from where it is now.
         interrupted = running;
-        running.handle?.cancel(true);
+        const handle = running.handle;
+        if (handle?.reverse) reverse = () => handle.reverse?.() ?? null;
+        else safeCancel(handle, true);
         fromCurrent = true;
         running.done = true;
+        clearTimeout(running.watchdog);
         running = null;
-        for (const proxy of interrupted.proxies) proxy.remove();
       } else {
         complete(running);
       }
@@ -374,7 +425,10 @@ export function createRouter<P extends ScreenParamsMap>(
     const leavingEntry = s[s.length - 1];
     const revealed = s[s.length - 2];
     if (!leavingEntry || !revealed) {
-      if (interrupted) finishInterrupted(interrupted);
+      if (interrupted) {
+        if (reverse) safeCancel(interrupted.handle, false);
+        finishInterrupted(interrupted);
+      }
       return false;
     }
     const run: Run<P> = {
@@ -385,8 +439,10 @@ export function createRouter<P extends ScreenParamsMap>(
       revealed,
       handle: null,
       done: false,
-      proxies: [],
+      // The shared clone may still fly back to a rect stand-in: keep it until the end.
+      proxies: interrupted && reverse ? interrupted.proxies : [],
     };
+    if (interrupted && !reverse) for (const proxy of interrupted.proxies) proxy.remove();
     batch(() => {
       if (interrupted) {
         // Screens the interrupted forward transition was replacing are gone for good.
@@ -398,6 +454,24 @@ export function createRouter<P extends ScreenParamsMap>(
       revealed.setPresence('shown');
       setPhase(revealed, 'active');
     });
+    if (reverse && !leavingEntry.instant) {
+      running = run;
+      setTransitioning(run.kind);
+      let handle: TransitionHandle | null = null;
+      try {
+        handle = reverse();
+      } catch (error) {
+        console.error('[router] reversing a transition failed', error);
+      }
+      if (handle) {
+        attach(run, handle);
+        return true;
+      }
+      running = null;
+      safeCancel(interrupted?.handle ?? null, true);
+    } else if (reverse) {
+      safeCancel(interrupted?.handle ?? null, true);
+    }
     start(run, fromCurrent, leavingEntry.instant);
     return true;
   };
@@ -460,6 +534,14 @@ function runHooks(hooks: Set<() => void>): void {
     } catch (error) {
       console.error('[router] screen lifecycle hook failed', error);
     }
+  }
+}
+
+function safeCancel(handle: TransitionHandle | null, holdCurrent: boolean): void {
+  try {
+    handle?.cancel(holdCurrent);
+  } catch (error) {
+    console.error('[router] cancelling a transition failed', error);
   }
 }
 

@@ -23,8 +23,18 @@
   opacity: 1;
 }
 
+/* Cleared for a new item (recycled slot): hidden at once, no fade-out. */
+.cf-artwork__placeholder:not(.is-painted) {
+  transition: none;
+}
+
+/*
+ * `backwards`, not `both`: a finished animation that keeps filling forwards
+ * stays an "active opacity animation" and holds a compositing layer for every
+ * image on the page.
+ */
 .cf-artwork__img--fade {
-  animation: cf-artwork-in var(--cf-duration-fade) var(--cf-easing-standard) both;
+  animation: cf-artwork-in var(--cf-duration-fade) var(--cf-easing-standard) backwards;
 }
 
 @keyframes cf-artwork-in {
