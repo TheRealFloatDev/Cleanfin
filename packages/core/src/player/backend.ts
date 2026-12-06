@@ -39,6 +39,15 @@ export type VideoErrorCode =
  *   `unload()` returns, no event of the previous source may be emitted (drop
  *   late events, e.g. by checking a load counter in the listeners).
  * - Events are emitted asynchronously (never from inside a method call).
+ * - `playing` and `seeked` may arrive in either order after `play()` +
+ *   `seek()` (HTML5 `<video>` fires `playing` before `seeked` when both are
+ *   issued while loading); the controller accepts both orders.
+ * - At the end of the media, `<video>` fires `pause` right before `ended`:
+ *   do **not** forward that `pause` as `paused` (only `ended`). The
+ *   controller tolerates it anyway (a `paused` within the last ~1.5 s while
+ *   playback is wanted is held back until `ended` or a short grace period).
+ * - Optional events (`progress`, `audioTrackChanged`, `audioTrackFailed`) and
+ *   optional fields may be omitted; the controller works without them.
  */
 export type VideoBackendEvent =
   /**
@@ -71,9 +80,80 @@ export type VideoBackendEvent =
   /**
    * A fatal error: the current source cannot continue (`error` on the
    * element, fatal hls.js errors after its own recovery attempts). After it
-   * the controller either loads another source or gives up.
+   * the controller either reloads the same stage (transient/network errors,
+   * errors after playback had progressed), loads the next fallback stage, or
+   * gives up. The optional fields refine that decision (see {@link VideoErrorEvent}).
    */
-  | { readonly type: 'error'; readonly code: VideoErrorCode; readonly detail?: string | undefined };
+  | VideoErrorEvent
+  /**
+   * Optional: media data arrived (`progress` on `<video>`, hls.js
+   * `FRAG_LOADED`). Resets the load / start / stall watchdogs, so a slow but
+   * moving start (first segment of a 4K remux) is not mistaken for a hang.
+   * Emit at most a few times per second.
+   */
+  | {
+      readonly type: 'progress';
+      /** End of the buffered range containing the position (backend timeline), if known. */
+      readonly bufferedSeconds?: number | undefined;
+      /** Bytes loaded so far for this source, if known. */
+      readonly loadedBytes?: number | undefined;
+    }
+  /** Optional: an audio track switch requested with `setAudioTrack()` took effect. */
+  | { readonly type: 'audioTrackChanged'; readonly position: number }
+  /**
+   * Optional: an audio track switch that `setAudioTrack()` accepted failed
+   * later (no audio, decoder error, track vanished). The controller then
+   * restarts the stream with the server selecting the track.
+   */
+  | {
+      readonly type: 'audioTrackFailed';
+      readonly position: number;
+      readonly detail?: string | undefined;
+    };
+
+/** The `error` event of a {@link VideoBackend}. Only `type` and `code` are required. */
+export interface VideoErrorEvent {
+  readonly type: 'error';
+  readonly code: VideoErrorCode;
+  /** Human-readable diagnostics (shown in `attempts`, logged). */
+  readonly detail?: string | undefined;
+  /** HTTP status of the failed media request (playlist, segment, file), if known. */
+  readonly httpStatus?: number | undefined;
+  /**
+   * The adapter knows retrying the same source cannot help (e.g. a
+   * `MEDIA_ERR_SRC_NOT_SUPPORTED`, codec init failure): the controller moves
+   * on to the next fallback stage right away.
+   */
+  readonly fatal?: boolean | undefined;
+  /**
+   * The adapter knows the failure is temporary (connection reset, timeout,
+   * 5xx, server restart): the controller reloads the same stage with backoff
+   * before escalating.
+   */
+  readonly transient?: boolean | undefined;
+}
+
+/** One entry of {@link VideoBackend.getAudioTracks} (HTML5 `video.audioTracks[i]`). */
+export interface BackendAudioTrack {
+  /** `AudioTrack.id` (may be empty). */
+  readonly id: string;
+  /** `AudioTrack.language` (BCP 47 or ISO 639), if any. */
+  readonly language?: string | undefined;
+  /** `AudioTrack.label`, if any. */
+  readonly label?: string | undefined;
+  /** `AudioTrack.enabled`. */
+  readonly enabled: boolean;
+}
+
+/** Extra information for {@link VideoBackend.setAudioTrack}, to double-check the mapping. */
+export interface AudioTrackHint {
+  /** Language of the wanted stream (ISO 639-2, e.g. `deu`), if known. */
+  readonly language?: string | undefined;
+  /** `id` of the matching entry of `getAudioTracks()`, when the controller mapped it from that list. */
+  readonly id?: string | undefined;
+  /** The Jellyfin stream index (`MediaStream.index`) of the wanted track. */
+  readonly streamIndex: number;
+}
 
 /**
  * A video output the {@link PlayerController} drives. All methods are
@@ -99,12 +179,25 @@ export interface VideoBackend {
   /**
    * Switches between the audio tracks of the loaded file (HTML5
    * `video.audioTracks`). `position` is the 0-based position of the track
-   * among the source's **embedded** audio streams in stream order (= the
-   * order of `audioTracks`). Returns `false` if not possible (no
-   * `audioTracks` support, out of range); the controller then restarts the
-   * stream with the server selecting the track. Optional.
+   * in `video.audioTracks`: the controller maps it from `getAudioTracks()`
+   * (language + position) when available, otherwise it is the position among
+   * the source's **embedded** audio streams in stream order. `hint` (optional,
+   * may be ignored) names the language / track id the controller expects at
+   * that position, so the adapter can verify or correct the mapping. Returns
+   * `false` if not possible (no `audioTracks` support, out of range); the
+   * controller then restarts the stream with the server selecting the track.
+   * If the switch fails after returning `true`, emit `audioTrackFailed`.
+   * Optional.
    */
-  setAudioTrack?(position: number): boolean;
+  setAudioTrack?(position: number, hint?: AudioTrackHint): boolean;
+  /**
+   * Optional: the audio tracks the platform actually exposes for the loaded
+   * source (`video.audioTracks`), in their order. Used to map Jellyfin
+   * streams to positions (the list can differ from the server's stream list,
+   * e.g. when the platform hides tracks it cannot decode). Return `[]` when
+   * unknown or nothing is loaded.
+   */
+  getAudioTracks?(): readonly BackendAudioTrack[];
   /** Current position in seconds of the backend timeline. */
   readonly currentTime: number;
   /** Duration in seconds of the backend timeline (`NaN` if unknown). */

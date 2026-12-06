@@ -20,6 +20,31 @@ export interface TrackPreferences {
   readonly subtitleMode: SubtitleMode;
   /** Prefer SDH / hearing-impaired subtitles over plain ones. Default `false`. */
   readonly preferSdh?: boolean | undefined;
+  /**
+   * Whether the **automatic** choice may pick a subtitle that has to be
+   * burned in (PGS/VobSub/DVB, ASS/SSA), which turns an otherwise copied
+   * video stream into a full video transcode (HDR/Dolby Vision lost on many
+   * servers). Default `false`: an equivalent text subtitle (same language,
+   * same forced/full kind) is chosen instead, else none, and the skipped
+   * stream is reported (`skippedSubtitleStreamIndex`). An explicit choice by
+   * the user is never affected.
+   */
+  readonly autoSelectBurnIn?: boolean | undefined;
+}
+
+/** What the device can play, for ranking audio tracks (a `MediaCapabilities` fits). */
+export type AudioPlayability = Pick<MediaCapabilities, 'audio' | 'audioPassthrough'>;
+
+/** Options of {@link selectAudioStream} / {@link selectDefaultTracks}. */
+export interface TrackSelectionOptions {
+  /**
+   * With capabilities, tracks of the preferred language the device can
+   * decode or pass through (e.g. AC3/EAC3 on webOS) win over ones it cannot
+   * (DTS-HD, TrueHD), and among equally playable ones the better one
+   * (Atmos/DTS:X, more channels, lossless) wins. Without, the order of the
+   * file / server defaults decides (as before).
+   */
+  readonly capabilities?: AudioPlayability | undefined;
 }
 
 type StreamSource = Pick<
@@ -47,27 +72,111 @@ function isCommentary(stream: MediaStream): boolean {
 }
 
 /**
+ * Subtitles the server cannot deliver as text and burns into the video
+ * (image formats, and ASS/SSA which the device profile does not take as text).
+ * A prediction from the stream; the `PlaybackPlan` (`burnInSubtitleIndexes`)
+ * is authoritative.
+ */
+export function requiresBurnIn(stream: MediaStream | undefined): boolean {
+  if (!stream) return false;
+  const codec = stream.codec?.toLowerCase();
+  return stream.isTextSubtitle === false || codec === 'ass' || codec === 'ssa';
+}
+
+/** Whether the device decodes or passes through this audio stream's codec. Unknown codecs count as playable. */
+export function isAudioStreamPlayable(
+  stream: MediaStream,
+  capabilities: AudioPlayability,
+): boolean {
+  const codec = capabilityCodec(stream.codec);
+  return (
+    codec === undefined ||
+    capabilities.audio.includes(codec) ||
+    capabilities.audioPassthrough.includes(codec)
+  );
+}
+
+const LOSSLESS_RANK: Readonly<Record<string, number>> = {
+  truehd: 4,
+  flac: 4,
+  alac: 4,
+  pcm: 4,
+  eac3: 2,
+  dts: 2,
+  ac3: 1,
+};
+
+/** Higher = better: object audio, then channels, then codec class. */
+function audioQuality(stream: MediaStream): number {
+  const text = `${stream.profile ?? ''} ${stream.title ?? ''}`;
+  const spatial =
+    stream.spatialFormat === 'DolbyAtmos' ||
+    stream.spatialFormat === 'DTSX' ||
+    /atmos|DTS[:-]?X\b/i.test(text);
+  const codec = capabilityCodec(stream.codec);
+  let codecRank = codec ? (LOSSLESS_RANK[codec] ?? 0) : 0;
+  if (codec === 'dts' && /\bMA\b/i.test(stream.profile ?? '')) codecRank = 4;
+  return (spatial ? 1000 : 0) + (stream.channels ?? 2) * 10 + codecRank;
+}
+
+const AUDIO_DESCRIPTION = /audio description|descriptive|hörfilm|audiodeskription|\bAD\b/i;
+
+function isSecondaryAudioKind(stream: MediaStream): boolean {
+  return (
+    isCommentary(stream) ||
+    AUDIO_DESCRIPTION.test(stream.title ?? '') ||
+    AUDIO_DESCRIPTION.test(stream.displayTitle ?? '')
+  );
+}
+
+/**
  * Default audio stream: the preferred language (server default, then
  * default-flagged, then first non-commentary track among those), else the
  * server's `defaultAudioStreamIndex`, else the default-flagged track, else the
  * first non-commentary track.
+ *
+ * With `options.capabilities`: commentary / audio description last, then
+ * playable (decode or passthrough) before unplayable; among tracks of the
+ * preferred language the better one first (Atmos/DTS:X, channels, lossless),
+ * then the order above.
  */
 export function selectAudioStream(
   source: StreamSource,
   preferences: Pick<TrackPreferences, 'audioLanguage'>,
+  options: TrackSelectionOptions = {},
 ): MediaStream | undefined {
   const audio = source.streams.filter((s) => s.type === 'audio');
-  const best = (list: readonly MediaStream[]): MediaStream | undefined =>
+  const caps = options.capabilities;
+  const legacy = (list: readonly MediaStream[]): MediaStream | undefined =>
     list.find((s) => s.index === source.defaultAudioStreamIndex) ??
     list.find((s) => s.isDefault && !isCommentary(s)) ??
     list.find((s) => !isCommentary(s)) ??
     list[0];
+  const ranked = (list: readonly MediaStream[], byQuality: boolean): MediaStream | undefined => {
+    if (!caps) return legacy(list);
+    const key = (s: MediaStream): number[] => [
+      isSecondaryAudioKind(s) ? 1 : 0,
+      isAudioStreamPlayable(s, caps) ? 0 : 1,
+      byQuality ? -audioQuality(s) : 0,
+      s.index === source.defaultAudioStreamIndex ? 0 : 1,
+      s.isDefault ? 0 : 1,
+    ];
+    return [...list].sort((a, b) => {
+      const ka = key(a);
+      const kb = key(b);
+      for (let i = 0; i < ka.length; i++) {
+        const d = (ka[i] ?? 0) - (kb[i] ?? 0);
+        if (d !== 0) return d;
+      }
+      return audio.indexOf(a) - audio.indexOf(b);
+    })[0];
+  };
   if (preferences.audioLanguage) {
     const matches = audio.filter((s) => sameLanguage(s.language, preferences.audioLanguage));
-    const match = best(matches);
+    const match = ranked(matches, true);
     if (match) return match;
   }
-  return best(audio);
+  return ranked(audio, false);
 }
 
 /** Among candidates: plain before SDH (or the reverse with `preferSdh`), then default-flagged. */
@@ -139,14 +248,58 @@ export function selectSubtitleStream(
   }
 }
 
-/** Default track indexes for playback (`-1` = no subtitle). */
+/** Result of {@link selectDefaultTracks}. */
+export interface DefaultTracks {
+  readonly audioStreamIndex: number | undefined;
+  /** `-1` = no subtitle. */
+  readonly subtitleStreamIndex: number;
+  /**
+   * The subtitle the preferences asked for but that was not chosen because
+   * it must be burned in (`autoSelectBurnIn` off) and no equivalent text
+   * subtitle exists. The UI can offer it ("Forced subtitles available").
+   */
+  readonly skippedSubtitleStreamIndex?: number | undefined;
+}
+
+/**
+ * Default track indexes for playback (`-1` = no subtitle). Unless
+ * `preferences.autoSelectBurnIn`, a subtitle that must be burned in is
+ * replaced by an equivalent text subtitle (same language, same forced/full
+ * kind) or dropped (see {@link DefaultTracks.skippedSubtitleStreamIndex}).
+ */
 export function selectDefaultTracks(
   source: StreamSource,
   preferences: TrackPreferences,
-): { audioStreamIndex: number | undefined; subtitleStreamIndex: number } {
-  const audio = selectAudioStream(source, preferences);
+  options: TrackSelectionOptions = {},
+): DefaultTracks {
+  const audio = selectAudioStream(source, preferences, options);
   const subtitle = selectSubtitleStream(source, preferences, audio);
-  return { audioStreamIndex: audio?.index, subtitleStreamIndex: subtitle?.index ?? -1 };
+  if (!subtitle || preferences.autoSelectBurnIn === true || !requiresBurnIn(subtitle)) {
+    return { audioStreamIndex: audio?.index, subtitleStreamIndex: subtitle?.index ?? -1 };
+  }
+  const language = normalizeLanguage(subtitle.language);
+  const forced = isForcedStream(subtitle);
+  const equivalent = bestSubtitle(
+    source.streams.filter(
+      (s) =>
+        s.type === 'subtitle' &&
+        !requiresBurnIn(s) &&
+        isForcedStream(s) === forced &&
+        (language === undefined
+          ? normalizeLanguage(s.language) === undefined
+          : sameLanguage(s.language, language)),
+    ),
+    preferences.preferSdh ?? false,
+    source.defaultSubtitleStreamIndex,
+  );
+  if (equivalent) {
+    return { audioStreamIndex: audio?.index, subtitleStreamIndex: equivalent.index };
+  }
+  return {
+    audioStreamIndex: audio?.index,
+    subtitleStreamIndex: -1,
+    skippedSubtitleStreamIndex: subtitle.index,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -324,12 +477,7 @@ export function describeAudioTrack(
   options: { capabilities?: Pick<MediaCapabilities, 'audio' | 'audioPassthrough'> } = {},
 ): TrackOption {
   const caps = options.capabilities;
-  const codec = capabilityCodec(stream.codec);
-  const playable =
-    !caps ||
-    codec === undefined ||
-    caps.audio.includes(codec) ||
-    caps.audioPassthrough.includes(codec);
+  const playable = !caps || isAudioStreamPlayable(stream, caps);
   const text = `${stream.profile ?? ''} ${stream.title ?? ''}`;
   const option: Omit<TrackOption, 'label'> = {
     index: stream.index,

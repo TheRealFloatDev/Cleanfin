@@ -51,7 +51,52 @@ export interface PlaybackAttempt {
   readonly stage: FallbackStage;
   readonly method: PlaybackMethod;
   /** Set when this attempt failed. */
-  readonly error?: { readonly code: VideoErrorCode | 'startTimeout'; readonly detail?: string };
+  readonly error?: {
+    readonly code: VideoErrorCode | 'startTimeout';
+    readonly detail?: string;
+    /** Finer cause (additive): see {@link FailureReason}. */
+    readonly reason?: FailureReason;
+    /** HTTP status the backend reported, if any. */
+    readonly httpStatus?: number;
+  };
+}
+
+/**
+ * Why a stream failed, as the controller classified it:
+ * - `network`: network/HTTP failure (backend `error` with code `network` or `transient`).
+ * - `stall`: buffering without progress for `stallTimeoutMs` after playback had run.
+ * - `loadTimeout`: no `loaded` within the load timeout (slow server start).
+ * - `startTimeout`: loaded, but no progress within `startTimeoutMs`.
+ * - `decode`, `notSupported`, `unknown`: the backend error codes.
+ */
+export type FailureReason =
+  'network' | 'stall' | 'loadTimeout' | 'startTimeout' | 'decode' | 'notSupported' | 'unknown';
+
+/**
+ * Reconnect in progress ("Verbindung wird wiederhergestellt"): the same
+ * stage is reloaded at the same position after a network error, a stall, a
+ * slow server start or an error after playback had progressed.
+ */
+export interface RecoveryState {
+  /** 1-based number of this reload attempt at the current stage. */
+  readonly attempt: number;
+  /** How many reloads are allowed at this stage before escalating / giving up. */
+  readonly maxAttempts: number;
+  readonly reason: FailureReason;
+  /** Clock time (`PlayerClock.now()`, ms) of the reload while waiting for the backoff; `undefined` once loading. */
+  readonly retryAtMs: number | undefined;
+}
+
+/**
+ * A subtitle the preferences would have switched on automatically but that
+ * was left off because it must be burned in (would turn a copied video into
+ * a transcode). The UI can point to it; `selectSubtitleTrack(index)` enables it.
+ */
+export interface SkippedSubtitleNotice {
+  readonly index: number;
+  /** Forced (signs / foreign dialogue) subtitle. */
+  readonly forced: boolean;
+  readonly reason: 'burnIn';
 }
 
 export type PlayerErrorCode =
@@ -67,6 +112,12 @@ export interface PlayerError {
   readonly message: string;
   /** The underlying error (`PlaybackError`, `HttpError`, …) if any. */
   readonly cause?: unknown;
+  /**
+   * Additive: the classified cause of the last stream failure. `network`
+   * means reconnecting failed (the controller does not escalate to a video
+   * transcode for network problems); `retry()` tries again.
+   */
+  readonly reason?: FailureReason | undefined;
 }
 
 export interface SubtitleState {
@@ -134,6 +185,14 @@ export interface PlayerSnapshot {
   readonly stillWatchingPrompt: boolean;
   readonly trickplay: TrickplayInfo | undefined;
   readonly error: PlayerError | undefined;
+  /**
+   * Additive (optional): set while the controller reconnects / reloads the
+   * same stage (`status` is `loading` meanwhile); `undefined` once playback
+   * progresses again or when it escalates / gives up.
+   */
+  readonly recovery?: RecoveryState | undefined;
+  /** Additive (optional): a subtitle left off because it would need burn-in (see {@link SkippedSubtitleNotice}). */
+  readonly skippedSubtitle?: SkippedSubtitleNotice | undefined;
 }
 
 /** Player settings, read at each use (changes apply to the next load). */
@@ -156,8 +215,37 @@ export interface PlayerSettings {
   readonly resumeMinSeconds?: number | undefined;
   /** Resume positions beyond this fraction of the duration start from the beginning. Default 0.9. */
   readonly resumeMaxFraction?: number | undefined;
-  /** Without progress for this long after loading, the next fallback stage is tried. Default 20000. */
+  /**
+   * After `loaded`: without playback progress for this long (while it should
+   * play), the stream counts as failed. Default 20000. Direct play / static
+   * files then move to the next fallback stage; server-encoded streams are
+   * reloaded once at the same stage first.
+   */
   readonly startTimeoutMs?: number | undefined;
+  /** Direct play / static files: no `loaded` within this long after `load()` → failed. Default 30000. */
+  readonly loadTimeoutMs?: number | undefined;
+  /**
+   * Server-encoded streams (remux/transcode, e.g. 4K remux over HLS whose
+   * first segment takes a while): no `loaded` within this long → reloaded
+   * once at the same stage, then the next stage. Default 60000. Backend
+   * `progress` events restart the timer.
+   */
+  readonly encodedLoadTimeoutMs?: number | undefined;
+  /**
+   * After playback had progressed: `buffering` this long without position
+   * progress or backend events → reload at the same position (counts like
+   * a network error). Default 30000; `0` disables.
+   */
+  readonly stallTimeoutMs?: number | undefined;
+  /**
+   * Reloads of the same stage after network errors / stalls before
+   * escalating (direct → remux) or giving up (never to a video transcode for
+   * network causes). Default 3. Errors after progress and slow server starts
+   * get one reload.
+   */
+  readonly maxRecoveryAttempts?: number | undefined;
+  /** Backoff base: the first reload is immediate, then base, 2×base, … (max 15 s). Default 2000. */
+  readonly recoveryBackoffMs?: number | undefined;
   /** Periodic progress report interval. Default 10000. */
   readonly progressIntervalMs?: number | undefined;
   readonly scrub?: ScrubPolicy | undefined;
@@ -235,11 +323,19 @@ export interface PlayerController extends Subscribable<PlayerSnapshot> {
   confirmStillWatching(): void;
   /** Counts as user input for "still watching?" (OSD opened, other keys). */
   notifyUserActivity(): void;
-  /** After a final error: restarts the item at the last position from the first stage. */
+  /**
+   * After a final error: restarts the item at the last position from the
+   * first stage (also when the item details could not be fetched: then with
+   * the original `start()` arguments).
+   */
   retry(): void;
-  /** App went to the background: reports `stopped`, releases the stream. */
+  /**
+   * App went to the background: reports `stopped`, releases the stream.
+   * Works while loading as well (also before the item details arrived);
+   * no-op in `idle`, `error`, `ended`, `suspended`, `stopped`.
+   */
   suspend(): void;
-  /** App is visible again: restarts the item at the saved position. */
+  /** App is visible again: restarts the item at the saved position (no-op unless `suspended`). */
   resume(): void;
   /**
    * Ends playback and releases everything (timers, subscriptions, backend).

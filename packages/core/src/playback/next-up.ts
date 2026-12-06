@@ -122,8 +122,9 @@ export interface NextUpCardState {
 /**
  * Card + countdown model, driven by the playback position (so pausing pauses
  * the countdown). The card is visible from `startSeconds` on; with
- * `countdown`, it counts `countdownSeconds` of playback down and then
- * reports `due`. `dismiss()` hides the card and cancels the countdown until the
+ * `countdown`, it counts `countdownSeconds` of continuous playback down and
+ * then reports `due`. A jump of the position (seek within the credits)
+ * restarts the countdown, so the card stays without starting at once. `dismiss()` hides the card and cancels the countdown until the
  * position goes back before `startSeconds`.
  */
 export interface NextUpCardTracker {
@@ -136,12 +137,22 @@ export interface NextUpCardTracker {
 
 const HIDDEN: NextUpCardState = { visible: false, remainingSeconds: undefined, due: false };
 
+/** Position steps above this (seconds) are jumps, not playback (time updates come every ≤ 1 s, even at 2×). */
+const MAX_CONTINUOUS_STEP_SECONDS = 3;
+
 export function createNextUpCardTracker(options: {
   startSeconds: number;
   countdownSeconds?: number;
   countdown: boolean;
+  /**
+   * Position steps larger than this (seconds, either direction) are jumps
+   * that restart the countdown. Default 3 (time updates arrive every ≤ 1 s
+   * of playback, also at 2×). Feed positions at least that often.
+   */
+  maxStepSeconds?: number;
 }): NextUpCardTracker {
   const length = options.countdownSeconds ?? 10;
+  const maxStep = options.maxStepSeconds ?? MAX_CONTINUOUS_STEP_SECONDS;
   let countdown = options.countdown;
   let shownAt: number | undefined;
   let dismissed = false;
@@ -166,7 +177,14 @@ export function createNextUpCardTracker(options: {
       return state;
     },
     update(position) {
-      if (Number.isFinite(position)) last = position;
+      if (Number.isFinite(position)) {
+        // Only continuous playback counts: a jump (seek inside the credits)
+        // restarts the countdown instead of consuming it.
+        if (shownAt !== undefined && Math.abs(position - last) > maxStep) {
+          shownAt = position;
+        }
+        last = position;
+      }
       state = compute(last);
       return state;
     },

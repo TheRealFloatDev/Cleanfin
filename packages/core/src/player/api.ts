@@ -12,6 +12,7 @@ import {
   reportPlaybackProgress,
   reportPlaybackStart,
   reportPlaybackStopped,
+  pingPlaybackSession,
   stopTranscoding,
   type PlaybackState,
 } from '../playback/reporting';
@@ -35,6 +36,11 @@ export interface PlayerApi {
   reportProgress(state: PlaybackState): Promise<void>;
   reportStopped(state: PlaybackState & { failed?: boolean }): Promise<void>;
   stopTranscoding(playSessionId: string): Promise<void>;
+  /**
+   * Keeps a transcode alive before playback is reported
+   * (`POST /Sessions/Playing/Ping`). Optional: without it, nothing is pinged.
+   */
+  pingSession?(playSessionId: string): Promise<void>;
   /** Downloads a text resource (WebVTT subtitles; the URL already carries the token). */
   fetchText(url: string, signal: AbortSignal): Promise<string>;
 }
@@ -54,6 +60,7 @@ export function createPlayerApi(
     reportProgress: (state) => reportPlaybackProgress(session, state),
     reportStopped: (state) => reportPlaybackStopped(session, state),
     stopTranscoding: (playSessionId) => stopTranscoding(session, playSessionId),
+    pingSession: (playSessionId) => pingPlaybackSession(session, playSessionId),
     async fetchText(url, signal) {
       let response: Response;
       try {

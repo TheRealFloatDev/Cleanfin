@@ -125,3 +125,21 @@ export async function stopTranscoding(
     signal: options.signal,
   });
 }
+
+/**
+ * Keeps a server-side transcode alive (`POST /Sessions/Playing/Ping`). The
+ * server kills an HLS transcode about 60 s after the last ping / segment
+ * request (`TranscodeManager.PingTimer`); `start`/`progress` reports ping
+ * as well, so this is only needed while nothing is reported yet (a stream
+ * loaded paused before its first `playing`).
+ */
+export async function pingPlaybackSession(
+  session: UserSession,
+  playSessionId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<void> {
+  await session.api.post<undefined>('/Sessions/Playing/Ping', {
+    query: { playSessionId },
+    signal: options.signal,
+  });
+}
