@@ -16,6 +16,7 @@
     "@cleanfin/focus": "workspace:*",
     "@cleanfin/platform": "workspace:*",
     "@cleanfin/ui": "workspace:*",
+    "@tanstack/solid-query": "^5.108.6",
     "solid-js": "^1.9.20"
   },
   "devDependencies": {

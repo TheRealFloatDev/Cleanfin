@@ -1,5 +1,17 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import solid from 'vite-plugin-solid';
+
+/** `__APP_VERSION__` (Jellyfin client version) from package.json; vitest.config.ts does the same. */
+const appDefines = {
+  __APP_VERSION__: JSON.stringify(
+    (
+      JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
+        version: string;
+      }
+    ).version,
+  ),
+};
 
 /**
  * webOS loads the app from `file://`. Module scripts and dynamic chunks are
@@ -26,6 +38,7 @@ function classicScript(): Plugin {
 
 export default defineConfig({
   base: './',
+  define: appDefines,
   plugins: [solid(), classicScript()],
   build: {
     target: 'chrome79',

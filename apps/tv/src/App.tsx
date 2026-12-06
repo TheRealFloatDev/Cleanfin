@@ -1,12 +1,215 @@
-import type { JSX } from 'solid-js';
+import {
+  compareDomOrder,
+  createFocusManager,
+  FocusProvider,
+  type FocusManager,
+} from '@cleanfin/focus';
+import { createEffect, ErrorBoundary, on, onCleanup, type JSX } from 'solid-js';
+import type { AppServices } from './bootstrap';
+import { DebugOverlay } from './dev/DebugOverlay';
+import { I18nProvider, resolveLocale } from './i18n';
+import { PlatformProvider } from './platform/context';
+import {
+  createRouter,
+  defaultTransitionDriver,
+  isScreenScope,
+  RouterProvider,
+  RouterView,
+  type RouterInternals,
+  type TransitionDriver,
+} from './router';
+import type { ScreenParams } from './screens/params';
+import { screens } from './screens/registry';
+import {
+  bindQueryFocusToVisibility,
+  decideStartScreen,
+  rootScreenForChange,
+  SessionProvider,
+  useProfiles,
+} from './session';
+import { SettingsProvider } from './settings';
+import { ErrorScreen } from './shell/ErrorScreen';
+import { ExitPrompt } from './shell/ExitPrompt';
+import { createLayers, LayerHost, LayersProvider, type LayersApi } from './shell/layers';
 import { Stage } from './Stage';
 
-export function App(): JSX.Element {
+export interface AppProps {
+  services: AppServices;
+  /**
+   * Back on the root screen. Default: a modal "Exit Cleanfin?" prompt whose
+   * "Exit" calls `platform.exit()`.
+   */
+  onExitRequest?: () => void;
+  /** Router tuning (tests): transitions, frame scheduling, stack depth. */
+  routerOptions?: {
+    driver?: TransitionDriver;
+    schedule?: (cb: () => void) => void;
+    maxDepth?: number;
+  };
+  /** Created by the app if not given (tests may pass their own). */
+  focusManager?: FocusManager;
+}
+
+/**
+ * Root component: providers (platform → settings → i18n → focus → session →
+ * router → layers), the 1920×1080 stage with the screen stack, the global
+ * layer stack above it and (development only) the debug overlay.
+ */
+export function App(props: AppProps): JSX.Element {
+  // eslint-disable-next-line solid/reactivity -- services are created once
+  const services = props.services;
+  const { platform, settings, profileStore } = services;
+  // eslint-disable-next-line solid/reactivity -- read once
+  const manager = props.focusManager ?? createFocusManager({ compareOrder: compareDomOrder });
+  const layers = createLayers();
+  // eslint-disable-next-line solid/reactivity -- read once
+  const tuning = props.routerOptions ?? {};
+
+  let exitPromptOpen = false;
+  const openExitPrompt = (): void => {
+    if (exitPromptOpen) return;
+    exitPromptOpen = true;
+    layers.open(
+      (close) => (
+        <ExitPrompt
+          onStay={close}
+          onExit={() => {
+            close();
+            platform.exit();
+          }}
+        />
+      ),
+      {
+        kind: 'modal',
+        onClose: () => {
+          exitPromptOpen = false;
+        },
+      },
+    );
+  };
+
+  const snapshot = profileStore.get();
+  const router = createRouter<ScreenParams>({
+    initial: {
+      screen: decideStartScreen({
+        profileCount: snapshot.profiles.length,
+        activeProfileId: snapshot.activeProfileId,
+      }),
+    },
+    maxDepth: tuning.maxDepth,
+    driver: tuning.driver ?? defaultTransitionDriver,
+    schedule: tuning.schedule,
+    onExitRequest: () => {
+      if (props.onExitRequest) props.onExitRequest();
+      else openExitPrompt();
+    },
+  });
+
+  /** Back that nothing in the focus tree handled (focus outside screens, or none). */
+  const onUnhandledBack = (): boolean => {
+    const scope = manager.activeScope();
+    // A modal layer without its own back handling: swallow, never pop the screen behind it.
+    if (scope !== manager.root && !isScreenScope(scope)) return true;
+    return router.back();
+  };
+
+  onCleanup(bindQueryFocusToVisibility(platform.visibility));
+  onCleanup(() => {
+    router.settle();
+  });
+
   return (
-    <Stage>
-      <div class="splash">
-        <h1 class="splash__title">Cleanfin</h1>
+    <PlatformProvider
+      services={{
+        platform,
+        device: services.device,
+        capabilityOverrides: services.capabilityOverrides,
+      }}
+    >
+      <SettingsProvider store={settings}>
+        <I18nProvider locale={() => resolveLocale(settings.settings.language)}>
+          <FocusProvider
+            manager={manager}
+            mapKey={(e) => platform.mapKey(e)}
+            input={{ onUnhandledBack }}
+          >
+            <SessionProvider
+              store={profileStore}
+              device={services.device}
+              client={services.client}
+              queryClient={services.queryClient}
+            >
+              <RouterProvider router={router}>
+                <LayersProvider layers={layers}>
+                  <Stage>
+                    <ErrorBoundary
+                      fallback={(error: unknown, reset) => (
+                        <ErrorScreen error={error} onRetry={reset} />
+                      )}
+                    >
+                      <Shell router={router} layers={layers} />
+                    </ErrorBoundary>
+                    {renderDevTools()}
+                  </Stage>
+                </LayersProvider>
+              </RouterProvider>
+            </SessionProvider>
+          </FocusProvider>
+        </I18nProvider>
+      </SettingsProvider>
+    </PlatformProvider>
+  );
+}
+
+/**
+ * Development only. Decided outside JSX so the minifier folds the condition
+ * and drops the overlay module from production bundles (`{DEV && <X />}`
+ * inside JSX would survive as a memo).
+ */
+const renderDevTools: () => JSX.Element = import.meta.env.DEV ? () => <DebugOverlay /> : () => null;
+
+/** Screens + layers, and the root-screen switch on profile changes. */
+function Shell(props: { router: RouterInternals<ScreenParams>; layers: LayersApi }): JSX.Element {
+  const profiles = useProfiles();
+  createEffect(
+    on(
+      () => {
+        const s = profiles.snapshot();
+        return { profileCount: s.profiles.length, activeProfileId: s.activeProfileId };
+      },
+      (next, previous) => {
+        if (!previous) return;
+        const target = rootScreenForChange(previous, next);
+        if (target) {
+          props.layers.closeAll();
+          props.router.reset(target);
+        }
+      },
+    ),
+  );
+
+  return (
+    <>
+      <RouterView
+        router={props.router}
+        screens={screens}
+        renderError={(error, reset) => (
+          <ErrorScreen
+            error={error}
+            onRetry={reset}
+            onHome={
+              profiles.activeProfile()
+                ? () => {
+                    props.router.reset('home');
+                  }
+                : undefined
+            }
+          />
+        )}
+      />
+      <div class="cf-layers">
+        <LayerHost />
       </div>
-    </Stage>
+    </>
   );
 }

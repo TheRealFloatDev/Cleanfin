@@ -1,0 +1,181 @@
+import {
+  createUserSession,
+  logout,
+  type ClientInfo,
+  type DeviceInfo,
+  type Profile,
+  type ProfileStore,
+  type ProfileStoreSnapshot,
+  type UserSession,
+} from '@cleanfin/core';
+import { QueryClientProvider, type QueryClient } from '@tanstack/solid-query';
+import {
+  createContext,
+  createMemo,
+  createSignal,
+  onCleanup,
+  untrack,
+  useContext,
+  type Accessor,
+  type JSX,
+} from 'solid-js';
+import { profileQueryKey } from './query';
+
+/** The signed-in profile: a core `UserSession` plus profile-scoped query keys. */
+export interface AppSession extends UserSession {
+  readonly profile: Profile;
+  readonly profileId: string;
+  /** Query key scoped to this profile: `key('home', 'resume')` → `['profile', id, 'home', 'resume']`. */
+  key(...parts: readonly unknown[]): unknown[];
+}
+
+export interface ProfilesApi {
+  /** Raw store snapshot (reactive). */
+  readonly snapshot: Accessor<ProfileStoreSnapshot>;
+  /** All profiles, most recently used first. */
+  readonly profiles: Accessor<readonly Profile[]>;
+  readonly activeProfile: Accessor<Profile | null>;
+  readonly recentAddresses: Accessor<readonly string[]>;
+  /** Activates a profile (the shell then resets to `home`). */
+  select(id: string): void;
+  /** Leaves the active profile without signing out (the shell shows `profiles`). */
+  deactivate(): void;
+  /** Saves (adds or updates) a profile; `activate` also selects it. */
+  save(profile: Profile, options?: { activate?: boolean }): void;
+  /** Removes the profile from this device (the token stays valid on the server). */
+  remove(id: string): void;
+  /** Revokes the token on the server (best effort, 5 s) and removes the profile. */
+  signOut(id: string): Promise<void>;
+  addRecentAddress(address: string): void;
+  removeRecentAddress(address: string): void;
+  /** The underlying core store. */
+  readonly store: ProfileStore;
+}
+
+interface SessionContextValue {
+  readonly profiles: ProfilesApi;
+  readonly session: Accessor<AppSession | null>;
+}
+
+const SessionContext = createContext<SessionContextValue>();
+
+export interface SessionProviderProps {
+  store: ProfileStore;
+  device: DeviceInfo;
+  client: ClientInfo;
+  queryClient: QueryClient;
+  children?: JSX.Element;
+}
+
+/**
+ * Wires the core profile store into Solid, derives the `UserSession` of the
+ * active profile and provides the TanStack query client. Switching (or
+ * leaving) the active profile clears the whole query cache before anything
+ * re-renders, so no screen can see another profile's data.
+ */
+export function SessionProvider(props: SessionProviderProps): JSX.Element {
+  // eslint-disable-next-line solid/reactivity -- read once, services never change
+  const { store, device, client, queryClient } = props;
+  const [snapshot, setSnapshot] = createSignal(store.get());
+  onCleanup(
+    store.subscribe((next) => {
+      const previousId = untrack(snapshot).activeProfileId;
+      if (next.activeProfileId !== previousId) {
+        void queryClient.cancelQueries();
+        queryClient.clear();
+      }
+      setSnapshot(next);
+    }),
+  );
+
+  const activeProfile = createMemo(() => snapshot().activeProfile, null, {
+    // Same id and token → same session object (lastUsedAt changes do not matter).
+    equals: (a, b) => a?.id === b?.id && a?.accessToken === b?.accessToken,
+  });
+
+  const session = createMemo<AppSession | null>(() => {
+    const current = activeProfile();
+    if (!current) return null;
+    const user = createUserSession(current, { device, client });
+    const profileId = current.id;
+    return {
+      ...user,
+      profile: current,
+      profileId,
+      key: (...parts) => profileQueryKey(profileId, ...parts),
+    };
+  });
+
+  const profiles: ProfilesApi = {
+    snapshot,
+    profiles: () => snapshot().profiles,
+    activeProfile: () => snapshot().activeProfile,
+    recentAddresses: () => snapshot().recentAddresses,
+    select: (id) => {
+      store.setActiveProfile(id);
+    },
+    deactivate: () => {
+      store.setActiveProfile(null);
+    },
+    save: (profile, options) => {
+      store.saveProfile(profile);
+      if (options?.activate) store.setActiveProfile(profile.id);
+    },
+    remove: (id) => {
+      store.removeProfile(id);
+    },
+    signOut: async (id) => {
+      const profile = store.getProfile(id);
+      if (profile) {
+        try {
+          const user = createUserSession(profile, { device, client, timeoutMs: 5000 });
+          await logout(user.api);
+        } catch {
+          // Offline or token already revoked: removing it locally is what matters.
+        }
+      }
+      store.removeProfile(id);
+    },
+    addRecentAddress: (address) => {
+      store.addRecentAddress(address);
+    },
+    removeRecentAddress: (address) => {
+      store.removeRecentAddress(address);
+    },
+    store,
+  };
+
+  return (
+    <SessionContext.Provider value={{ profiles, session }}>
+      <QueryClientProvider client={queryClient}>{props.children}</QueryClientProvider>
+    </SessionContext.Provider>
+  );
+}
+
+function useSessionContext(hook: string): SessionContextValue {
+  const value = useContext(SessionContext);
+  if (!value) throw new Error(`${hook}: missing <SessionProvider>`);
+  return value;
+}
+
+/** Profiles of this device and the active one. */
+export function useProfiles(): ProfilesApi {
+  return useSessionContext('useProfiles').profiles;
+}
+
+/** The session of the active profile (reactive; `null` when no profile is active). */
+export function useSession(): Accessor<AppSession | null> {
+  return useSessionContext('useSession').session;
+}
+
+/**
+ * The session the calling component was created under – for screens that
+ * only exist while a profile is active (home, detail, player …). Throws if
+ * none is active. A profile switch resets the router, so such screens never
+ * outlive their session.
+ */
+export function useActiveSession(): AppSession {
+  const session = untrack(useSession());
+  if (!session) throw new Error('useActiveSession: no active profile');
+  return session;
+}
