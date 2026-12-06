@@ -20,7 +20,9 @@ export { createPlatform, type CreatePlatformOptions } from './create';
 export {
   createBrowserPlatform,
   probeBrowserCapabilities,
+  supportsAudioTrackSwitching,
   type BrowserPlatform,
+  type CapabilityWindow,
   type BrowserPlatformOptions,
 } from './browser';
 export {
@@ -56,3 +58,4 @@ export {
   type WebosCapabilityOverrides,
 } from './webos-capabilities';
 export { createMediaProbe, type MediaProbe } from './probe';
+export { normalizeDolbyVision } from './capabilities';

@@ -2,6 +2,7 @@
  * Browser / desktop adapter: keyboard + mouse, localStorage, Wake Lock.
  * Also the base for platforms without a dedicated adapter yet (Tizen).
  */
+import { normalizeDolbyVision } from './capabilities';
 import { deviceNameFromUserAgent, generateDeviceId, loadOrCreateDeviceId } from './device';
 import { mapKeyEvent, type KeyCodeMap } from './keys';
 import { createMediaProbe, probeAny, type MediaProbe } from './probe';
@@ -228,10 +229,33 @@ const AUDIO_PROBES: readonly { codec: AudioCodec; mimes: readonly string[] }[] =
   { codec: 'eac3', mimes: ['audio/mp4; codecs="ec-3"'] },
 ];
 
-/** Builds browser capabilities purely from `canPlayType`/MSE probes. */
+/** Window parts used by {@link probeBrowserCapabilities}; all optional. */
+export interface CapabilityWindow {
+  readonly matchMedia?: Window['matchMedia'];
+  readonly HTMLVideoElement?: { readonly prototype: object };
+}
+
+/**
+ * Whether `HTMLMediaElement.audioTracks` exists (Safari; Chromium only behind
+ * a flag, Firefox behind a pref). Without it the player cannot switch the
+ * audio track of a direct-played file.
+ */
+export function supportsAudioTrackSwitching(win?: CapabilityWindow): boolean {
+  try {
+    const proto = win?.HTMLVideoElement?.prototype;
+    return proto !== undefined && 'audioTracks' in proto;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Builds browser capabilities purely from `canPlayType`/MSE probes and
+ * feature detection. Never reports Dolby Vision.
+ */
 export function probeBrowserCapabilities(
   probe: MediaProbe,
-  win?: Pick<Window, 'matchMedia'>,
+  win?: CapabilityWindow,
 ): MediaCapabilities {
   const video = VIDEO_PROBES.filter((entry) => probeAny(probe, entry.mimes)).map(
     (entry) => entry.support,
@@ -254,7 +278,7 @@ export function probeBrowserCapabilities(
 
   const hdr: HdrFormat[] = matchesMedia(win, '(dynamic-range: high)') ? ['hdr10', 'hlg'] : [];
 
-  return {
+  return normalizeDolbyVision({
     containers,
     video: video.map((codec) => {
       let support = codec;
@@ -269,11 +293,12 @@ export function probeBrowserCapabilities(
     audio,
     audioPassthrough: [],
     hdr,
-  };
+    canSwitchAudioTracks: supportsAudioTrackSwitching(win),
+  });
 }
 
 /** `matchMedia` that never throws; unknown features (older engines) simply don't match. */
-function matchesMedia(win: Pick<Window, 'matchMedia'> | undefined, query: string): boolean {
+function matchesMedia(win: CapabilityWindow | undefined, query: string): boolean {
   try {
     return typeof win?.matchMedia === 'function' && win.matchMedia(query).matches;
   } catch {

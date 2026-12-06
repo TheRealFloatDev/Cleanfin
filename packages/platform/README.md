@@ -49,7 +49,8 @@ platform.exit(); // after own exit dialog
 | `WebosPlatform.getSystemInfo()`                                                           | Model, firmware, webOS version (+ how detected), UHD – for a stats overlay |
 | `createLunaClient`, `LunaError`                                                           | Luna call wrapper on `PalmServiceBridge` with timeout                      |
 | `WEBOS_CAPABILITY_TABLE`, `resolveWebosCapabilities`, `capabilityEntryFor`                | Capability data per webOS version                                          |
-| `WebosCapabilityOverrides`, `DEFAULT_WEBOS_CAPABILITY_OVERRIDES`                          | Switches for unverifiable claims (DTS, passthrough, DV P8)                 |
+| `WebosCapabilityOverrides`, `DEFAULT_WEBOS_CAPABILITY_OVERRIDES`                          | Switches for unverifiable claims (DTS, passthrough, DV P8, audio tracks)   |
+| `normalizeDolbyVision`, `supportsAudioTrackSwitching`                                     | Capability post-processing / feature detection used by the adapters        |
 | `mapKeyEvent`, `editableKind`, `WEBOS_KEY_CODES`, `TIZEN_KEY_CODES`                       | Key mapping building blocks                                                |
 | `createValue`, `createWebStorage`, `createLocalStorage`, `createMediaProbe`               | Small helpers                                                              |
 
@@ -67,6 +68,29 @@ All additions are optional fields or new members; nothing was renamed.
 - `MediaCapabilities.dolbyVision?: { profiles, containers }` – DV profile 5/8 and the
   containers in which DV is decoded as DV (MP4/TS on webOS < 25).
 - `MediaCapabilities.audioMaxChannels?` – e.g. FLAC limited to 2 channels on webOS.
+- `MediaCapabilities.canSwitchAudioTracks?` – whether the player can switch the audio
+  track of a direct-played file (`video.audioTracks`); absent = `false` in core.
+
+`MediaCapabilities` and its parts are a structural copy of the input type of core's
+device-profile builder (`packages/core/src/playback/capabilities.ts`); both must be
+changed together. Level numbering, DV profiles (never 7) and DV containers follow
+core's documentation.
+
+### Invariants of `getMediaCapabilities()`
+
+Both adapters pass their result through `normalizeDolbyVision`:
+
+- `'dolbyVision'` is in `hdr` if and only if `dolbyVision` is set with at least one
+  profile and one container. Core ignores `'dolbyVision'` without `dolbyVision`
+  (non-DV display), so an incomplete DV claim is removed completely.
+- If DV is removed (overrides, failed probes, FHD panel), `'dolbyVision'` is also
+  removed from every `video[].hdr`. Per-codec `hdr` only lists formats of the
+  global `hdr`; an emptied list is dropped (SDR only).
+- DV profiles are sorted and deduplicated; profile 7 is never reported.
+
+`canSwitchAudioTracks` is always set: webOS from the capability table (see below),
+browser/Tizen by feature detection (`'audioTracks' in HTMLVideoElement.prototype`;
+desktop Chromium only exposes it behind a flag, so usually `false`).
 
 ## Keys
 
@@ -201,29 +225,31 @@ meant to be set from the app's advanced settings. A failed direct play costs mor
 than an audio transcode, so only well-founded assumptions default to on.
 Capabilities are cached per adapter: re-create it after a change.
 
-| Field                 | Default | Effect                                                                    |
-| --------------------- | ------- | ------------------------------------------------------------------------- |
-| `dts`                 | `false` | Report DTS decoding (any webOS version, no probe – the user asserts it)   |
-| `passthrough`         | `true`  | Report AC3/EAC3 passthrough (product spec sheet; documented assumption)   |
-| `dolbyVisionProfile8` | `true`  | Report DV profile 8 without a probe (jellyfin-web; documented assumption) |
+| Field                  | Default | Effect                                                                          |
+| ---------------------- | ------- | ------------------------------------------------------------------------------- |
+| `dts`                  | `false` | Report DTS decoding (any webOS version, no probe – the user asserts it)         |
+| `passthrough`          | `true`  | Report AC3/EAC3 passthrough (product spec sheet; documented assumption)         |
+| `dolbyVisionProfile8`  | `true`  | Report DV profile 8 without a probe (jellyfin-web; documented assumption)       |
+| `canSwitchAudioTracks` | `true`  | Report audio-track switching from webOS 4 (jellyfin-web; documented assumption) |
 
 Result for **webOS 6 / OLED55A19LA**:
 
-| Item          | Value                                                              | Evidence                                                                                                                  |
-| ------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| Containers    | mp4, mkv, ts, hls (+ webm only if probed)                          | LG AV format 6.0; HLS: LG streaming spec                                                                                  |
-| H.264         | high/main/baseline, 3840×2160, 8-bit, L5.1                         | LG (4K@30p, 50 Mbps), level per jellyfin-web                                                                              |
-| HEVC          | main, main 10, 3840×2160, L5.1, HDR10/HLG/DV                       | LG (2160p@60p, 60 Mbps); L5.1 derived                                                                                     |
-| VP9           | profile 0 (LG); profile 2 10-bit HDR only if `vp09.02` probes      | profile 2 = **assumption**, runtime-gated                                                                                 |
-| AV1           | main 10-bit 4K L5.1, **only if probe passes**                      | LG lists AV1 from webOS 5; runtime-gated                                                                                  |
-| Audio decode  | aac, mp3, ac3, eac3, opus, flac (2 ch), pcm; vorbis only if probed | LG; Opus per jellyfin-web                                                                                                 |
-| DTS           | **no** (opt-in via `overrides.dts`)                                | jellyfin-web disables DTS for webOS 5–22. LG's 6.0 AV page still lists DTS in MKV – contradiction, treat as not supported |
-| TrueHD        | **no**                                                             | not listed by LG                                                                                                          |
-| Passthrough   | ac3, eac3 (Atmos = E-AC-3 JOC); off via `overrides.passthrough`    | A1 spec: Dolby Atmos, eARC on HDMI 3; app passthrough **to verify**                                                       |
-| HDR           | HDR10, HLG, Dolby Vision                                           | A1 spec sheet (HDR10 Pro, HLG, Dolby Vision IQ)                                                                           |
-| DV profiles   | 8 (unless `overrides.dolbyVisionProfile8: false`), 5 (if probed)   | jellyfin-web behaviour; **verify**                                                                                        |
-| DV containers | mp4, ts (mkv from webOS 25)                                        | jellyfin-web; **DV in MKV to verify**                                                                                     |
-| Max bitrate   | not set                                                            | LG's 60 Mbps is a guarantee, not a hard limit                                                                             |
+| Item          | Value                                                                         | Evidence                                                                                                                  |
+| ------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Containers    | mp4, mkv, ts, hls (+ webm only if probed)                                     | LG AV format 6.0; HLS: LG streaming spec                                                                                  |
+| H.264         | high/main/baseline, 3840×2160, 8-bit, L5.1                                    | LG (4K@30p, 50 Mbps), level per jellyfin-web                                                                              |
+| HEVC          | main, main 10, 3840×2160, L5.1, HDR10/HLG/DV                                  | LG (2160p@60p, 60 Mbps); L5.1 derived                                                                                     |
+| VP9           | profile 0 (LG); profile 2 10-bit HDR only if `vp09.02` probes                 | profile 2 = **assumption**, runtime-gated                                                                                 |
+| AV1           | main 10-bit 4K L5.1, **only if probe passes**                                 | LG lists AV1 from webOS 5; runtime-gated                                                                                  |
+| Audio decode  | aac, mp3, ac3, eac3, opus, flac (2 ch), pcm; vorbis only if probed            | LG; Opus per jellyfin-web                                                                                                 |
+| DTS           | **no** (opt-in via `overrides.dts`)                                           | jellyfin-web disables DTS for webOS 5–22. LG's 6.0 AV page still lists DTS in MKV – contradiction, treat as not supported |
+| TrueHD        | **no**                                                                        | not listed by LG                                                                                                          |
+| Passthrough   | ac3, eac3 (Atmos = E-AC-3 JOC); off via `overrides.passthrough`               | A1 spec: Dolby Atmos, eARC on HDMI 3; app passthrough **to verify**                                                       |
+| HDR           | HDR10, HLG, Dolby Vision                                                      | A1 spec sheet (HDR10 Pro, HLG, Dolby Vision IQ)                                                                           |
+| DV profiles   | 8 (unless `overrides.dolbyVisionProfile8: false`), 5 (if probed)              | jellyfin-web behaviour; **verify**                                                                                        |
+| DV containers | mp4, ts (mkv from webOS 25)                                                   | jellyfin-web; **DV in MKV to verify**                                                                                     |
+| Audio tracks  | switchable (`canSwitchAudioTracks`); off via `overrides.canSwitchAudioTracks` | jellyfin-web assumes working `HTMLMediaElement.audioTracks` on webOS ≥ 4; not in LG docs – **verify**                     |
+| Max bitrate   | not set                                                                       | LG's 60 Mbps is a guarantee, not a hard limit                                                                             |
 
 Other versions: webOS 4 – no AV1. webOS 5/22/23/24 – same as 6. webOS 25 – DV also
 in MKV. DTS is never reported by default on any version, even if `canPlayType`
@@ -246,4 +272,5 @@ OLED55A19LA; jellyfin-web `src/scripts/browserDeviceProfile.js` (reference only)
    watch `pointerVisible` while moving the Magic Remote / pressing arrows; press
    Home and relaunch the app to see `visibility` flip.
 4. Play the test matrix (HEVC HDR10, DV P5/P8 in MP4 and MKV, EAC3 Atmos, DTS,
-   TrueHD, AV1, VP9 P2) and compare with the table above.
+   TrueHD, AV1, VP9 P2) and compare with the table above. Switch audio tracks in a
+   multi-audio MKV/MP4 (`video.audioTracks`) to check `canSwitchAudioTracks`.

@@ -71,6 +71,7 @@ describe('capability table', () => {
         ...entry.hdr,
         ...entry.dolbyVisionProfiles,
         ...entry.dolbyVisionContainers,
+        entry.canSwitchAudioTracks,
       ];
       for (const claim of claims) expect(claim.evidence.length).toBeGreaterThan(0);
     }
@@ -198,6 +199,16 @@ describe('capability overrides', () => {
     expect(noDv.dolbyVision).toBeUndefined();
     expect(noDv.hdr).toEqual(['hdr10', 'hlg']);
     expect(noDv.video.find((v) => v.codec === 'hevc')?.hdr).toEqual(['hdr10', 'hlg']);
+  });
+
+  it('reports audio-track switching on every version unless switched off', () => {
+    for (const entry of WEBOS_CAPABILITY_TABLE) {
+      expect(resolve(entry.webosVersion).canSwitchAudioTracks).toBe(true);
+      expect(resolve(entry.webosVersion, [], true, { canSwitchAudioTracks: false })).toMatchObject({
+        canSwitchAudioTracks: false,
+      });
+    }
+    expect(capabilityEntryFor(4).canSwitchAudioTracks.evidence).toContain('assumption');
   });
 
   it('leaves the defaults unchanged for an empty override object', () => {

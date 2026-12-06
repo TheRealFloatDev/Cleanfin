@@ -17,11 +17,13 @@
  * probe. Claims without `probe` are kept regardless, because `canPlayType` is
  * known to under-report on webOS (e.g. HEVC, Opus – see jellyfin-web).
  * Claims with `toggle` are switched on/off by {@link WebosCapabilityOverrides}
- * (DTS off by default; the passthrough and DV profile 8 assumptions on).
+ * (DTS off by default; the passthrough, DV profile 8 and audio-track switching
+ * assumptions on).
  *
  * To add a TV generation: append an entry to `WEBOS_CAPABILITY_TABLE` (usually
  * `derive(previous, {...})`) and, if needed, a Chromium version mapping.
  */
+import { normalizeDolbyVision } from './capabilities';
 import { probeAny, type MediaProbe } from './probe';
 import type {
   AudioCodec,
@@ -56,6 +58,13 @@ export interface WebosCapabilityOverrides {
    * Default `true`; disable if DV P8 files show wrong colours.
    */
   readonly dolbyVisionProfile8?: boolean;
+  /**
+   * Report audio-track switching of direct-played files
+   * (`HTMLMediaElement.audioTracks`) from webOS 4, like jellyfin-web.
+   * Default `true`; disable if switching the audio track has no effect, so
+   * the server picks the track and remuxes instead.
+   */
+  readonly canSwitchAudioTracks?: boolean;
 }
 
 /** Defaults for {@link WebosCapabilityOverrides}. */
@@ -63,6 +72,7 @@ export const DEFAULT_WEBOS_CAPABILITY_OVERRIDES: Readonly<Required<WebosCapabili
   dts: false,
   passthrough: true,
   dolbyVisionProfile8: true,
+  canSwitchAudioTracks: true,
 };
 
 export interface Claim<T> {
@@ -95,6 +105,8 @@ export interface WebosCapabilityEntry {
   readonly hdr: readonly Claim<HdrFormat>[];
   readonly dolbyVisionProfiles: readonly Claim<number>[];
   readonly dolbyVisionContainers: readonly Claim<ContainerFormat>[];
+  /** `MediaCapabilities.canSwitchAudioTracks`; `true` only if the claim is kept. */
+  readonly canSwitchAudioTracks: Claim<boolean>;
 }
 
 // ---------------------------------------------------------------------------
@@ -277,6 +289,18 @@ const DV_CONTAINERS_MP4_TS: readonly Claim<ContainerFormat>[] = [
   { value: 'ts', evidence: ['jellyfin-web'] },
 ];
 
+/**
+ * Audio-track switching via `HTMLMediaElement.audioTracks`. Desktop Chromium
+ * keeps the API behind a flag; jellyfin-web relies on it being exposed by the
+ * webOS web engine. Not documented by LG.
+ */
+const AUDIO_TRACK_SWITCHING: Claim<boolean> = {
+  value: true,
+  evidence: ['jellyfin-web', 'assumption'],
+  toggle: 'canSwitchAudioTracks',
+  note: 'jellyfin-web assumes working HTMLMediaElement.audioTracks on webOS ≥ 4 and switches audio tracks of direct-played files in the player. Not in LG docs – verify with a multi-audio MKV/MP4.',
+};
+
 // ---------------------------------------------------------------------------
 // Table
 
@@ -299,6 +323,7 @@ const WEBOS_4: WebosCapabilityEntry = {
   hdr: HDR,
   dolbyVisionProfiles: DV_PROFILES,
   dolbyVisionContainers: DV_CONTAINERS_MP4_TS,
+  canSwitchAudioTracks: AUDIO_TRACK_SWITCHING,
 };
 
 /** webOS 5 (2020): AV1 added. (DTS removed from 2020 models; DTS is opt-in everywhere anyway.) */
@@ -402,6 +427,8 @@ export function resolveOverrides(
     passthrough: overrides.passthrough ?? DEFAULT_WEBOS_CAPABILITY_OVERRIDES.passthrough,
     dolbyVisionProfile8:
       overrides.dolbyVisionProfile8 ?? DEFAULT_WEBOS_CAPABILITY_OVERRIDES.dolbyVisionProfile8,
+    canSwitchAudioTracks:
+      overrides.canSwitchAudioTracks ?? DEFAULT_WEBOS_CAPABILITY_OVERRIDES.canSwitchAudioTracks,
   };
 }
 
@@ -444,7 +471,11 @@ function withoutHdr(codec: VideoCodecSupport, allowed: readonly HdrFormat[]): Vi
   return filtered.length ? { ...rest, hdr: filtered } : rest;
 }
 
-/** Turns a table entry into `MediaCapabilities`, applying runtime probes. */
+/**
+ * Turns a table entry into `MediaCapabilities`, applying runtime probes and
+ * overrides. The result satisfies the Dolby Vision invariants of
+ * {@link normalizeDolbyVision}.
+ */
 export function resolveWebosCapabilities(
   entry: WebosCapabilityEntry,
   options: ResolveOptions,
@@ -491,6 +522,7 @@ export function resolveWebosCapabilities(
     audioPassthrough: unique(keep(entry.audioPassthrough).map((claim) => claim.value)),
     hdr,
     audioMaxChannels,
+    canSwitchAudioTracks: keep([entry.canSwitchAudioTracks]).some((claim) => claim.value),
     ...(hdr.includes('dolbyVision')
       ? {
           dolbyVision: {
@@ -500,5 +532,5 @@ export function resolveWebosCapabilities(
         }
       : {}),
   };
-  return result;
+  return normalizeDolbyVision(result);
 }

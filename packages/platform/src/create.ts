@@ -17,7 +17,8 @@ export interface CreatePlatformOptions {
   readonly storagePrefix?: string;
   /**
    * webOS only: switches for unverifiable capability claims (DTS opt-in,
-   * AC3/EAC3 passthrough, DV profile 8), e.g. from the advanced settings.
+   * AC3/EAC3 passthrough, DV profile 8, audio-track switching), e.g. from the
+   * advanced settings.
    */
   readonly capabilityOverrides?: WebosCapabilityOverrides;
 }

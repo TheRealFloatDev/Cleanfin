@@ -213,6 +213,18 @@ describe('probeBrowserCapabilities', () => {
     expect(caps.hdr).toEqual([]);
   });
 
+  it('detects audio-track switching via HTMLVideoElement.prototype.audioTracks', () => {
+    const probe = fakeProbe([]);
+    expect(probeBrowserCapabilities(probe).canSwitchAudioTracks).toBe(false);
+    expect(
+      probeBrowserCapabilities(probe, { HTMLVideoElement: { prototype: {} } }).canSwitchAudioTracks,
+    ).toBe(false);
+    expect(
+      probeBrowserCapabilities(probe, { HTMLVideoElement: { prototype: { audioTracks: null } } })
+        .canSwitchAudioTracks,
+    ).toBe(true);
+  });
+
   it('adds HLS with MSE and HDR when the display reports high dynamic range', () => {
     const caps = probeBrowserCapabilities(
       {

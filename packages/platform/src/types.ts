@@ -68,7 +68,8 @@ export interface VideoCodecSupport {
   readonly maxBitDepth: 8 | 10 | 12;
   /**
    * Highest codec level, in Jellyfin's numbering: H.264 `level * 10` (5.1 → 51),
-   * HEVC `level * 30` (5.1 → 153), AV1 `seq_level_idx` (5.1 → 13). Absent = unknown.
+   * HEVC `level * 30` (5.1 → 153), AV1 `seq_level_idx` (5.1 → 13). Absent = unknown
+   * (the builder then estimates one from the resolution).
    */
   readonly maxLevel?: number;
   /** Dynamic-range formats this codec can carry on this device. Absent = SDR only. */
@@ -77,7 +78,10 @@ export interface VideoCodecSupport {
 
 /** Dolby Vision details; only present when `hdr` contains `'dolbyVision'`. */
 export interface DolbyVisionSupport {
-  /** Supported DV profiles, e.g. `[5, 8]` (profile 7 dual-layer is never listed). */
+  /**
+   * Supported DV profiles, e.g. `[5, 8]` (HEVC) or `[10]` (AV1). Profile 7
+   * (dual layer) is never listed.
+   */
   readonly profiles: readonly number[];
   /** Containers in which DV is decoded as DV (others fall back to the base layer). */
   readonly containers: readonly ContainerFormat[];
@@ -103,6 +107,11 @@ export interface MediaCapabilities {
   readonly dolbyVision?: DolbyVisionSupport;
   /** Per-codec channel limits for decoded audio, e.g. `{ flac: 2 }`. */
   readonly audioMaxChannels?: Readonly<Partial<Record<AudioCodec, number>>>;
+  /**
+   * Whether the player can switch between the audio tracks of a direct-played
+   * file (HTML5 `video.audioTracks`). Absent = unknown, treated as `false`.
+   */
+  readonly canSwitchAudioTracks?: boolean;
 }
 
 /** Foreground state of the app (TV: app switched away / relaunched; browser: tab hidden). */

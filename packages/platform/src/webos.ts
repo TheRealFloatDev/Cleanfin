@@ -62,8 +62,8 @@ export interface WebosPlatformOptions {
   readonly startupTimeoutMs?: number;
   /**
    * Switches for unverifiable capability claims (DTS opt-in, AC3/EAC3
-   * passthrough, DV profile 8). Capabilities are cached per adapter, so
-   * re-create the adapter after the user changes them.
+   * passthrough, DV profile 8, audio-track switching). Capabilities are cached
+   * per adapter, so re-create the adapter after the user changes them.
    */
   readonly capabilityOverrides?: WebosCapabilityOverrides;
   /** Injectable media probe (tests). */
