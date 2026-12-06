@@ -76,6 +76,25 @@ export interface Chapter {
   readonly imageTag?: string;
 }
 
+/**
+ * One trickplay resolution of a media source (Jellyfin 10.9+): thumbnails of
+ * `width`×`height` px, packed `tileWidth`×`tileHeight` per JPEG sprite.
+ */
+export interface TrickplayResolution {
+  readonly width: number;
+  readonly height: number;
+  /** Thumbnails per sprite row. */
+  readonly tileWidth: number;
+  /** Thumbnail rows per sprite. */
+  readonly tileHeight: number;
+  /** Total number of thumbnails. */
+  readonly thumbnailCount: number;
+  /** Time between two thumbnails, in seconds. */
+  readonly intervalSeconds: number;
+  /** Peak bandwidth in bit/s, if known. */
+  readonly bandwidth?: number;
+}
+
 export type MediaStreamType = 'video' | 'audio' | 'subtitle' | 'other';
 
 /** One stream of a media source. Fields apply depending on `type`. */
@@ -185,6 +204,11 @@ export interface MediaItem {
   readonly people: readonly Person[];
   readonly chapters: readonly Chapter[];
   readonly mediaSources: readonly MediaSource[];
+  /**
+   * Trickplay resolutions per media source id, sorted by width (only in
+   * details, i.e. `getItem`). Empty if the server has none.
+   */
+  readonly trickplay: Readonly<Record<string, readonly TrickplayResolution[]>>;
 }
 
 /** A top-level library / user view. */

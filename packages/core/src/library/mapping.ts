@@ -16,6 +16,7 @@ import type {
   MediaStream,
   MediaStreamType,
   Person,
+  TrickplayResolution,
   UserData,
 } from './types';
 
@@ -145,6 +146,39 @@ export function toPerson(dto: BaseItemPerson, serverId: string): Person {
   };
 }
 
+const positiveInt = (value: number | null | undefined): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
+
+/** Maps the `Trickplay` manifest (`{ [mediaSourceId]: { [width]: TrickplayInfoDto } }`). */
+export function toTrickplay(
+  dto: BaseItemDto['Trickplay'],
+): Record<string, readonly TrickplayResolution[]> {
+  const result: Record<string, TrickplayResolution[]> = {};
+  for (const [sourceId, byWidth] of Object.entries(dto ?? {})) {
+    const resolutions: TrickplayResolution[] = [];
+    for (const [key, info] of Object.entries(byWidth)) {
+      const width = positiveInt(info.Width) ?? positiveInt(Number(key));
+      const height = positiveInt(info.Height);
+      const tileWidth = positiveInt(info.TileWidth);
+      const tileHeight = positiveInt(info.TileHeight);
+      const thumbnailCount = positiveInt(info.ThumbnailCount);
+      const interval = positiveInt(info.Interval);
+      if (!width || !height || !tileWidth || !tileHeight || !thumbnailCount || !interval) continue;
+      resolutions.push({
+        width,
+        height,
+        tileWidth,
+        tileHeight,
+        thumbnailCount,
+        intervalSeconds: interval / 1000,
+        bandwidth: positiveInt(info.Bandwidth),
+      });
+    }
+    if (resolutions.length > 0) result[sourceId] = resolutions.sort((a, b) => a.width - b.width);
+  }
+  return result;
+}
+
 /** Maps a `BaseItemDto` to a {@link MediaItem} of `serverId`. */
 export function toMediaItem(dto: BaseItemDto, serverId: string): MediaItem {
   const providerIds: Record<string, string> = {};
@@ -191,6 +225,7 @@ export function toMediaItem(dto: BaseItemDto, serverId: string): MediaItem {
     people: (dto.People ?? []).map((p) => toPerson(p, serverId)),
     chapters: (dto.Chapters ?? []).map(toChapter),
     mediaSources: (dto.MediaSources ?? []).map(toMediaSource),
+    trickplay: toTrickplay(dto.Trickplay),
   };
 }
 

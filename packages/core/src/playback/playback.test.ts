@@ -135,14 +135,14 @@ describe('normalizePlaybackInfo', () => {
       deviceId: 'device-1',
       Tag: 'etag1',
       PlaySessionId: 'ps1',
-      api_key: 'tok',
+      ApiKey: 'tok',
     });
     expect(plan.audioStream).toMatchObject({ index: 2, codec: 'eac3' });
     expect(plan.subtitleStream).toMatchObject({ index: 3, language: 'ger' });
     expect(plan.externalSubtitles).toEqual([
       {
         index: 3,
-        url: 'http://srv:8096/Videos/m1/src1/Subtitles/3/0/Stream.vtt?api_key=tok',
+        url: 'http://srv:8096/Videos/m1/src1/Subtitles/3/0/Stream.vtt?ApiKey=tok',
         format: 'vtt',
         language: 'ger',
         title: undefined,
@@ -362,10 +362,10 @@ describe('normalizePlaybackInfo', () => {
         MediaSources: [source({ TranscodingUrl, TranscodingSubProtocol: 'hls' })],
       }).url;
     expect(urlFor('/videos/m1/master.m3u8?a=1')).toBe(
-      'http://srv:8096/jf/videos/m1/master.m3u8?a=1&api_key=tok',
+      'http://srv:8096/jf/videos/m1/master.m3u8?a=1&ApiKey=tok',
     );
     expect(urlFor('http://srv:8096/jf/videos/m1/master.m3u8')).toBe(
-      'http://srv:8096/jf/videos/m1/master.m3u8?api_key=tok',
+      'http://srv:8096/jf/videos/m1/master.m3u8?ApiKey=tok',
     );
     for (const foreign of [
       'http://srv:8096.evil.example/jf/videos/m1/master.m3u8',

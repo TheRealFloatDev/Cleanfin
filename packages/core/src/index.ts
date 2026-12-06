@@ -116,6 +116,7 @@ export type {
   Person,
   PersonType,
   SubtitleDelivery,
+  TrickplayResolution,
   UserData,
   VideoRangeType,
 } from './library/types';
@@ -140,7 +141,7 @@ export {
   type QueryOptions,
 } from './library/queries';
 export { setFavorite, setPlayed } from './library/user-data';
-export { toMediaItem, toLibrary } from './library/mapping';
+export { toMediaItem, toLibrary, toTrickplay } from './library/mapping';
 
 // Images
 export {
@@ -197,3 +198,101 @@ export {
   playbackStateFromPlan,
   type PlaybackState,
 } from './playback/reporting';
+export {
+  getMediaSegments,
+  toMediaSegments,
+  activeSegment,
+  createSkipOfferTracker,
+  type MediaSegment,
+  type MediaSegmentType,
+  type SkipOffer,
+  type SkipOfferPolicy,
+  type SkipOfferTracker,
+} from './playback/segments';
+export {
+  getTrickplayInfo,
+  selectTrickplayResolution,
+  trickplayFrame,
+  trickplayPreloadUrls,
+  trickplayThumbnailIndex,
+  trickplayTileUrl,
+  type TrickplayFrame,
+  type TrickplayInfo,
+} from './playback/trickplay';
+export {
+  getEpisodeAfter,
+  pickNextEpisode,
+  nextUpStartSeconds,
+  createNextUpCardTracker,
+  shouldAskStillWatching,
+  type NextEpisodeOptions,
+  type NextUpCardState,
+  type NextUpCardTracker,
+  type NextUpTiming,
+} from './playback/next-up';
+export { normalizeLanguage, sameLanguage } from './playback/languages';
+export {
+  selectAudioStream,
+  selectSubtitleStream,
+  selectDefaultTracks,
+  describeAudioTrack,
+  describeSubtitleTrack,
+  listAudioTracks,
+  listSubtitleTracks,
+  formatTrackLabel,
+  channelLabel,
+  isForcedStream,
+  isSdhStream,
+  type SubtitleMode,
+  type TrackLabelTexts,
+  type TrackOption,
+  type TrackPreferences,
+} from './playback/tracks';
+export {
+  parseWebVtt,
+  parseCueText,
+  parseTimestamp,
+  createCueIndex,
+  type CueIndex,
+  type CueSpan,
+  type SubtitleCue,
+  type WebVttParseResult,
+} from './playback/webvtt';
+
+// Player
+export {
+  createPlayerController,
+  resumePositionSeconds,
+  nextFallbackStage,
+  seekModeOf,
+  usesServerEncoding,
+} from './player/controller';
+export { createPlayerApi, type PlayerApi } from './player/api';
+export {
+  systemClock,
+  type PlayerClock,
+  type VideoBackend,
+  type VideoBackendEvent,
+  type VideoErrorCode,
+  type VideoSource,
+} from './player/backend';
+export {
+  scrubStep,
+  DEFAULT_SCRUB_STEPS,
+  type ScrubPolicy,
+  type ScrubState,
+} from './player/scrubber';
+export type {
+  FallbackStage,
+  NextUpOffer,
+  PlaybackAttempt,
+  PlayerController,
+  PlayerControllerDeps,
+  PlayerError,
+  PlayerErrorCode,
+  PlayerSettings,
+  PlayerSnapshot,
+  PlayerStatus,
+  StartOptions,
+  SubtitleState,
+} from './player/types';

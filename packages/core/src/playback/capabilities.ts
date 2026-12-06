@@ -26,7 +26,12 @@ export interface VideoCodecSupport {
   readonly hdr?: readonly HdrFormat[];
 }
 
-/** Dolby Vision details; only present when `hdr` contains `'dolbyVision'`. */
+/**
+ * Dolby Vision details; only present when `hdr` contains `'dolbyVision'`.
+ * An empty `profiles` or `containers` list is treated as "no Dolby Vision";
+ * `'hls'` in `containers` is ignored (the HLS segment container, `mp4`/`ts`,
+ * decides).
+ */
 export interface DolbyVisionSupport {
   /**
    * Supported DV profiles, e.g. `[5, 8]` (HEVC) or `[10]` (AV1). Profile 7

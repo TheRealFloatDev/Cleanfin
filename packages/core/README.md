@@ -1,7 +1,8 @@
 # @cleanfin/core
 
 UI-free client logic: Jellyfin API client, auth / Quick Connect, profile store,
-device-profile builder, playback decisions, progress reporting, settings model.
+device-profile builder, playback decisions, progress reporting, media segments,
+trickplay, next-up, track selection, WebVTT parsing and the player state machine.
 
 ## Rules
 
@@ -37,17 +38,18 @@ not flagged). Core links signals and timeouts by hand (`src/util/abort.ts`).
 
 ## Layout
 
-| Module          | Contents                                                                 |
-| --------------- | ------------------------------------------------------------------------ |
-| `src/api/`      | Generated Jellyfin DTO types (`generated/`) and internal aliases         |
-| `src/http/`     | `fetch` client, auth header, query strings, error classes                |
-| `src/server/`   | Address normalisation/candidates, version check, `connectToServer`       |
-| `src/auth/`     | Password login, public users, logout, Quick Connect                      |
-| `src/profiles/` | Persistent, subscribable profile store                                   |
-| `src/library/`  | Domain types, DTO mapping, library queries, favourite/played             |
-| `src/images/`   | Image URL builders with fallback chains, BlurHash access                 |
-| `src/playback/` | Capabilities → `DeviceProfile`, PlaybackInfo → `PlaybackPlan`, reporting |
-| `src/testing/`  | Test-only helpers (`fetch` mock, fixtures); not exported                 |
+| Module          | Contents                                                                                                                                     |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/api/`      | Generated Jellyfin DTO types (`generated/`) and internal aliases                                                                             |
+| `src/http/`     | `fetch` client, auth header, query strings, error classes                                                                                    |
+| `src/server/`   | Address normalisation/candidates, version check, `connectToServer`                                                                           |
+| `src/auth/`     | Password login, public users, logout, Quick Connect                                                                                          |
+| `src/profiles/` | Persistent, subscribable profile store                                                                                                       |
+| `src/library/`  | Domain types, DTO mapping, library queries, favourite/played                                                                                 |
+| `src/images/`   | Image URL builders with fallback chains, BlurHash access                                                                                     |
+| `src/playback/` | Capabilities → `DeviceProfile`, PlaybackInfo → `PlaybackPlan`, reporting, media segments, trickplay, next-up, track selection/labels, WebVTT |
+| `src/player/`   | `VideoBackend` contract, scrubbing model, `createPlayerController` (state machine)                                                           |
+| `src/testing/`  | Test-only helpers (`fetch` mock, fixtures, player fakes); not exported                                                                       |
 
 ## Generated API types
 
@@ -76,9 +78,12 @@ createApiClient({ address, accessToken?, device: DeviceInfo, client: ClientInfo,
                   onUnauthorized?: (e: UnauthorizedError) => void }): ApiClient
 //   ApiClient: { address, accessToken, device, client, withAccessToken(t), authorizationHeader(),
 //                url(path, query?, { withToken? }), get/post/delete<T>(path, { query?, body?, signal?, timeoutMs? }) }
+//   url(…, { withToken: true }) appends `ApiKey=<token>` (not the legacy `api_key`, which Jellyfin
+//   10.11+ rejects on authenticated endpoints unless legacy authorization is enabled).
 //   onUnauthorized: called once per client instance on the first 401 of a request made with a token
 //   (token revoked/expired → e.g. go back to the login); instances from withAccessToken() inherit it.
-createUserSession(profile, { device, client, fetch?, timeoutMs? }): UserSession  // { api, serverId, userId }
+createUserSession(profile, { device, client, fetch?, timeoutMs?, onUnauthorized? }): UserSession
+//   { api, serverId, userId }; onUnauthorized is passed to createApiClient
 
 getServerAddressCandidates(input: string): string[]
 //   '192.168.1.10' → ['http://192.168.1.10:8096', 'http://192.168.1.10', 'https://…:8920', 'https://…']
@@ -181,7 +186,9 @@ setPlayed(s, itemId, played): Promise<UserData>
 overview?, taglines, genres, studios, productionYear?, officialRating?, communityRating?,
 durationSeconds?, seriesId?, seriesName?, seasonId?, indexNumber?, parentIndexNumber?,
 childCount?, userData?, images: ItemImages, people: Person[], chapters: Chapter[],
-mediaSources: MediaSource[] }`
+mediaSources: MediaSource[], trickplay: { [mediaSourceId]: TrickplayResolution[] } }`
+  (`trickplay` only from `getItem`; `TrickplayResolution { width, height, tileWidth, tileHeight,
+thumbnailCount, intervalSeconds, bandwidth? }`, sorted by width)
 - `UserData { isFavorite, played, playCount, positionSeconds, playedPercentage?, unplayedItemCount? }`
 - `MediaSource { id, container?, bitrate?, durationSeconds?, supportsDirectPlay, …, streams }`
 - `MediaStream { index, type: 'video' | 'audio' | 'subtitle' | 'other', codec?, language?,
@@ -246,7 +253,9 @@ by the profile builder:
   per-codec HDR formats (absent = SDR only), intersected with the global `hdr`.
 - `dolbyVision: { profiles, containers }` – `DOVI` (profile 5) is only allowed
   with profile 5, `DOVIWith{HDR10,HLG,SDR,HDR10Plus}` (8.x) only with profile 8.
-  Without it, `'dolbyVision'` in `hdr` is ignored. HEVC with HDR10 also gets
+  Without it, `'dolbyVision'` in `hdr` is ignored. An empty `profiles` or
+  `containers` list counts as "no Dolby Vision"; `'hls'` in `containers` is
+  ignored (HLS is a protocol; its segment container `mp4`/`ts` decides). HEVC with HDR10 also gets
   `DOVIWithEL`, `DOVIWithELHDR10Plus` and `DOVIInvalid` (HDR10 base layer).
 - `audioMaxChannels` – per-codec limit, effective `min(audioMaxChannels[codec], maxAudioChannels)`.
 - `canSwitchAudioTracks` – see the option above.
@@ -266,9 +275,336 @@ re-encode, `undefined` unknown); `TranscodeReasons` only says why direct play
 failed. `getPlaybackInfo` sends `SubtitleStreamIndex=-1` unless a subtitle is
 chosen, so the server never picks (and burns in) a default subtitle;
 `burnInSubtitleIndexes` lists the subtitle streams that would be burned in if
-selected. The token is only appended to URLs on the server (same origin and
-path prefix). To switch to an audio/subtitle track that needs a different
+selected. The token (`ApiKey`) is only appended to URLs on the server (same
+origin and path prefix). To switch to an audio/subtitle track that needs a different
 delivery, call `getPlaybackInfo` again (and `stopTranscoding` for the old session).
+
+### Media segments (Jellyfin 10.10+)
+
+```ts
+getMediaSegments(s, itemId, { types?: MediaSegmentType[], signal? }): Promise<MediaSegment[]>
+//   GET /MediaSegments/{itemId}?includeSegmentTypes=…; sorted by start; invalid ones dropped
+//   MediaSegment { id, itemId, type: 'Intro' | 'Outro' | 'Recap' | 'Preview' | 'Commercial' | 'Unknown',
+//                  startSeconds, endSeconds }
+activeSegment(segments, positionSeconds): MediaSegment | undefined   // start ≤ t < end, last start wins
+createSkipOfferTracker(segments, { types? = Intro/Recap/Preview/Commercial/Outro,
+                                   minDurationSeconds? = 3, visibleSeconds? = 8,
+                                   minRemainingSeconds? = 2 }?): SkipOfferTracker
+//   update(position) → SkipOffer | undefined  { segment, targetSeconds (= end), shownAtSeconds, hideAtSeconds }
+//   offer, dismiss(): boolean, accept(): number | undefined (seek target), reset(segments)
+```
+
+Skip rules: the button appears when playback enters an eligible segment
+(wherever it enters), disappears after `visibleSeconds` of **playback** time
+or at the segment end, and is not offered again for a segment that was
+skipped, dismissed or timed out – until the position jumps back by more than
+1 s to before that segment's end (rewinding into it re-offers it). Segments
+shorter than `minDurationSeconds` and offers with less than
+`minRemainingSeconds` left are ignored. Feed only settled positions (the
+controller does not feed positions while a seek is in flight).
+
+### Trickplay (Jellyfin 10.9+)
+
+```ts
+getTrickplayInfo(api, item /* from getItem */, mediaSourceId?, targetWidth? = 320): TrickplayInfo | undefined
+//   TrickplayInfo = TrickplayResolution & { itemId, mediaSourceId, thumbnailsPerTile, tileCount,
+//                   urlPrefix, urlSuffix }   (plain data)
+//   Sprites: GET /Videos/{itemId}/Trickplay/{width}/{index}.jpg?mediaSourceId=…&ApiKey=… (needs the token)
+selectTrickplayResolution(resolutions, targetWidth)   // smallest ≥ target, else the widest
+trickplayFrame(info, positionSeconds): TrickplayFrame
+//   { url, tileIndex, thumbnailIndex, x, y, w, h, spriteWidth, spriteHeight }
+//   Show as a w×h box with background-image url, background-position -x -y,
+//   background-size spriteWidth×spriteHeight (the last sprite may have fewer rows).
+trickplayPreloadUrls(info, positionSeconds, radius? = 1): string[]  // current sprite first, then neighbours
+trickplayTileUrl(info, index); trickplayThumbnailIndex(info, positionSeconds)  // clamped
+```
+
+The manifest is `BaseItemDto.Trickplay = { [mediaSourceId]: { [width]: TrickplayInfoDto } }`
+(`Interval` in ms). Media source ids are matched with and without dashes.
+
+### Next up / autoplay
+
+```ts
+getEpisodeAfter(s, episode, { skipSpecials? = false, signal? }): Promise<MediaItem | undefined>
+//   GET /Shows/{seriesId}/Episodes?startItemId={id}&isMissing=false&limit=20 → pickNextEpisode
+pickNextEpisode(episodes /* server order, containing the current */, currentId, { skipSpecials? })
+//   crosses season boundaries; undefined after the last episode; specials (season 0) follow only
+//   where the server lists them inline ("display specials within seasons")
+nextUpStartSeconds(durationSeconds, segments, { secondsBeforeEnd? = 30, minOutroFraction? = 0.5 })
+//   start of the last Outro segment (ignored if it starts before 50 % of the duration),
+//   else duration - secondsBeforeEnd
+createNextUpCardTracker({ startSeconds, countdownSeconds? = 10, countdown: boolean }): NextUpCardTracker
+//   update(position) → { visible, remainingSeconds (undefined without countdown), due };
+//   countdown runs on playback time (pausing pauses it); dismiss() until the position goes back
+//   before startSeconds; setCountdown(enabled) restarts it
+shouldAskStillWatching(autoStartedInARow, limit)   // limit > 0 && count >= limit
+```
+
+### Tracks
+
+```ts
+type SubtitleMode = 'off' | 'always' | 'forcedOnly' | 'foreignAudio'
+TrackPreferences { audioLanguage?, subtitleLanguage?, subtitleMode, preferSdh? = false }
+selectAudioStream(source, prefs): MediaStream | undefined
+selectSubtitleStream(source, prefs, audioStream): MediaStream | undefined
+selectDefaultTracks(source, prefs): { audioStreamIndex: number | undefined, subtitleStreamIndex: number /* -1 = off */ }
+normalizeLanguage(code) /* de, de-DE, ger, deu → 'deu'; und → undefined */; sameLanguage(a, b)
+```
+
+- Audio: tracks in the preferred language (server default among them, then
+  default-flagged, then the first non-commentary one); otherwise the server's
+  `defaultAudioStreamIndex`, the default flag, the first non-commentary track.
+- `always`: preferred subtitle language (plain before SDH unless `preferSdh`,
+  then server default, then default flag; forced ones only if nothing else),
+  else the server's `defaultSubtitleStreamIndex`, else a default-flagged one;
+  without a language preference the first plain subtitle.
+- `forcedOnly`: forced subtitles (flag or "Forced" in the title) in the audio
+  language, then in the preferred subtitle language, then untagged forced ones.
+- `foreignAudio`: if the audio language is known and differs from the
+  preferred subtitle language (or, without one, the preferred audio language):
+  full subtitles in that language (forced as fallback); otherwise like `forcedOnly`.
+
+Labels (`TrackOption`): `listAudioTracks(source, { capabilities? })`,
+`listSubtitleTracks(source, { burnInSubtitleIndexes? })`,
+`describeAudioTrack`, `describeSubtitleTrack`:
+
+```ts
+TrackOption { index, type: 'audio' | 'subtitle', language? (ISO 639-2/T), title?, displayTitle? (server),
+              codec? ('Dolby Digital+', 'Dolby TrueHD', 'DTS-HD MA', 'AAC', 'SRT', 'PGS', …),
+              channels? ('Mono', 'Stereo', '5.1', '7.1', …), atmos, dtsX, isDefault, isForced, isSdh,
+              isExternal, isText, requiresTranscode, label }
+formatTrackLabel(track, { languageName?(code), unknownLanguage?, forced?, sdh?, atmos?, dtsX?,
+                          transcode?, burnIn? }?): string
+//   'Deutsch · Dolby Digital+ · 5.1 · Atmos' / 'English · PGS · Forced · Burn-in'
+```
+
+`requiresTranscode`: subtitles in `PlaybackPlan.burnInSubtitleIndexes`
+(burned in → video transcode); audio whose codec the capabilities neither
+decode nor pass through. `label` is an English fallback; pass translations and
+a language-name function to `formatTrackLabel` for the UI. Atmos is detected
+from `spatialFormat` or "Atmos" in profile/title; SDH from
+`isHearingImpaired` or SDH/CC in the title.
+
+### Subtitles (WebVTT)
+
+```ts
+parseWebVtt(text): { cues: SubtitleCue[] (sorted), skipped: number }
+//   SubtitleCue { id?, startSeconds, endSeconds, text ('\n' between lines),
+//                 spans: CueSpan[] { text, italic, bold, underline }, position: 'top' | 'bottom' }
+createCueIndex(cues): { cues, activeAt(seconds): readonly SubtitleCue[] }   // binary search
+parseCueText(raw): CueSpan[]; parseTimestamp('01:02:03.456'): number | undefined
+```
+
+Never throws: missing header, SRT-style `,` decimals and cue numbers, CRLF,
+BOM, `NOTE`/`STYLE`/`REGION` blocks, unclosed tags, broken blocks (skipped and
+counted) are tolerated. `<i>`, `<b>`, `<u>` become span flags; other tags
+(`<c>`, `<v>`, timestamps) and `{\an8}` leftovers are dropped; entities are
+decoded. Only the `line` setting is used: a percentage < 50 or a small
+non-negative line number → `top`, else `bottom`. `activeAt` returns the same
+empty array instance when nothing is active (cheap change detection).
+
+### Player
+
+```ts
+createPlayerController({
+  session: UserSession,
+  backend: VideoBackend,                      // the <video> adapter, see below
+  getCapabilities: () => MediaCapabilities | Promise<MediaCapabilities>,  // called per item
+  settings: PlayerSettings | (() => PlayerSettings),   // read at each use
+  clock?: PlayerClock,                        // { now, setTimeout, clearTimeout }; default global timers
+  api?: Partial<PlayerApi>,                   // override single server calls (tests, caching)
+  fetch?: FetchFn,                            // for subtitle files
+  log?: (message, detail?) => void,           // default console.warn
+}): PlayerController
+```
+
+`PlayerSettings`: `tracks: TrackPreferences`, `autoplayNextEpisode`,
+`maxStreamingBitrate?`, `deviceProfile?: DeviceProfileOptions` (e.g.
+`dolbyVisionMkvStrategy`), `stillWatchingAfterEpisodes? = 3` (0 = never),
+`nextUpCountdownSeconds? = 10`, `nextUp?: NextUpTiming`,
+`skip?: SkipOfferPolicy`, `resumeMinSeconds? = 10`, `resumeMaxFraction? = 0.9`,
+`startTimeoutMs? = 20000`, `progressIntervalMs? = 10000`,
+`scrub?: ScrubPolicy`, `trickplayWidth? = 320`, `skipSpecials? = false`.
+
+`PlayerController` is a `Subscribable<PlayerSnapshot>` (`get()`,
+`subscribe(listener)` without initial call; a new immutable snapshot on every
+change, including every position update). Commands – all safe in every state
+(no-ops where meaningless, never throw):
+
+| Command                                                                                                                | Effect                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `start(itemOrId, { startSeconds?, resume? = true, mediaSourceId?, audioStreamIndex?, subtitleStreamIndex?, paused? })` | Ends the current item (reports `stopped`), fetches details (`getItem`), picks start position and tracks, loads. Resolves when the stream is handed to the backend or failed; never rejects.                  |
+| `play()`, `pause()`, `togglePlay()`                                                                                    | Intent (`playWhenReady`). In `ended`, `play()` restarts the item from 0.                                                                                                                                     |
+| `seek(s)`, `seekBy(delta)`                                                                                             | Clamped to [0, duration]. Queued while loading. In `ended`, restarts the item at `s`.                                                                                                                        |
+| `setRate(r)`                                                                                                           | Kept across stream restarts.                                                                                                                                                                                 |
+| `scrubStep(±1)`, `scrubRelease()`, `scrubCommit()`, `scrubCancel()`                                                    | Remote scrubbing (below). `scrubCommit`/`scrubCancel` return whether a scrub was active (to consume OK/Back).                                                                                                |
+| `selectAudioTrack(index)`, `selectSubtitleTrack(index \| -1)`                                                          | Stream indexes as in `MediaStream.index`.                                                                                                                                                                    |
+| `skipSegment()`, `dismissSkip()`                                                                                       | Skip button. Skipping an outro that runs to the end with a next episode starts it.                                                                                                                           |
+| `playNext()`, `dismissNextUp()`, `confirmStillWatching()`                                                              | Next-up card / "still watching?".                                                                                                                                                                            |
+| `notifyUserActivity()`                                                                                                 | Counts as input for "still watching?" (all commands above do too).                                                                                                                                           |
+| `retry()`                                                                                                              | In `error`: restarts at the last position from the first fallback stage.                                                                                                                                     |
+| `suspend()`, `resume()`                                                                                                | App hidden / visible (platform visibility signal).                                                                                                                                                           |
+| `stop(): Promise<void>`                                                                                                | Ends everything; idempotent (same promise); resolves after the final reports. Terminal: the controller emits `status: 'stopped'` once and never changes again; create a new one for the next player session. |
+
+#### States
+
+```
+idle ─start→ loading ─loaded→ ready ─playing→ playing ⇄ paused
+                │                 (paused start: loading → paused)
+                │                 playing ─waiting→ buffering ─playing→ playing
+                │                 playing/paused ─seek→ seeking ─seeked / restarted stream plays→ playing/paused
+                │                 any stream error / start timeout → loading (next fallback stage, same position)
+                │                 track change needing a restart → loading → …
+                ├─ all stages fail / server refuses / request fails → error ─retry→ loading
+                │  playing ─ended→ ended ─(autoplay)→ loading (next episode)
+                │  any ─suspend→ suspended ─resume→ loading
+                └─ any ─stop→ stopped (terminal)
+```
+
+#### Snapshot (`PlayerSnapshot`)
+
+`status`, `item` (details once loaded), `plan` (method, `transcodeReasons`,
+`mediaSource` streams/codecs, `isVideoDirect`/`isAudioDirect` – for the stats
+overlay), `stage` (`'direct' | 'remux' | 'transcode'`), `attempts`
+(`{ stage, method, error?: { code, detail? } }[]`, one per stream load of the
+item), `seekMode` (`'native' | 'restart'`), `streamOffsetSeconds`,
+`positionSeconds` (item time; the target while seeking), `durationSeconds`,
+`bufferedSeconds`, `playWhenReady`, `rate`, `seekTargetSeconds`, `scrub`
+(`ScrubState { positionSeconds, originSeconds, direction, stepSeconds, … }` →
+show trickplay at `scrub.positionSeconds`), `audioTracks`/`subtitleTracks`
+(`TrackOption[]`, incl. burn-in/transcode marks), `audioStreamIndex`,
+`subtitle` (`{ index, status: 'off' | 'loading' | 'ready' | 'error' |
+'burnedIn' | 'pending' }`), `activeCues` (client-rendered `SubtitleCue[]` at
+the position), `segments`, `activeSegment`, `skipOffer` (hidden while the
+next-up card covers an outro), `nextUp` (`{ episode, visible,
+countdownSeconds }` – `countdownSeconds` only while the countdown runs),
+`stillWatchingPrompt`, `trickplay` (`TrickplayInfo` of the playing media
+source), `error` (`{ code: 'playbackFailed' | 'notPlayable' |
+'requestFailed', message, cause? }`). Chapters are in `item.chapters`.
+
+#### Flows
+
+- **Start**: `getItem` (+ capabilities) → start position: `startSeconds`, else
+  the resume position unless below `resumeMinSeconds` or beyond
+  `resumeMaxFraction` of the duration, else 0 → default tracks
+  (`selectDefaultTracks` on the media source, overridable) → segments and the
+  next episode are fetched in the background → `getPlaybackInfo` (subtitle
+  index only for subtitles that must be burned in; text subtitles are always
+  requested as `-1` and rendered by the client) → `backend.load`.
+- **Fallback chain**: a backend `error` (at start or later) or no playback
+  progress within `startTimeoutMs` after loading (only while it should play)
+  moves on: `direct` → `remux` (`enableDirectPlay: false`) → `transcode`
+  (no direct stream, no video/audio stream copy). A stage is skipped when the
+  server returns the same URL as the failed one, or when the plan already was
+  a full transcode. The position is kept. `attempts` shows every stage; only
+  when nothing is left: `status: 'error'`.
+- **Seek**: `seekMode: 'native'` (direct play, static files, HLS – Jellyfin's
+  HLS playlists span the whole item): `backend.seek(target - offset)`.
+  `restart` (progressive transcode): new `getPlaybackInfo` with the target as
+  `StartTimeTicks` (also appended to the URL), backend loaded at 0, and
+  **position = `streamOffsetSeconds` + backend time**.
+- **Scrubbing** (Left/Right): `scrubStep` moves only `scrub.positionSeconds`;
+  steps 10 s, 30 s after 1.5 s of holding, 60 s after 4 s, 120 s after 8 s
+  (key repeats within 600 ms form one hold; a direction change or pause
+  restarts it). `scrubRelease()` seeks after 800 ms unless another step comes;
+  `scrubCommit()` (OK) seeks now; `scrubCancel()` (Back) drops it.
+- **Audio change**: in the backend (`setAudioTrack`) when the plan is direct
+  play, `capabilities.canSwitchAudioTracks` and the backend agrees;
+  otherwise the stream restarts at the current position with
+  `AudioStreamIndex`.
+- **Subtitle change**: text subtitles (in `plan.externalSubtitles`) are
+  downloaded (WebVTT), parsed and shown via `activeCues` without a restart;
+  subtitles that must be burned in (PGS/VobSub/ASS) restart the stream with
+  the index; leaving a burned-in subtitle restarts without it.
+- **Track changes while a PlaybackInfo request is in flight** re-request with
+  the new tracks.
+- **Ended**: `stopped` is reported with the duration as position (the server
+  marks the item played). With a next episode, autoplay on and the card not
+  dismissed, the next episode starts through the same controller – unless
+  `stillWatchingAfterEpisodes` episodes in a row were started automatically
+  without user input: then `stillWatchingPrompt` is set (`confirmStillWatching()`
+  continues). The next-up card appears at `nextUpStartSeconds` with a
+  countdown of `nextUpCountdownSeconds` playback seconds (no countdown when
+  autoplay is off or the question is due); at zero the next episode starts.
+- **Suspend/resume**: `suspend()` reports `stopped` (position saved on the
+  server), stops the transcode and `backend.unload()`s; `resume()` restarts
+  the item at that position with the same tracks and play/pause intent.
+
+#### Reporting
+
+One reporting session per item: `reportPlaybackStart` at the first `playing`
+event; `reportPlaybackProgress` every `progressIntervalMs` while playing,
+paused or buffering, on pause/resume, after seeks, after track changes and
+after any stream restart (carrying the new `PlaySessionId` and method – no
+second `start`); `reportPlaybackStopped` when the item ends, on `stop()`,
+`suspend()`, when another item starts (incl. next episode) and on a final
+error (`failed: true`) – only if `start` was reported. The stop names the
+last _reported_ play session. `stopTranscoding(playSessionId)` is sent for
+every server-encoded stream (remux/transcode, not static files) that was
+handed to the backend, when it is replaced or the item ends. Reports are
+serialised in order on a queue; failures are logged, never thrown. Every
+asynchronous answer (item, PlaybackInfo, segments, next episode, subtitles) is
+checked against the current item/stream session and dropped when stale;
+in-flight requests are aborted via `AbortSignal` on stop/switch.
+
+#### `VideoBackend` (implemented by the app's `<video>` adapter)
+
+```ts
+interface VideoBackend {
+  load(source: VideoSource): void;
+  unload(): void;
+  play(): void;
+  pause(): void;
+  seek(seconds: number): void;          // backend timeline
+  setRate(rate: number): void;
+  setAudioTrack?(position: number): boolean;
+  readonly currentTime: number;          // backend timeline, seconds
+  readonly duration: number;             // NaN if unknown
+  subscribe(listener: (event: VideoBackendEvent) => void): () => void;
+  destroy(): void;
+}
+VideoSource { url, kind: 'file' | 'hls', mimeType?, startSeconds }
+```
+
+Commands are synchronous fire-and-forget; results arrive as events.
+
+- `load(source)`: replace the current source (stop it; **no event of the old
+  source may be emitted after `load()`/`unload()` returns** – guard listeners
+  with a load counter), start loading the new one **paused**. `kind: 'hls'`
+  → native HLS (webOS) or hls.js; `'file'` → `src`. `mimeType` is a hint
+  (`video/mp4`, `video/x-matroska`, `video/webm`, `video/mp2t`,
+  `application/x-mpegURL`). `startSeconds` is in the backend timeline: seek
+  there before playback starts (`loadedmetadata` → `currentTime`, or hls.js
+  `startPosition`) and emit `loaded` only once positioned. The controller
+  calls `play()` itself.
+- `unload()`: release decoder and network (remove `src`, `load()`), stay usable.
+- `play()`: start/resume; a rejected `video.play()` promise is reported as `paused`.
+- `pause()`, `seek(s)`, `setRate(r)`: as on `<video>`.
+- `setAudioTrack(position)`: optional; `position` is the 0-based index among
+  the source's embedded audio streams in stream order (= `video.audioTracks`
+  order). Enable that track, disable the others, return `true`; return `false`
+  when not possible (then the controller restarts the stream server-side).
+- `destroy()`: release everything for good (called by `stop()`), idempotent.
+
+Events (`VideoBackendEvent`), always emitted asynchronously, positions in the
+backend timeline (seconds):
+
+| Event                                                                                    | When                                                                                                                                                                    |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ type: 'loaded', durationSeconds }`                                                    | Once per `load()`: metadata known, positioned at `startSeconds`, first frame decodable (`canplay`). `durationSeconds` may be `NaN`/`Infinity` (progressive transcodes). |
+| `{ type: 'playing' }`                                                                    | Playback (again) advancing: after `play()`, after buffering (`playing`).                                                                                                |
+| `{ type: 'paused' }`                                                                     | Paused (`pause`), by `pause()` or the platform. Not at the end.                                                                                                         |
+| `{ type: 'waiting' }`                                                                    | Stalled for data while not paused (`waiting`/`stalled`).                                                                                                                |
+| `{ type: 'seeked', positionSeconds }`                                                    | A `seek()` completed (`seeked`); one per seek (the last wins).                                                                                                          |
+| `{ type: 'timeupdate', positionSeconds, bufferedSeconds }`                               | `timeupdate` (≥ every ~500 ms while playing, and after seeks). `bufferedSeconds` = end of the buffered range containing the position (= position if none).              |
+| `{ type: 'ended' }`                                                                      | End of media (`ended`).                                                                                                                                                 |
+| `{ type: 'error', code: 'network' \| 'decode' \| 'notSupported' \| 'unknown', detail? }` | Fatal for the current source (`MediaError` 2/3/4, fatal hls.js errors after its own recovery). The controller then loads the next fallback stage or gives up.           |
+
+`PlayerClock`/`systemClock`, `PlayerApi`/`createPlayerApi(session, { fetch? })`,
+`scrubStep(state, { direction, now, currentSeconds, durationSeconds?, policy? })`,
+`resumePositionSeconds(item, { minSeconds?, maxFraction? })`,
+`nextFallbackStage(stage, plan)`, `seekModeOf(plan)` and
+`usesServerEncoding(plan)` are exported for tests and custom UIs.
 
 ### Errors
 
