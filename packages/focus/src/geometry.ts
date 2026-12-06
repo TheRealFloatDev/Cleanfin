@@ -55,9 +55,14 @@ export function directionalScore(from: Rect, to: Rect, dir: Direction, strict = 
   return primary + ORTHO_GAP_WEIGHT * orthoGap + CENTER_WEIGHT * centerOffset;
 }
 
+/** `null` and empty rects (zero width or height: hidden, `display: none`) are no candidates. */
+export function isEmptyRect(rect: Rect | null | undefined): boolean {
+  return !rect || !(rect.right > rect.left) || !(rect.bottom > rect.top);
+}
+
 /**
- * Index of the best candidate in `rects` (entries may be `null` = skip), or
- * -1. Ties resolve to the earlier index, i.e. to tree order.
+ * Index of the best candidate in `rects` (entries may be `null` or empty =
+ * skip), or -1. Ties resolve to the earlier index, i.e. to tree order.
  */
 export function pickNearest(
   from: Rect,
@@ -70,7 +75,7 @@ export function pickNearest(
   let bestScore = Infinity;
   for (let i = 0; i < count; i++) {
     const rect = rects[i];
-    if (!rect) continue;
+    if (!rect || isEmptyRect(rect)) continue;
     const score = directionalScore(from, rect, dir, strict);
     if (score < bestScore) {
       bestScore = score;

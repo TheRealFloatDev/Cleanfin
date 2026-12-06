@@ -1,7 +1,10 @@
+import { DEV, devWarn } from './dev';
 import { pickNearest } from './geometry';
 import { createStore } from './store';
 import type {
   Direction,
+  FocusReason,
+  IndexRange,
   InputAction,
   InputMode,
   MediaAction,
@@ -28,13 +31,18 @@ export type NeighborOverride = NodeRef | null | undefined | (() => NodeRef | nul
 /**
  * Options shared by leaves and containers.
  *
- * Callbacks (`on…`, `getRect`, `neighbors`) are read from this very object at
- * the moment they are needed, so an object with getters works. Structural
- * fields (`disabled`, `index`, …) are copied at creation; change them with
- * `node.update()`.
+ * Callbacks (`on…`, `getRect`, `neighbors`, `visibleRange`) are read from this
+ * very object at the moment they are needed, so an object with getters works.
+ * Structural fields (`disabled`, `index`, …) are copied at creation; change
+ * them with `node.update()`.
  */
 export interface FocusNodeOptions {
-  /** Optional global id, e.g. for `neighbors` or `manager.focus('id')`. */
+  /**
+   * Optional global id, e.g. for `neighbors` or `manager.focus('id')`. Ids
+   * should be unique; with duplicates the most recently registered node wins
+   * (the previous one takes over again when it is removed). Development
+   * builds warn about duplicates.
+   */
   id?: string;
   disabled?: boolean;
   /**
@@ -44,24 +52,38 @@ export interface FocusNodeOptions {
    * bindings, creation order by default).
    */
   index?: number;
-  /** Viewport rect; only used for geometric decisions. */
+  /**
+   * Viewport rect; only used for geometric decisions (entering a row from
+   * above/below without memory, `free` containers). Return a *logical* rect
+   * (final layout position, without running transform animations or focus
+   * scale) where you can. `null` or an empty rect = not a candidate.
+   */
   getRect?: () => Rect | null;
   /** Per-direction overrides, checked when focus leaves this node in that direction. */
   neighbors?: Partial<Record<Direction, NeighborOverride>>;
   /** Leaf: became the focused node. Container: focus entered its subtree. */
-  onFocus?: () => void;
+  onFocus?: (reason: FocusReason) => void;
   /** Leaf: lost focus. Container: focus left its subtree. */
   onBlur?: () => void;
-  /** OK pressed (released) on this leaf, or the leaf was clicked. */
-  onSelect?: () => void;
-  /** OK held for the long-press threshold on this leaf. Suppresses `onSelect`. */
-  onLongSelect?: () => void;
   /**
-   * Called before navigation, from the focused leaf outwards. Return `true` to
-   * consume the movement (e.g. a scrub bar handling left/right itself).
+   * OK released on (or click of) the focused leaf. Bubbles: the focused leaf's
+   * handler runs if it has one, else the nearest ancestor's (up to the modal
+   * boundary) – so a row can handle `onSelect` for all its cards and read
+   * `target.index`. The first handler found handles it.
+   */
+  onSelect?: (target: FocusLeaf) => void;
+  /** OK held for the long-press threshold. Bubbles like `onSelect`; suppresses it. */
+  onLongSelect?: (target: FocusLeaf) => void;
+  /**
+   * Called before navigation, from the focused leaf outwards (up to the modal
+   * boundary). Return `true` to consume the movement (e.g. a scrub bar
+   * handling left/right itself).
    */
   onDirection?: (dir: Direction) => unknown;
-  /** Back pressed. Bubbles from the focused leaf outwards until a handler returns `true`. */
+  /**
+   * Back pressed. Bubbles from the focused leaf outwards (up to the modal
+   * boundary) until a handler returns `true`.
+   */
   onBack?: () => unknown;
 }
 
@@ -80,14 +102,32 @@ export interface FocusContainerOptions extends FocusNodeOptions {
    * Total number of children for a virtualized container. When set, children
    * are addressed by their `index` and may be absent (not mounted); moving to
    * an absent index calls `onRevealIndex` and focus follows as soon as the
-   * child with that index registers.
+   * child with that index registers. Focus belongs to the index, not to the
+   * node: re-indexing (recycling) the focused node does not move focus along.
    */
   count?: number;
   /** Virtualized containers: please mount the child at `index` (scroll it into view). */
   onRevealIndex?: (index: number) => void;
-  /** Focus moved to (or into) the child at `index`. Use it for scroll-into-view. */
-  onChildFocus?: (index: number, child: FocusNode) => void;
-  /** Mouse wheel over this container (or a descendant). Return `true` if handled. */
+  /**
+   * Virtualized containers: the currently visible indices. Used when focus
+   * enters the container without memory/preference (e.g. moving up into a
+   * list): it then lands on the first (or, entering from the end, the last)
+   * visible item instead of revealing index 0 / `count - 1`. Without it, the
+   * first (last) *mounted* child is used, else index 0.
+   */
+  visibleRange?: () => IndexRange | null | undefined;
+  /**
+   * Focus moved to (or into) the child at `index` (the explicit index in
+   * virtualized containers, else the position in order). Use it for
+   * scroll-into-view; skip scrolling for `reason === 'pointer'` and jump
+   * without animation for `'restore'`. Never called with a negative index.
+   */
+  onChildFocus?: (index: number, child: FocusNode, reason: FocusReason) => void;
+  /**
+   * Mouse wheel over this container (or a descendant). Return `true` if
+   * handled. Bubbles up to the modal boundary; wheel events over nodes outside
+   * an open modal are dropped.
+   */
   onWheel?: (input: WheelInput) => unknown;
 }
 
@@ -124,7 +164,7 @@ export interface FocusNode {
   /** The options object passed at creation (callbacks are read from it live). */
   readonly options: FocusNodeOptions;
   /** Focus this node (containers: enter them). Returns `false` if unreachable. */
-  focus(): boolean;
+  focus(reason?: FocusReason): boolean;
   update(patch: FocusNodeUpdate): void;
   /** Unregister this node and its subtree. */
   remove(): void;
@@ -145,7 +185,7 @@ export interface FocusContainer extends FocusNode {
   /** Child at a position (sorted order / virtual index), if registered. */
   childAt(position: number): FocusNode | undefined;
   /** Focus the child at `index`, revealing it first if it is not mounted. */
-  focusIndex(index: number): boolean;
+  focusIndex(index: number, reason?: FocusReason): boolean;
   /** The child order may have changed (e.g. DOM nodes moved); re-sort lazily. */
   invalidateOrder(): void;
   update(patch: FocusContainerUpdate): void;
@@ -174,6 +214,9 @@ export interface FocusManagerOptions {
 /** Return `true` if the action was handled (stops propagation down the stack). */
 export type MediaHandler = (action: MediaAction) => unknown;
 
+/** A click this soon (ms) after the OK key was released belongs to that key press. */
+export const SELECT_KEY_CLICK_GRACE_MS = 100;
+
 export interface FocusManager {
   /** The always-active root scope. */
   readonly root: FocusScope;
@@ -185,21 +228,38 @@ export interface FocusManager {
   createContainer(parent: FocusContainer | null, options?: FocusContainerOptions): FocusContainer;
   createScope(parent: FocusContainer | null, options?: FocusScopeOptions): FocusScope;
   getById(id: string): FocusNode | undefined;
+  /** Topmost active scope (the layer the user is in; `root` if none). */
+  activeScope(): FocusScope;
 
-  focus(target: NodeRef): boolean;
-  focusIndex(container: FocusContainer, index: number): boolean;
+  /** Default reason `'programmatic'`. */
+  focus(target: NodeRef, reason?: FocusReason): boolean;
+  focusIndex(container: FocusContainer, index: number, reason?: FocusReason): boolean;
   /** D-pad movement. Returns `true` if focus moved, a reveal was requested or a handler consumed it. */
   move(dir: Direction): boolean;
+  /** Runs `onSelect` of the focused leaf or its nearest ancestor that has one. */
   select(): boolean;
-  /** Returns `false` if the focused leaf has no `onLongSelect` (caller may then fall back to select). */
+  /** Like `select` for `onLongSelect`; `false` if no handler (caller may then fall back to select). */
   longSelect(): boolean;
   back(): boolean;
   media(action: MediaAction): boolean;
+  /**
+   * Offers wheel input to `target` (the node under the pointer, else the
+   * focused leaf) and its ancestors with `onWheel`, up to the modal boundary.
+   * Targets outside an open modal are ignored.
+   */
+  wheel(target: FocusNode | null, input: WheelInput): boolean;
   /** Routes any input action to `move`/`select`/`back`/`media`. */
   dispatch(action: InputAction): boolean;
   /** Global media-key handler stack; the most recently pushed runs first. */
   pushMediaHandler(handler: MediaHandler): () => void;
   setInputMode(mode: InputMode): void;
+  /**
+   * Input controllers report the OK key state here, so the pointer controller
+   * can ignore the `click` a Magic Remote sends for the same OK press.
+   */
+  setSelectKeyDown(down: boolean): void;
+  /** OK key is down, or was released less than `graceMs` (default 100) ago. */
+  isSelectKeyActive(graceMs?: number): boolean;
   setOrderComparator(compare: (a: FocusNode, b: FocusNode) => number): void;
   /** Runs deferred focus resolution (scope changes, removals) synchronously. */
   flush(): void;
@@ -228,7 +288,10 @@ abstract class NodeImpl implements FocusNode {
   alive = true;
   /** Leaf: focused. Container: on the focus path. */
   inPath = false;
-  /** Position in parent's sorted `children` (non-virtual parents). */
+  /**
+   * Index in the parent's `children` array. Always valid as an array index;
+   * equals the sorted position while the parent is not `orderDirty`.
+   */
   pos = -1;
   /** Scratch mark for path computations. */
   mark = 0;
@@ -247,8 +310,8 @@ abstract class NodeImpl implements FocusNode {
     return this.inPath && this.alive;
   }
 
-  focus(): boolean {
-    return this.manager.focus(this);
+  focus(reason?: FocusReason): boolean {
+    return this.manager.focus(this, reason);
   }
 
   update(patch: FocusNodeUpdate): void {
@@ -319,8 +382,8 @@ class ContainerImpl extends NodeImpl implements FocusScope {
     return this.children[position];
   }
 
-  focusIndex(index: number): boolean {
-    return this.manager.focusIndex(this, index);
+  focusIndex(index: number, reason?: FocusReason): boolean {
+    return this.manager.focusIndex(this, index, reason);
   }
 
   invalidateOrder(): void {
@@ -354,6 +417,10 @@ function isDirection(action: InputAction): action is Direction {
   return action === 'up' || action === 'down' || action === 'left' || action === 'right';
 }
 
+function clampIndex(index: number, size: number): number {
+  return Math.max(0, Math.min(Math.floor(index), size - 1));
+}
+
 const defaultSchedule = (callback: () => void): void => {
   queueMicrotask(callback);
 };
@@ -368,17 +435,29 @@ class ManagerImpl implements FocusManager {
   private compareOrder: (a: FocusNode, b: FocusNode) => number;
   private readonly schedule: (callback: () => void) => void;
   private readonly ids = new Map<string, NodeImpl>();
+  /** Earlier holders of duplicated ids (rare; only populated on duplicates). */
+  private readonly shadowedIds = new Map<string, NodeImpl[]>();
   private readonly stack: ContainerImpl[] = [];
   private readonly mediaHandlers: MediaHandler[] = [];
 
   private focusedLeaf: LeafImpl | null = null;
   private gen = 0;
 
+  // Cached effective scope stack (scopes whose ancestor scopes are all active).
+  private scopesValid = false;
+  private cachedTop: ContainerImpl;
+  private cachedModal: ContainerImpl;
+
   // Pending virtual reveal: focus goes to `pendContainer[pendIndex]` once registered.
+  // Hard (user navigation, `focusIndex`): further moves continue from the
+  // pending index. Soft (focus repair / recycling): remembered only; any user
+  // navigation discards it.
   private pendContainer: ContainerImpl | null = null;
   private pendIndex = -1;
   private pendDir: Direction | null = null;
   private pendRect: Rect | null = null;
+  private pendSoft = false;
+  private pendReason: FocusReason = 'navigation';
   // Container that should receive focus as soon as it has focusable content.
   private pendEnter: ContainerImpl | null = null;
 
@@ -393,6 +472,15 @@ class ManagerImpl implements FocusManager {
   private readonly runFlush = (): void => {
     if (this.flushQueued) this.flush();
   };
+
+  /** Reason used for reveals/commits of the running command. */
+  private reason: FocusReason = 'restore';
+  /** Focus repair: only mounted children qualify, nothing is revealed. */
+  private mountedOnly = false;
+
+  // OK key state shared between the input and pointer controllers.
+  private selectKeyDown = false;
+  private selectKeyReleasedAt = -Infinity;
 
   // Lazily measured origin rect for the current navigation.
   private originLeaf: LeafImpl | null = null;
@@ -413,6 +501,8 @@ class ManagerImpl implements FocusManager {
     );
     this.root.active = true;
     this.stack.push(this.root);
+    this.cachedTop = this.root;
+    this.cachedModal = this.root;
   }
 
   // ---- registration -------------------------------------------------------
@@ -446,6 +536,10 @@ class ManagerImpl implements FocusManager {
     return this.ids.get(id);
   }
 
+  activeScope(): FocusScope {
+    return this.topScope();
+  }
+
   private parentOf(parent: FocusContainer | null): ContainerImpl {
     const p = containerImpl(parent ?? this.root);
     if (!p.alive) throw new Error('@cleanfin/focus: parent node has been removed');
@@ -453,11 +547,47 @@ class ManagerImpl implements FocusManager {
   }
 
   private attach(node: NodeImpl, parent: ContainerImpl): void {
-    if (node.id !== undefined) this.ids.set(node.id, node);
+    if (node.id !== undefined) this.registerId(node.id, node);
+    node.pos = parent.children.length;
     parent.children.push(node);
     parent.orderDirty = true;
-    if (parent.byIndex && node.index !== undefined) parent.byIndex.set(node.index, node);
+    if (parent.byIndex) {
+      if (node.index !== undefined) parent.byIndex.set(node.index, node);
+      else if (DEV && !(node instanceof ContainerImpl && node.isScope)) {
+        devWarn(
+          `a child of a virtualized container (count = ${parent.count ?? 0}) has no \`index\`; it is unreachable by navigation.`,
+        );
+      }
+    }
     this.onRegistered(node);
+  }
+
+  private registerId(id: string, node: NodeImpl): void {
+    const previous = this.ids.get(id);
+    if (previous) {
+      if (DEV) {
+        devWarn(
+          `duplicate id "${id}": the most recently registered node wins until it is removed.`,
+        );
+      }
+      let list = this.shadowedIds.get(id);
+      if (!list) this.shadowedIds.set(id, (list = []));
+      list.push(previous);
+    }
+    this.ids.set(id, node);
+  }
+
+  private unregisterId(id: string, node: NodeImpl): void {
+    const list = this.shadowedIds.get(id);
+    if (this.ids.get(id) === node) {
+      const next = list?.pop();
+      if (next) this.ids.set(id, next);
+      else this.ids.delete(id);
+    } else if (list) {
+      const at = list.indexOf(node);
+      if (at >= 0) list.splice(at, 1);
+    }
+    if (list?.length === 0) this.shadowedIds.delete(id);
   }
 
   private onRegistered(node: NodeImpl): void {
@@ -468,13 +598,11 @@ class ManagerImpl implements FocusManager {
       node.index === this.pendIndex &&
       parent.byIndex?.get(this.pendIndex) === node
     ) {
-      const dir = this.pendDir;
       this.pendContainer = null;
       if (node instanceof LeafImpl) {
-        if (this.canFocus(node) && this.reachable(node)) this.commit(node);
+        if (this.canFocus(node) && this.reachable(node)) this.commit(node, this.pendReason);
       } else {
         this.pendEnter = containerImpl(node);
-        this.pendDir = dir;
         this.queueFlush();
       }
       return;
@@ -490,14 +618,24 @@ class ManagerImpl implements FocusManager {
     if (!node.alive) return;
     const parent = node.parent;
     if ('index' in patch && patch.index !== node.index) {
-      if (parent?.byIndex && node.index !== undefined && parent.byIndex.get(node.index) === node) {
-        parent.byIndex.delete(node.index);
+      const oldIndex = node.index;
+      const virtual = parent?.byIndex ?? null;
+      if (virtual && oldIndex !== undefined && virtual.get(oldIndex) === node) {
+        virtual.delete(oldIndex);
       }
       node.index = patch.index;
       if (parent) {
         parent.orderDirty = true;
-        if (parent.byIndex && node.index !== undefined) parent.byIndex.set(node.index, node);
-        if (parent.activeChild === node && node.index !== undefined) parent.lastIndex = node.index;
+        if (virtual && node.index !== undefined) virtual.set(node.index, node);
+        if (virtual && oldIndex !== undefined) {
+          // Focus (and memory) belong to the index, not to the recycled node.
+          if (parent.lastChild === node) parent.lastChild = null;
+          if (node.inPath) {
+            parent.activeChild = null;
+            this.markLost(parent, oldIndex, true);
+            this.softReveal(parent, oldIndex, false);
+          }
+        }
       }
       this.onRegistered(node);
     }
@@ -506,7 +644,10 @@ class ManagerImpl implements FocusManager {
       if (patch.columns !== undefined) node.columns = Math.max(1, patch.columns);
       if (patch.rememberLast !== undefined) node.rememberLast = patch.rememberLast;
       if ('preferredChild' in patch) node.preferred = patch.preferredChild ?? null;
-      if (patch.trap !== undefined) node.trap = patch.trap;
+      if (patch.trap !== undefined && patch.trap !== node.trap) {
+        node.trap = patch.trap;
+        this.scopesValid = false;
+      }
       if ('count' in patch && patch.count !== node.count) {
         node.count = patch.count;
         if (node.count === undefined) {
@@ -539,32 +680,55 @@ class ManagerImpl implements FocusManager {
   removeNode(node: NodeImpl): void {
     if (!node.alive) return;
     if (node instanceof ContainerImpl) {
+      // Deactivate first: scopes returning into this one are re-pointed
+      // before its leaves are forgotten.
+      if (node.isScope && node.active) this.setScopeActive(node, false);
       const children = node.children.slice();
       for (const child of children) this.removeNode(child);
-      if (node.isScope && node.active) this.setScopeActive(node, false);
     }
     const parent = node.parent;
     const hadFocus = node.inPath;
-    let position = -1;
+    // Only the focused path needs its position (to find the replacement).
+    const position = hadFocus && parent ? this.positionOf(node) : -1;
     if (parent) {
-      position = this.positionOf(node);
+      // Removing from a sorted list keeps it sorted: only shift positions.
       const list = parent.children;
       const at = list[node.pos] === node ? node.pos : list.indexOf(node);
-      if (at >= 0) list.splice(at, 1);
-      parent.orderDirty = true;
+      if (at >= 0) {
+        list.splice(at, 1);
+        for (let i = at; i < list.length; i++) {
+          const next = list[i];
+          if (next) next.pos = i;
+        }
+      }
       if (parent.byIndex && node.index !== undefined && parent.byIndex.get(node.index) === node) {
         parent.byIndex.delete(node.index);
       }
       if (parent.lastChild === node) parent.lastChild = null;
+      if (parent.activeChild === node) parent.activeChild = null;
     }
     node.alive = false;
-    if (node.id !== undefined && this.ids.get(node.id) === node) this.ids.delete(node.id);
+    if (node.id !== undefined) this.unregisterId(node.id, node);
+    if (node instanceof LeafImpl) this.forgetLeaf(node);
     if (this.pendEnter === node) this.pendEnter = null;
     if (this.pendContainer === node) this.pendContainer = null;
-    if (hadFocus && parent) this.markLost(parent, position, true);
+    if (hadFocus && parent) {
+      this.markLost(parent, position, true);
+      if (parent.byIndex && node.index !== undefined) this.softReveal(parent, node.index, false);
+    }
   }
 
-  /** Records where focus was lost; resolved in `flush` if focus is still invalid then. */
+  /** Drops references to a removed leaf from scope memories (no retention of dead nodes). */
+  private forgetLeaf(leaf: LeafImpl): void {
+    for (let c = leaf.parent; c; c = c.parent) {
+      if (c.lastLeaf === leaf) c.lastLeaf = null;
+    }
+    for (const scope of this.stack) {
+      if (scope.returnFocus === leaf) scope.returnFocus = null;
+    }
+  }
+
+  /** Records where focus was lost; resolved in `flush`. */
   private markLost(parent: ContainerImpl, position: number, removed: boolean): void {
     this.lostParent = parent;
     this.lostPos = position;
@@ -576,6 +740,7 @@ class ManagerImpl implements FocusManager {
 
   setScopeActive(scope: ContainerImpl, active: boolean): void {
     if (!scope.isScope || scope === this.root || scope.active === active) return;
+    this.scopesValid = false;
     if (active) {
       if (!scope.alive) return;
       scope.active = true;
@@ -593,26 +758,97 @@ class ManagerImpl implements FocusManager {
       this.intentScope = null;
       if (this.intent === INTENT_ENTER) this.intent = INTENT_NONE;
     }
+    // Scopes opened from inside this one (siblings closed out of order) now
+    // return to where this scope would have returned.
+    const fallback = scope.returnFocus;
+    for (const other of this.stack) {
+      if (other.returnFocus && this.isInside(other.returnFocus, scope)) {
+        other.returnFocus = fallback;
+      }
+    }
+    if (this.restoreTarget && this.isInside(this.restoreTarget, scope)) {
+      this.restoreTarget = fallback;
+    }
     const leaf = this.focusedLeaf;
     if (leaf !== null && this.isInside(leaf, scope) && this.intent !== INTENT_ENTER) {
       this.intent = INTENT_RESTORE;
-      this.restoreTarget = scope.returnFocus;
+      this.restoreTarget = fallback;
       this.queueFlush();
     }
     scope.returnFocus = null;
   }
 
-  private topScope(): ContainerImpl {
-    return this.stack[this.stack.length - 1] ?? this.root;
+  /** A scope counts only if it and all its ancestor scopes are active. */
+  private effective(scope: ContainerImpl): boolean {
+    for (let n: ContainerImpl | null = scope; n; n = n.parent) {
+      if (!n.alive || (n.isScope && !n.active)) return false;
+    }
+    return true;
   }
 
-  /** Topmost active trapping scope: nothing outside it can receive focus. */
-  private modalRoot(): ContainerImpl {
-    for (let i = this.stack.length - 1; i > 0; i--) {
+  private refreshScopes(): void {
+    this.scopesValid = true;
+    let top: ContainerImpl | null = null;
+    let modal: ContainerImpl | null = null;
+    for (let i = this.stack.length - 1; i > 0 && modal === null; i--) {
       const scope = this.stack[i];
-      if (scope?.trap) return scope;
+      if (!scope || !this.effective(scope)) continue;
+      top ??= scope;
+      if (scope.trap) modal = scope;
     }
-    return this.root;
+    this.cachedTop = top ?? this.root;
+    this.cachedModal = modal ?? this.root;
+  }
+
+  private topScope(): ContainerImpl {
+    if (!this.scopesValid) this.refreshScopes();
+    return this.cachedTop;
+  }
+
+  /** Topmost effective trapping scope: nothing outside it can receive focus. */
+  private modalRoot(): ContainerImpl {
+    if (!this.scopesValid) this.refreshScopes();
+    return this.cachedModal;
+  }
+
+  // ---- pending reveals ----------------------------------------------------
+
+  private setPending(
+    c: ContainerImpl,
+    index: number,
+    dir: Direction | null,
+    soft: boolean,
+    reason: FocusReason,
+  ): void {
+    this.pendContainer = c;
+    this.pendIndex = index;
+    this.pendDir = dir;
+    this.pendRect = dir !== null ? this.getOriginRect() : null;
+    this.pendSoft = soft;
+    this.pendReason = reason;
+    this.pendEnter = null;
+  }
+
+  private clearPending(): void {
+    this.pendContainer = null;
+    this.pendEnter = null;
+  }
+
+  private hasHardPending(): boolean {
+    return (this.pendContainer !== null || this.pendEnter !== null) && !this.pendSoft;
+  }
+
+  /**
+   * Remember that focus belongs at `c[index]` (it was lost there) without
+   * moving anything: when that index registers again, focus returns – unless
+   * the user navigated in the meantime. A hard pending reveal takes priority.
+   */
+  private softReveal(c: ContainerImpl, index: number, reveal: boolean): void {
+    if (this.hasHardPending()) return;
+    if (!(this.pendContainer === c && this.pendIndex === index && this.pendSoft)) {
+      this.setPending(c, index, null, true, 'restore');
+    }
+    if (reveal) c.options.onRevealIndex?.(index);
   }
 
   // ---- deferred resolution ------------------------------------------------
@@ -625,68 +861,72 @@ class ManagerImpl implements FocusManager {
 
   flush(): void {
     this.flushQueued = false;
+    const savedReason = this.reason;
 
     if (this.pendEnter) {
       const target = this.pendEnter;
       if (!target.alive || !this.reachable(target)) {
         this.pendEnter = null;
       } else {
+        this.reason = this.pendReason;
         this.setOrigin(null, this.pendRect);
         const result = this.enter(target, this.pendDir);
-        if (result instanceof LeafImpl) this.commit(result);
+        if (result instanceof LeafImpl) {
+          this.clearPending();
+          this.commit(result, this.pendReason);
+        }
         // null: nothing focusable inside yet – keep waiting for registrations.
       }
     }
 
+    this.reason = 'restore';
     const intent = this.intent;
     this.intent = INTENT_NONE;
     if (intent === INTENT_ENTER) {
       const scope = this.intentScope;
       this.intentScope = null;
-      if (scope?.active && scope.alive && this.reachable(scope) && !this.resolveEnterScope(scope)) {
-        // Nothing focusable yet: retry on the next registration.
-        this.intent = INTENT_ENTER;
-        this.intentScope = scope;
+      if (scope?.active && scope.alive && this.reachable(scope)) {
+        const result = this.enterScope(scope);
+        if (result === null || result === PENDING) {
+          // Nothing focusable (mounted) yet: retry on the next registration.
+          // Repairs below do not cancel this; only user navigation does.
+          this.intent = INTENT_ENTER;
+          this.intentScope = scope;
+        }
       }
     } else if (intent === INTENT_RESTORE) {
       const target = this.restoreTarget;
       this.restoreTarget = null;
       if (target && this.canFocus(target) && this.reachable(target)) {
-        this.commit(target);
+        this.clearPending();
+        this.commit(target, 'restore');
       } else {
-        this.resolveEnterScope(this.topScope());
+        this.enterScope(this.topScope());
       }
     }
 
-    // Focus must never be lost: repair an invalid focused leaf. A pending
-    // virtual reveal survives the repair and still takes focus when it mounts.
+    // Focus must never be lost: repair an invalid focused leaf with a
+    // *mounted* replacement right away. A pending virtual reveal survives the
+    // repair and still takes focus when it mounts.
     const leaf = this.focusedLeaf;
-    const awaitingScope = this.intent === INTENT_ENTER;
-    if (leaf === null || !this.canFocus(leaf) || (!awaitingScope && !this.reachable(leaf))) {
-      const pendContainer = this.pendContainer;
-      const pendIndex = this.pendIndex;
-      const pendDir = this.pendDir;
-      const pendRect = this.pendRect;
-      const pendEnter = this.pendEnter;
+    const invalid = leaf === null || !this.canFocus(leaf) || !this.reachable(leaf);
+    if (invalid || this.lostParent !== null) {
+      this.mountedOnly = true;
       const lost = this.lostParent;
-      if (lost) {
-        this.resolveLost(lost, this.lostPos, this.lostRemoved);
-      } else if (
-        !this.resolveEnterScope(this.topScope()) &&
-        !this.resolveEnterScope(this.modalRoot())
-      ) {
-        this.clearFocus();
+      let ok = lost !== null && this.resolveLost(lost, this.lostPos, this.lostRemoved);
+      if (!ok && invalid) {
+        ok =
+          this.enterScope(this.topScope()) instanceof LeafImpl ||
+          this.enterScope(this.modalRoot()) instanceof LeafImpl;
       }
-      if (pendContainer?.alive) {
-        this.pendContainer = pendContainer;
-        this.pendIndex = pendIndex;
-        this.pendDir = pendDir;
-        this.pendRect = pendRect;
-      } else if (pendEnter?.alive) {
-        this.pendEnter = pendEnter;
+      this.mountedOnly = false;
+      // Keep a live (but unreachable) leaf while a scope waits for content.
+      if (!ok && invalid && !(leaf?.alive === true && this.intent === INTENT_ENTER)) {
+        this.clearFocus();
       }
     }
     this.lostParent = null;
+    this.reason = savedReason;
   }
 
   private clearFocus(): void {
@@ -694,26 +934,32 @@ class ManagerImpl implements FocusManager {
       if (!n.inPath) continue;
       n.inPath = false;
       if (n.alive) n.options.onBlur?.();
+      if (n instanceof ContainerImpl) n.activeChild = null;
     }
     this.focusedLeaf = null;
     this.focusedStore.set(null);
   }
 
-  /** Focus the scope's last leaf, else enter it. Returns false if nothing focusable. */
-  private resolveEnterScope(scope: ContainerImpl): boolean {
+  /** Focus the scope's last leaf, else enter it (committing a found leaf). */
+  private enterScope(scope: ContainerImpl): EnterResult {
     const last = scope.lastLeaf;
     if (last && this.canFocus(last) && this.reachable(last)) {
-      this.commit(last);
-      return true;
+      if (!this.mountedOnly) this.clearPending();
+      this.commit(last, 'restore');
+      return last;
     }
-    if (!this.reachable(scope)) return false;
+    if (!this.reachable(scope)) return null;
     this.setOrigin(null, null);
     const result = this.enter(scope, null);
-    if (result instanceof LeafImpl) this.commit(result);
-    return result !== null;
+    if (result instanceof LeafImpl) {
+      if (!this.mountedOnly) this.clearPending();
+      this.commit(result, 'restore');
+    }
+    return result;
   }
 
-  private resolveLost(start: ContainerImpl, startPos: number, startRemoved: boolean): void {
+  /** Repair after the focused node was lost: nearest mounted sibling, else up the tree. */
+  private resolveLost(start: ContainerImpl, startPos: number, startRemoved: boolean): boolean {
     let parent: ContainerImpl | null = start;
     let position = startPos;
     let removed = startRemoved;
@@ -723,27 +969,24 @@ class ManagerImpl implements FocusManager {
       if (parent.alive && this.reachable(parent)) {
         const result = this.nearestSibling(parent, position, removed);
         if (result instanceof LeafImpl) {
-          this.commit(result);
-          return;
+          this.commit(result, 'restore');
+          return true;
         }
-        if (result === PENDING) return;
       }
       if (parent === boundary || parent.trap) break;
       position = this.positionOf(parent);
       removed = false;
       parent = parent.parent;
     }
-    if (!this.resolveEnterScope(this.topScope()) && !this.resolveEnterScope(boundary)) {
-      this.clearFocus();
-    }
+    return false;
   }
 
-  /** Next focusable child at/after the anchor, else before it. */
+  /** Next focusable (mounted) child at/after the anchor, else before it. */
   private nearestSibling(parent: ContainerImpl, position: number, removed: boolean): EnterResult {
     const forwardStart = removed ? position : position + 1;
+    this.ensureSorted(parent);
+    const list = parent.children;
     if (parent.byIndex) {
-      const list = parent.children;
-      if (parent.orderDirty) this.ensureSorted(parent);
       for (const child of list) {
         if (child.index !== undefined && child.index >= forwardStart) {
           const r = this.enter(child, null);
@@ -757,14 +1000,12 @@ class ManagerImpl implements FocusManager {
           if (r) return r;
         }
       }
+      // Nothing mounted (e.g. the items are being refetched): ask for the
+      // index and go up meanwhile; focus comes back when it mounts.
       const count = parent.count ?? 0;
-      if (count > 0) {
-        return this.requestIndex(parent, Math.max(0, Math.min(position, count - 1)), null);
-      }
+      if (count > 0 && position >= 0) this.softReveal(parent, clampIndex(position, count), true);
       return null;
     }
-    this.ensureSorted(parent);
-    const list = parent.children;
     for (let i = Math.max(0, forwardStart); i < list.length; i++) {
       const child = list[i];
       const r = child ? this.enter(child, null) : null;
@@ -796,6 +1037,7 @@ class ManagerImpl implements FocusManager {
     });
   }
 
+  /** Position in the parent (virtual: the index, may be -1 if none). */
   private positionOf(node: NodeImpl): number {
     const parent = node.parent;
     if (!parent) return 0;
@@ -810,7 +1052,7 @@ class ManagerImpl implements FocusManager {
     if (node instanceof LeafImpl) return true;
     const c = containerImpl(node);
     if (c.isScope && !c.active) return false;
-    if (c.byIndex) return (c.count ?? 0) > 0;
+    if (c.byIndex && !this.mountedOnly) return (c.count ?? 0) > 0;
     for (const child of c.children) if (this.canFocus(child)) return true;
     return false;
   }
@@ -905,23 +1147,34 @@ class ManagerImpl implements FocusManager {
     const size = c.size;
     if (c.byIndex) {
       if (size === 0) return null;
-      return this.enterPosition(c, fromEnd ? size - 1 : 0, dir);
+      // Never jump to `count - 1` (or 0) far away: the visible items first.
+      const range = c.options.visibleRange?.();
+      if (range) {
+        const r = this.enterPosition(c, clampIndex(fromEnd ? range.last : range.first, size), dir);
+        if (r) return r;
+      }
     }
     this.ensureSorted(c);
     const list = c.children;
     if (fromEnd) {
       for (let i = list.length - 1; i >= 0; i--) {
         const child = list[i];
-        const r = child ? this.enter(child, dir) : null;
+        const r = child && this.inRange(c, child) ? this.enter(child, dir) : null;
         if (r) return r;
       }
     } else {
       for (const child of list) {
-        const r = this.enter(child, dir);
+        const r = this.inRange(c, child) ? this.enter(child, dir) : null;
         if (r) return r;
       }
     }
-    return null;
+    return c.byIndex ? this.enterPosition(c, 0, dir) : null;
+  }
+
+  /** Children of virtual containers count only with an index in range. */
+  private inRange(c: ContainerImpl, child: NodeImpl): boolean {
+    if (!c.byIndex) return true;
+    return child.index !== undefined && child.index >= 0 && child.index < c.size;
   }
 
   /** Whether entering `c` in `dir` should pick a child geometrically. */
@@ -944,11 +1197,9 @@ class ManagerImpl implements FocusManager {
   }
 
   private requestIndex(c: ContainerImpl, index: number, dir: Direction | null): EnterResult {
-    this.pendContainer = c;
-    this.pendIndex = index;
-    this.pendDir = dir;
-    this.pendRect = dir !== null ? this.getOriginRect() : null;
-    this.pendEnter = null;
+    if (this.mountedOnly) return null;
+    // Reveals of user/app commands are hard; those of scope entry/restore soft.
+    this.setPending(c, index, dir, this.reason === 'restore', this.reason);
     c.options.onRevealIndex?.(index);
     return PENDING;
   }
@@ -981,13 +1232,10 @@ class ManagerImpl implements FocusManager {
 
   // ---- commit -------------------------------------------------------------
 
-  private commit(leaf: LeafImpl): void {
-    this.pendContainer = null;
-    this.pendEnter = null;
-    this.intent = INTENT_NONE;
-    this.intentScope = null;
+  /** Moves the focus path to `leaf`. Does not touch pending reveals or intents. */
+  private commit(leaf: LeafImpl, reason: FocusReason): void {
+    this.lostParent = null;
     const prev = this.focusedLeaf;
-    if (prev === leaf && leaf.inPath) return;
 
     const gen = ++this.gen;
     for (let n: NodeImpl | null = leaf; n; n = n.parent) n.mark = gen;
@@ -996,12 +1244,15 @@ class ManagerImpl implements FocusManager {
     for (let n: NodeImpl | null = prev; n && n.mark !== gen; n = n.parent) {
       if (!n.inPath) continue;
       n.inPath = false;
+      if (n instanceof ContainerImpl) n.activeChild = null;
       if (n.alive) n.options.onBlur?.();
     }
 
     this.focusedLeaf = leaf;
-    leaf.inPath = true;
-    leaf.options.onFocus?.();
+    if (!leaf.inPath) {
+      leaf.inPath = true;
+      leaf.options.onFocus?.(reason);
+    }
 
     let child: NodeImpl = leaf;
     for (let c: ContainerImpl | null = leaf.parent; c; child = c, c = c.parent) {
@@ -1009,82 +1260,120 @@ class ManagerImpl implements FocusManager {
       if (c.isScope) c.lastLeaf = leaf;
       if (entered) {
         c.inPath = true;
-        c.options.onFocus?.();
+        c.options.onFocus?.(reason);
       }
       if (entered || c.activeChild !== child) {
         c.activeChild = child;
         c.lastChild = child;
-        c.lastIndex = this.positionOf(child);
-        c.options.onChildFocus?.(c.lastIndex, child);
+        const position = this.positionOf(child);
+        if (position >= 0) {
+          c.lastIndex = position;
+          c.options.onChildFocus?.(position, child, reason);
+        }
       }
     }
     this.focusedStore.set(leaf);
   }
 
+  /** Commit caused by a user/app command: supersedes pending reveals and scope entry. */
+  private navigate(leaf: LeafImpl, reason: FocusReason): void {
+    this.clearPending();
+    this.commit(leaf, reason);
+  }
+
+  private dropEnterIntent(): void {
+    if (this.intent === INTENT_ENTER) {
+      this.intent = INTENT_NONE;
+      this.intentScope = null;
+    }
+  }
+
   // ---- public commands ------------------------------------------------------
 
-  focus(target: NodeRef): boolean {
+  focus(target: NodeRef, reason: FocusReason = 'programmatic'): boolean {
     if (this.flushQueued) this.flush();
     const node = this.resolveRef(target);
     if (!node || !this.reachable(node)) return false;
-    if (node === this.focusedLeaf) return true;
+    if (node === this.focusedLeaf) {
+      this.clearPending();
+      return true;
+    }
     this.setOrigin(null, null);
+    this.reason = reason;
     const result = this.enter(node, null);
-    if (result instanceof LeafImpl) this.commit(result);
-    return result !== null;
+    this.reason = 'restore';
+    if (result instanceof LeafImpl) this.navigate(result, reason);
+    if (result === null) return false;
+    this.dropEnterIntent();
+    return true;
   }
 
-  focusIndex(container: FocusContainer, index: number): boolean {
+  focusIndex(
+    container: FocusContainer,
+    index: number,
+    reason: FocusReason = 'programmatic',
+  ): boolean {
     if (this.flushQueued) this.flush();
     const c = containerImpl(container);
     if (!c.alive || !this.reachable(c) || index < 0 || index >= c.size) return false;
     this.setOrigin(null, null);
+    this.reason = reason;
     const result = this.enterPosition(c, index, null);
-    if (result instanceof LeafImpl) this.commit(result);
-    return result !== null;
+    this.reason = 'restore';
+    if (result instanceof LeafImpl) this.navigate(result, reason);
+    if (result === null) return false;
+    this.dropEnterIntent();
+    return true;
   }
 
   move(dir: Direction): boolean {
     if (this.flushQueued) this.flush();
-    const pending = this.pendContainer;
     const leaf = this.focusedLeaf;
+    if (!leaf?.alive) return false;
+    const boundary = this.modalRoot();
+    // A modal is waiting for its content: nothing to navigate yet.
+    if (!this.isInside(leaf, boundary)) return false;
+
+    // Handlers of the visibly focused leaf apply, also during a pending reveal.
+    for (let n: NodeImpl | null = leaf; n; n = n.parent) {
+      if (n.options.onDirection?.(dir) === true) return true;
+      if (n === boundary) break;
+    }
+
+    this.reason = 'navigation';
+    const moved = this.navigateFrom(leaf, dir, boundary);
+    this.reason = 'restore';
+    if (moved) this.dropEnterIntent();
+    return moved;
+  }
+
+  private navigateFrom(leaf: LeafImpl, dir: Direction, boundary: ContainerImpl): boolean {
+    const pending = this.pendContainer;
+    const hard = pending !== null && !this.pendSoft && pending.alive;
+    if (!hard && this.pendSoft) this.clearPending(); // user navigation wins
     let child: NodeImpl | null;
     let container: ContainerImpl | null;
     let position: number;
 
-    if (pending) {
+    if (hard) {
+      const override = this.followNeighbor(leaf, dir);
+      if (override !== undefined) return override;
+      // Keep counting from the pending index, so holding a key never stalls.
       child = null;
       container = pending;
       position = this.pendIndex;
       this.setOrigin(null, this.pendRect);
-    } else if (leaf) {
+    } else {
       child = leaf;
       container = leaf.parent;
       position = -1;
       this.setOrigin(leaf, null);
-    } else {
-      this.flush();
-      return false;
     }
 
-    for (let n: NodeImpl | null = child ?? container; n; n = n.parent) {
-      if (n.options.onDirection?.(dir) === true) return true;
-    }
-
-    const boundary = this.modalRoot();
     while (container) {
       if (child) {
-        const neighbors = child.options.neighbors;
-        if (neighbors && dir in neighbors) {
-          const ref = resolveOverride(neighbors[dir]);
-          if (ref === null) return false;
-          const target = this.resolveRef(ref);
-          if (target && this.reachable(target)) {
-            const r = this.enter(target, dir);
-            if (r instanceof LeafImpl) this.commit(r);
-            if (r) return true;
-          }
-        }
+        const override = this.followNeighbor(child, dir);
+        if (override !== undefined) return override;
         position = this.positionOf(child);
       }
       if (this.stepIn(container, position, child, dir)) return true;
@@ -1093,6 +1382,19 @@ class ManagerImpl implements FocusManager {
       container = container.parent;
     }
     return false;
+  }
+
+  /** `true`/`false` if `node.neighbors[dir]` decided the move, `undefined` to navigate normally. */
+  private followNeighbor(node: NodeImpl, dir: Direction): boolean | undefined {
+    const neighbors = node.options.neighbors;
+    if (!neighbors || !(dir in neighbors)) return undefined;
+    const ref = resolveOverride(neighbors[dir]);
+    if (ref === null) return false;
+    const target = this.resolveRef(ref);
+    if (!target || !this.reachable(target)) return undefined;
+    const r = this.enter(target, dir);
+    if (r instanceof LeafImpl) this.navigate(r, 'navigation');
+    return r ? true : undefined;
   }
 
   /** Try to move within `c` from `position`; true if focus moved or a reveal is pending. */
@@ -1135,7 +1437,7 @@ class ManagerImpl implements FocusManager {
         const best = this.nearestChild(c, origin, dir, from, true);
         if (!best) return false;
         const r = this.enter(best, dir);
-        if (r instanceof LeafImpl) this.commit(r);
+        if (r instanceof LeafImpl) this.navigate(r, 'navigation');
         return r !== null;
       }
     }
@@ -1167,7 +1469,7 @@ class ManagerImpl implements FocusManager {
       }
       const r = this.enter(child, dir);
       if (r instanceof LeafImpl) {
-        this.commit(r);
+        this.navigate(r, 'navigation');
         return true;
       }
       if (r === PENDING) return true;
@@ -1175,27 +1477,63 @@ class ManagerImpl implements FocusManager {
     return false;
   }
 
+  /** Focused leaf if it is alive and inside the modal boundary, else null. */
+  private activeLeaf(boundary: ContainerImpl): LeafImpl | null {
+    const leaf = this.focusedLeaf;
+    return leaf?.alive && this.isInside(leaf, boundary) ? leaf : null;
+  }
+
   select(): boolean {
     if (this.flushQueued) this.flush();
-    const handler = this.focusedLeaf?.options.onSelect;
-    if (!handler) return false;
-    handler();
-    return true;
+    const boundary = this.modalRoot();
+    const leaf = this.activeLeaf(boundary);
+    if (!leaf) return false;
+    for (let n: NodeImpl | null = leaf; n; n = n.parent) {
+      const handler = n.options.onSelect;
+      if (handler) {
+        handler(leaf);
+        return true;
+      }
+      if (n === boundary) break;
+    }
+    return false;
   }
 
   longSelect(): boolean {
     if (this.flushQueued) this.flush();
-    const handler = this.focusedLeaf?.options.onLongSelect;
-    if (!handler) return false;
-    handler();
-    return true;
+    const boundary = this.modalRoot();
+    const leaf = this.activeLeaf(boundary);
+    if (!leaf) return false;
+    for (let n: NodeImpl | null = leaf; n; n = n.parent) {
+      const handler = n.options.onLongSelect;
+      if (handler) {
+        handler(leaf);
+        return true;
+      }
+      if (n === boundary) break;
+    }
+    return false;
   }
 
   back(): boolean {
     if (this.flushQueued) this.flush();
-    const start: NodeImpl | null = this.pendContainer ?? this.focusedLeaf ?? this.topScope();
+    const boundary = this.modalRoot();
+    // While a modal waits for content, its own onBack still works.
+    const start: NodeImpl = this.activeLeaf(boundary) ?? boundary;
     for (let n: NodeImpl | null = start; n; n = n.parent) {
       if (n.options.onBack?.() === true) return true;
+      if (n === boundary) break;
+    }
+    return false;
+  }
+
+  wheel(target: FocusNode | null, input: WheelInput): boolean {
+    const boundary = this.modalRoot();
+    const start = target ? impl(target) : this.focusedLeaf;
+    if (!start?.alive || !this.isInside(start, boundary)) return false;
+    for (let n: NodeImpl | null = start; n; n = n.parent) {
+      if (n instanceof ContainerImpl && n.options.onWheel?.(input) === true) return true;
+      if (n === boundary) break;
     }
     return false;
   }
@@ -1225,6 +1563,15 @@ class ManagerImpl implements FocusManager {
 
   setInputMode(mode: InputMode): void {
     this.modeStore.set(mode);
+  }
+
+  setSelectKeyDown(down: boolean): void {
+    if (this.selectKeyDown && !down) this.selectKeyReleasedAt = Date.now();
+    this.selectKeyDown = down;
+  }
+
+  isSelectKeyActive(graceMs = SELECT_KEY_CLICK_GRACE_MS): boolean {
+    return this.selectKeyDown || Date.now() - this.selectKeyReleasedAt < graceMs;
   }
 
   setOrderComparator(compare: (a: FocusNode, b: FocusNode) => number): void {

@@ -1,5 +1,5 @@
 import { nodeFromElement } from './dom';
-import type { FocusContainer, FocusManager, FocusNode } from './manager';
+import type { FocusManager, FocusNode } from './manager';
 
 export interface PointerControllerOptions {
   /** Where mouse events are listened for. Default `document`. */
@@ -28,8 +28,11 @@ function leafAt(target: EventTarget | null): FocusNode | null {
  * - after D-pad input (`keys` mode) the pointer is ignored until it really moves
  *   (more than `moveThreshold` px), so content scrolling under a resting
  *   pointer never steals focus – hover is evaluated on `mousemove` only;
- * - click focuses and selects the leaf under the pointer;
- * - wheel is offered to the nearest container with `onWheel`;
+ * - click focuses and selects the leaf under the pointer (`preventDefault`
+ *   only if a select handler ran); a click that belongs to an OK key press
+ *   (Magic Remote) is ignored;
+ * - wheel is offered to the nearest container with `onWheel`, never beyond an
+ *   open modal (wheel over content behind it is dropped);
  * - the input mode is mirrored as `data-input-mode` for CSS.
  */
 export function createPointerController(
@@ -57,33 +60,33 @@ export function createPointerController(
     lastY = e.clientY;
     manager.setInputMode('pointer');
     const leaf = leafAt(e.target);
-    if (leaf && !leaf.hasFocus) manager.focus(leaf);
+    if (leaf && !leaf.hasFocus) manager.focus(leaf, 'pointer');
   };
 
   const onClick = (event: Event): void => {
     const e = event as MouseEvent;
     const leaf = leafAt(e.target);
     if (!leaf) return;
+    // A Magic Remote sends keydown(OK) → click → keyup(OK) for one press while
+    // its pointer is visible: the input controller already selects (and
+    // handles the long press), so this click must not select a second time.
+    if (manager.isSelectKeyActive()) {
+      e.preventDefault();
+      return;
+    }
     lastX = e.clientX;
     lastY = e.clientY;
     manager.setInputMode('pointer');
-    if (leaf.hasFocus || manager.focus(leaf)) {
+    if ((leaf.hasFocus || manager.focus(leaf, 'pointer')) && manager.select()) {
       e.preventDefault();
-      manager.select();
     }
   };
 
   const onWheel = (event: Event): void => {
     const e = event as WheelEvent;
-    let node: FocusNode | null =
-      nodeFromElement(e.target instanceof Element ? e.target : null) ?? manager.focused.get();
-    for (; node; node = node.parent) {
-      if (node.kind !== 'container') continue;
-      const handler = (node as FocusContainer).options.onWheel;
-      if (handler?.({ deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode }) === true) {
-        e.preventDefault();
-        return;
-      }
+    const node = nodeFromElement(e.target instanceof Element ? e.target : null);
+    if (manager.wheel(node, { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode })) {
+      e.preventDefault();
     }
   };
 
