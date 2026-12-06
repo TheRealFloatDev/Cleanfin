@@ -1,7 +1,7 @@
 import type { VideoBackendEvent } from '@cleanfin/core';
 import { describe, expect, it, vi } from 'vitest';
 import { FakeVideo } from './fake-video';
-import type { HlsEngineFactory } from './hls-engine';
+import { hlsFatalError, type HlsEngineFactory } from './hls-engine';
 import {
   bufferedEnd,
   classifyMediaError,
@@ -9,6 +9,7 @@ import {
   webosMediaOptionType,
   type HtmlVideoBackendOptions,
 } from './html-video-backend';
+import { httpErrorDetails, type ProbeResult } from './media-errors';
 
 function manualTimers(): {
   timers: NonNullable<HtmlVideoBackendOptions['timers']>;
@@ -47,11 +48,23 @@ function manualTimers(): {
 function setup(options: HtmlVideoBackendOptions = {}) {
   const video = new FakeVideo();
   const clock = manualTimers();
-  const backend = createHtmlVideoBackend(video.asElement(), { timers: clock.timers, ...options });
+  const probed: string[] = [];
+  let probeResult: ProbeResult = { kind: 'status', status: 200 };
+  const backend = createHtmlVideoBackend(video.asElement(), {
+    timers: clock.timers,
+    probe: (url) => {
+      probed.push(url);
+      return Promise.resolve(probeResult);
+    },
+    ...options,
+  });
   const events: VideoBackendEvent[] = [];
   backend.subscribe((e) => events.push(e));
   const types = (): string[] => events.map((e) => e.type);
-  return { video, backend, events, types, clock };
+  const setProbe = (result: ProbeResult): void => {
+    probeResult = result;
+  };
+  return { video, backend, events, types, clock, probed, setProbe };
 }
 
 /** Metadata + first frame of a loaded file. */
@@ -165,11 +178,175 @@ describe('createHtmlVideoBackend', () => {
 
     const { video, backend, events } = setup();
     backend.load({ url: 'u', kind: 'file', startSeconds: 0 });
+    becomeReady(video);
+    video.error = { code: 3, message: 'Decoder error' };
+    video.fire('error');
+    expect(events[1]).toEqual({
+      type: 'error',
+      code: 'decode',
+      detail: 'MediaError 3: Decoder error',
+    });
+  });
+
+  it('asks the server why a file failed: HTTP errors are network errors with a status', async () => {
+    const cases: [ProbeResult, Record<string, unknown>][] = [
+      [
+        { kind: 'status', status: 503 },
+        { code: 'network', httpStatus: 503, transient: true },
+      ],
+      [
+        { kind: 'status', status: 401 },
+        { code: 'network', httpStatus: 401, fatal: true },
+      ],
+      [
+        { kind: 'status', status: 404 },
+        { code: 'network', httpStatus: 404, fatal: true },
+      ],
+      [
+        { kind: 'unreachable', detail: 'reset' },
+        { code: 'network', transient: true },
+      ],
+      [{ kind: 'unknown' }, { code: 'notSupported' }],
+    ];
+    for (const [result, expected] of cases) {
+      const { video, backend, events, probed, setProbe } = setup();
+      setProbe(result);
+      backend.load({ url: 'http://x/a.mkv', kind: 'file', startSeconds: 0 });
+      video.error = { code: 4, message: 'Format error' };
+      video.fire('error');
+      expect(events).toEqual([]); // examined first
+      await flush();
+      expect(probed).toEqual(['http://x/a.mkv']);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ type: 'error', ...expected });
+    }
+  });
+
+  it('reloads once in place when the URL answers fine after "not supported" (one-off 503)', async () => {
+    const { video, backend, events, types } = setup();
+    backend.load({ url: 'http://x/a.mp4', kind: 'file', startSeconds: 0 });
     video.error = { code: 4, message: 'Format error' };
     video.fire('error');
-    expect(events).toEqual([
-      { type: 'error', code: 'notSupported', detail: 'MediaError 4: Format error' },
+    await flush();
+    expect(events).toEqual([]);
+    expect(video.src).toBe('http://x/a.mp4');
+    video.error = null;
+    becomeReady(video);
+    expect(types()).toEqual(['loaded']);
+
+    // A second "not supported" with a healthy URL: really the format.
+    const again = setup();
+    again.backend.load({ url: 'http://x/b.mp4', kind: 'file', startSeconds: 0 });
+    for (let i = 0; i < 2; i++) {
+      again.video.error = { code: 4, message: '' };
+      again.video.fire('error');
+      await flush();
+    }
+    expect(again.events).toEqual([
+      { type: 'error', code: 'notSupported', detail: 'MediaError 4', fatal: true },
     ]);
+  });
+
+  it('reports a failing webOS <source> (its error never reaches the video element)', async () => {
+    const { video, backend, events, setProbe } = setup({ platformId: 'webos' });
+    setProbe({ kind: 'status', status: 500 });
+    backend.load({ url: 'http://x/a.mp4', kind: 'file', mimeType: 'video/mp4', startSeconds: 30 });
+    const source = video.children[0];
+    expect(source?.tag).toBe('source');
+    source?.target.dispatchEvent(new Event('error'));
+    await flush();
+    expect(events).toEqual([
+      expect.objectContaining({ type: 'error', code: 'network', httpStatus: 500, transient: true }),
+    ]);
+    // Replaced: the old <source> listener is gone.
+    backend.unload();
+    source?.target.dispatchEvent(new Event('error'));
+    await flush();
+    expect(events).toHaveLength(1);
+  });
+
+  it('maps HTTP statuses and hls.js errors', () => {
+    expect(httpErrorDetails(503)).toEqual({ httpStatus: 503, transient: true });
+    expect(httpErrorDetails(429)).toEqual({ httpStatus: 429, transient: true });
+    expect(httpErrorDetails(403)).toEqual({ httpStatus: 403, fatal: true });
+    expect(httpErrorDetails(0)).toEqual({ transient: true });
+    const types = { NETWORK_ERROR: 'networkError', MEDIA_ERROR: 'mediaError' };
+    expect(
+      hlsFatalError(
+        { type: 'networkError', details: 'fragLoadError', fatal: true, response: { code: 401 } },
+        types,
+      ),
+    ).toMatchObject({ code: 'network', httpStatus: 401, fatal: true });
+    expect(
+      hlsFatalError(
+        { type: 'networkError', details: 'fragLoadTimeOut', fatal: true, response: { code: 0 } },
+        types,
+      ),
+    ).toMatchObject({ code: 'network', transient: true });
+    expect(
+      hlsFatalError({ type: 'mediaError', details: 'bufferAddCodecError', fatal: true }, types),
+    ).toMatchObject({ code: 'notSupported', fatal: true });
+    expect(
+      hlsFatalError({ type: 'mediaError', details: 'bufferStalledError', fatal: true }, types),
+    ).toMatchObject({ code: 'decode' });
+  });
+
+  it('leaves decode recovery to hls.js (one budget), then reports', () => {
+    let budget = 1;
+    const recoverMediaError = vi.fn(() => budget-- > 0);
+    const factory: HlsEngineFactory = {
+      isSupported: () => true,
+      attach: () => ({ destroy: vi.fn(), recoverMediaError }),
+    };
+    const { video, backend, events } = setup({ hlsFactory: factory });
+    backend.load({ url: 'http://x/master.m3u8', kind: 'hls', startSeconds: 0 });
+    video.error = { code: 3, message: '' };
+    video.fire('error');
+    expect(events).toEqual([]);
+    video.fire('error');
+    expect(recoverMediaError).toHaveBeenCalledTimes(2);
+    expect(events).toEqual([{ type: 'error', code: 'decode', detail: 'MediaError 3' }]);
+  });
+
+  it('forwards hls.js fatal errors and fragment progress', async () => {
+    let callbacks: Parameters<HlsEngineFactory['attach']>[3] | undefined;
+    const factory: HlsEngineFactory = {
+      isSupported: () => true,
+      attach: (_video, _url, _start, cb) => {
+        callbacks = cb;
+        return { destroy: vi.fn() };
+      },
+    };
+    const { backend, events, clock } = setup({ hlsFactory: factory });
+    backend.load({ url: 'http://x/master.m3u8', kind: 'hls', startSeconds: 0 });
+    callbacks?.onProgress?.(1000);
+    callbacks?.onProgress?.(2000); // throttled
+    clock.advance(500);
+    callbacks?.onProgress?.(3000);
+    expect(events).toEqual([
+      { type: 'progress', bufferedSeconds: 0, loadedBytes: 1000 },
+      { type: 'progress', bufferedSeconds: 0, loadedBytes: 3000 },
+    ]);
+    callbacks?.onFatal({ code: 'network', detail: 'x', httpStatus: 503, transient: true });
+    await flush();
+    expect(events[2]).toEqual({
+      type: 'error',
+      code: 'network',
+      detail: 'x',
+      httpStatus: 503,
+      transient: true,
+    });
+  });
+
+  it('throttles element progress events by time, without timers', () => {
+    const { video, backend, types, clock } = setup();
+    backend.load({ url: 'u', kind: 'file', startSeconds: 0 });
+    video.fire('progress');
+    video.fire('progress');
+    expect(types()).toEqual(['progress']);
+    clock.advance(600);
+    video.fire('progress');
+    expect(types()).toEqual(['progress', 'progress']);
   });
 
   it('emits no events of a replaced or unloaded source', () => {
@@ -218,33 +395,20 @@ describe('createHtmlVideoBackend', () => {
     expect(types()).toEqual(['loaded', 'paused', 'paused']);
   });
 
-  it('detects stalls while playing and gives up after a long one', () => {
-    const { video, backend, types, events, clock } = setup({
-      stallCheckMs: 1000,
-      stallErrorMs: 5000,
+  it('runs no timer of its own while playing (stalls are the controller’s job)', () => {
+    const setTimeoutSpy = vi.fn();
+    const { video, backend, types } = setup({
+      timers: { setTimeout: setTimeoutSpy, clearTimeout: vi.fn(), now: () => 0 },
     });
     backend.load({ url: 'a', kind: 'file', startSeconds: 0 });
     becomeReady(video);
     video.fire('playing');
-    video.advance(1);
-    clock.advance(1000); // progress
-    clock.advance(2000); // none → waiting
-    expect(types()).toEqual(['loaded', 'playing', 'waiting']);
-    video.advance(2);
-    clock.advance(1000); // progress again → playing
-    expect(types()).toEqual(['loaded', 'playing', 'waiting', 'playing']);
-    clock.advance(6000);
-    expect(events[events.length - 1]).toMatchObject({ type: 'error', code: 'network' });
-  });
-
-  it('runs no stall timer while paused', () => {
-    const { video, backend, types, clock } = setup({ stallCheckMs: 1000 });
-    backend.load({ url: 'a', kind: 'file', startSeconds: 0 });
-    becomeReady(video);
+    video.paused = false;
+    video.fire('waiting');
     video.fire('playing');
     video.fire('pause');
-    clock.advance(60_000);
-    expect(types()).toEqual(['loaded', 'playing', 'paused']);
+    expect(setTimeoutSpy).not.toHaveBeenCalled();
+    expect(types()).toEqual(['loaded', 'playing', 'waiting', 'playing', 'paused']);
   });
 
   it('uses hls.js in the browser and native HLS on TVs', () => {
@@ -275,13 +439,54 @@ describe('createHtmlVideoBackend', () => {
     expect(types()).toEqual(['error']);
   });
 
-  it('switches audio tracks of a direct file only', () => {
-    const { video, backend } = setup();
-    video.audioTracks = [{ enabled: true }, { enabled: false }];
+  it('switches audio tracks of a direct file only and confirms the switch', async () => {
+    const { video, backend, events } = setup();
+    video.audioTracks = [
+      { enabled: true, id: '1', language: 'ger', label: 'Deutsch' },
+      { enabled: false, id: '2', language: 'en' },
+    ];
+    backend.load({ url: 'a', kind: 'file', startSeconds: 0 });
+    expect(backend.getAudioTracks?.()).toEqual([
+      { id: '1', language: 'ger', label: 'Deutsch', enabled: true },
+      { id: '2', language: 'en', label: undefined, enabled: false },
+    ]);
+    expect(backend.setAudioTrack?.(1, { language: 'eng', id: '2', streamIndex: 2 })).toBe(true);
+    expect(video.audioTracks.map((t) => t?.enabled)).toEqual([false, true]);
+    await flush();
+    expect(events).toEqual([{ type: 'audioTrackChanged', position: 1 }]);
+    expect(backend.setAudioTrack?.(5)).toBe(false);
+    // The hint does not match the track at that position: refuse (server-side switch).
+    expect(backend.setAudioTrack?.(0, { language: 'eng', streamIndex: 2 })).toBe(false);
+    expect(backend.setAudioTrack?.(0, { id: '9', streamIndex: 2 })).toBe(false);
+    expect(video.audioTracks.map((t) => t?.enabled)).toEqual([false, true]);
+
+    const hls = setup({ platformId: 'webos' });
+    hls.video.audioTracks = [{ enabled: true }, { enabled: false }];
+    hls.backend.load({ url: 'm.m3u8', kind: 'hls', startSeconds: 0 });
+    expect(hls.backend.setAudioTrack?.(1)).toBe(false);
+  });
+
+  it('reports audioTrackFailed when the platform does not apply the switch', () => {
+    const { video, backend, events, clock } = setup();
+    // A platform whose tracks ignore writes to `enabled`.
+    const stuck = [true, false].map((initial) => ({
+      get enabled() {
+        return initial;
+      },
+      set enabled(_value: boolean) {
+        // ignored
+      },
+    }));
+    video.audioTracks = Object.assign(stuck, {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
     backend.load({ url: 'a', kind: 'file', startSeconds: 0 });
     expect(backend.setAudioTrack?.(1)).toBe(true);
-    expect(video.audioTracks.map((t) => t.enabled)).toEqual([false, true]);
-    expect(backend.setAudioTrack?.(5)).toBe(false);
+    clock.advance(2000);
+    expect(events).toEqual([
+      { type: 'audioTrackFailed', position: 1, detail: 'The platform did not switch the track' },
+    ]);
   });
 });
 

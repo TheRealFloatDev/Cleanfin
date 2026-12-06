@@ -1,5 +1,6 @@
 import {
   getItemImageUrl,
+  reportPlaybackStopped,
   type MediaCapabilities,
   type MediaItem,
   type PlayerController,
@@ -30,6 +31,7 @@ import {
 import { useI18n } from '../../i18n';
 import { createPlayerInput, type PlayerDirection } from '../../player/input';
 import { createOsdVisibility } from '../../player/osd';
+import { shouldFocusSkip } from '../../player/skip';
 import { playerServices, type PlayerBackend } from '../../player/services';
 import { playerSettingsFrom } from '../../player/settings';
 import { createPlayerState } from '../../player/state';
@@ -57,6 +59,8 @@ import './player.css';
 
 /** Spinner only for waits longer than this (a quick seek shows nothing). */
 export const SPINNER_DELAY_MS = 600;
+/** How long the "subtitles stay off" notice is shown. */
+export const NOTICE_MS = 6000;
 /** Wheel: one step per this much scrolling (pixels; lines × 40). */
 const WHEEL_STEP_PX = 120;
 const WHEEL_SEEK_SECONDS = 10;
@@ -113,6 +117,10 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
       return result;
     },
     settings: () => playerSettingsFrom(settingsStore.settings, i18n.locale()),
+    // Stops survive a closed app / dead connection and are re-sent later.
+    stopOutbox: playerServices.stopOutbox(session.profileId, platform.storage, (stopState) =>
+      reportPlaybackStopped(session, stopState, { keepalive: true }),
+    ),
   });
   const state = createPlayerState(controller);
 
@@ -123,12 +131,31 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
   });
 
   // ---- teardown -------------------------------------------------------------
+  /** Items that played on this screen (`id` → series id), for `onPlaybackClosed`. */
+  const played = new Map<string, string | undefined>();
+  createEffect(() => {
+    const item = state.item();
+    if (item && state.status() === 'playing' && !played.has(item.id)) {
+      played.set(item.id, item.seriesId);
+    }
+  });
   let tornDown = false;
+  const [closed, setClosed] = createSignal(false);
   const teardown = (): void => {
     if (tornDown) return;
     tornDown = true;
+    setClosed(true);
     platform.setScreensaverEnabled(true);
-    void controller.stop().then(() => queryClient.invalidateQueries({ queryKey: session.key() }));
+    void controller.stop().then(() => {
+      void queryClient.invalidateQueries({ queryKey: session.key() });
+      for (const [itemId, seriesId] of played) {
+        try {
+          playerServices.onPlaybackClosed(itemId, seriesId);
+        } catch (error) {
+          console.warn('[cleanfin/player] onPlaybackClosed failed', error);
+        }
+      }
+    });
   };
   onCleanup(teardown);
 
@@ -157,6 +184,27 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
     }),
   );
 
+  // App closed (webOS: the page goes away): report the stop with a keepalive
+  // request right away; the persisted outbox re-sends it if that fails.
+  const onPageHide = (event: Event): void => {
+    if (tornDown) return;
+    controller.suspend();
+    void controller.flushReports();
+    // Kept in the back/forward cache (browser): `resume()` on return.
+    if (!(event as Partial<PageTransitionEvent>).persisted) teardown();
+  };
+  const onOnline = (): void => {
+    void controller.flushReports();
+  };
+  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('beforeunload', onPageHide);
+  window.addEventListener('online', onOnline);
+  onCleanup(() => {
+    window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('beforeunload', onPageHide);
+    window.removeEventListener('online', onOnline);
+  });
+
   // ---- derived state ----------------------------------------------------------
   const status = state.status;
   const [panelOpen, setPanelOpen] = createSignal(false);
@@ -167,6 +215,8 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
   const [hoverSeconds, setHoverSeconds] = createSignal<number>();
   const nextUpVisible = (): boolean => state.nextUp()?.visible === true;
   const failed = (): boolean => status() === 'error';
+  const nextUpShown = (): boolean =>
+    nextUpVisible() && !panelOpen() && !failed() && !state.stillWatchingPrompt();
 
   const osd = createOsdVisibility({
     pinned: () =>
@@ -196,9 +246,30 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
 
   // Screensaver off only while something plays (or is about to).
   createEffect(() => {
-    const active = state.playWhenReady() && status() !== 'error' && status() !== 'ended';
+    if (closed()) return;
+    const s = status();
+    const active =
+      state.playWhenReady() &&
+      s !== 'error' &&
+      s !== 'ended' &&
+      s !== 'stopped' &&
+      s !== 'suspended' &&
+      s !== 'idle';
     platform.setScreensaverEnabled(!active);
   });
+
+  // The panel covers the next-up card: hold its countdown (and the autoplay at
+  // the end) while open; the card comes back with a fresh countdown.
+  createEffect(
+    on(
+      panelOpen,
+      (open) => {
+        if (closed()) return;
+        controller.holdNextUp(open);
+      },
+      { defer: true },
+    ),
+  );
 
   // Played to the end and nothing more to offer: leave.
   createEffect(() => {
@@ -235,10 +306,39 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
       : undefined;
   });
 
-  // A fallback stage is loading after a failed attempt.
-  const adjusting = (): boolean =>
-    (status() === 'loading' || status() === 'ready') &&
-    state.attempts().some((attempt) => attempt.error !== undefined);
+  // Under the spinner: a reconnect (same stage, "2 of 3") or a fallback to
+  // the next stage after a failed attempt.
+  const busyText = (): string | undefined => {
+    const recovery = state.recovery();
+    if (recovery) {
+      return i18n.t('player.reconnecting', {
+        attempt: recovery.attempt,
+        max: recovery.maxAttempts,
+      });
+    }
+    if (state.fallback() && (status() === 'loading' || status() === 'ready')) {
+      return i18n.t('player.adjusting');
+    }
+    return undefined;
+  };
+  // Reconnecting shows at once (no delay: the user should know what happens).
+  const reconnecting = (): boolean => state.recovery() !== undefined;
+
+  // "Subtitles stay off" (they would need burning in): a short notice.
+  const [notice, setNotice] = createSignal<string>();
+  createEffect(
+    on(state.skippedSubtitle, (skipped) => {
+      if (!skipped) return;
+      setNotice(i18n.t(skipped.forced ? 'player.skippedForcedSubtitle' : 'player.skippedSubtitle'));
+      const id = window.setTimeout(() => {
+        setNotice(undefined);
+      }, NOTICE_MS);
+      onCleanup(() => {
+        window.clearTimeout(id);
+        setNotice(undefined);
+      });
+    }),
+  );
 
   // Short play/pause symbol in the middle.
   const [feedback, setFeedback] = createSignal<{ kind: 'play' | 'pause'; n: number }>();
@@ -316,9 +416,10 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
     return true;
   };
 
+  // The controller restarts from the original `start()` arguments when the
+  // item details never arrived.
   const retry = (): void => {
-    if (controller.get().item) controller.retry();
-    else void controller.start(params.itemId, startOptions());
+    controller.retry();
   };
 
   // ---- stats ------------------------------------------------------------------
@@ -401,7 +502,15 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
         cues={state.activeCues}
         style={settingsStore.settings.subtitleStyle}
         raised={osdShown()}
+        narrow={nextUpShown()}
       />
+      <Show when={notice()}>
+        {(text) => (
+          <div class="player__notice" data-testid="player-notice" role="status">
+            {text()}
+          </div>
+        )}
+      </Show>
       <Show when={feedback()} keyed>
         {(f) => (
           <div class="player__feedback" data-testid="player-feedback" data-kind={f.kind}>
@@ -409,12 +518,17 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
           </div>
         )}
       </Show>
-      <div class="player__spinner" classList={{ 'is-visible': spinner() && !failed() }}>
+      <div
+        class="player__spinner"
+        classList={{ 'is-visible': (spinner() || reconnecting()) && !failed() }}
+      >
         <Spinner size={72} label={i18n.t('player.loading')} />
-        <Show when={adjusting()}>
-          <div class="player__adjusting" data-testid="player-adjusting">
-            {i18n.t('player.adjusting')}
-          </div>
+        <Show when={busyText()}>
+          {(text) => (
+            <div class="player__adjusting" data-testid="player-adjusting">
+              {text()}
+            </div>
+          )}
         </Show>
       </div>
       <Osd
@@ -435,7 +549,13 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
       <SkipButton
         offer={panelOpen() || failed() ? undefined : state.skipOffer()}
         raised={osdShown()}
-        autoFocus={() => !panelOpen()}
+        autoFocus={() =>
+          !panelOpen() &&
+          shouldFocusSkip(untrack(state.skipOffer), controller.get().positionSeconds, {
+            scrubbing: controller.get().scrub !== undefined,
+            seeking: controller.get().seekTargetSeconds !== undefined,
+          })
+        }
         onSkip={() => {
           controller.skipSegment();
         }}
@@ -443,14 +563,19 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
       />
       <NextUpCard
         offer={state.nextUp()}
-        visible={nextUpVisible() && !panelOpen() && !failed() && !state.stillWatchingPrompt()}
+        visible={nextUpShown()}
+        raised={osdShown()}
         imageUrl={imageUrl}
         autoFocus={() => !panelOpen()}
+        onDirection={direction}
         onPlay={() => {
           controller.playNext();
         }}
         onCancel={() => {
           controller.dismissNextUp();
+          // Back to the surface (OK = play/pause), not to whatever button
+          // focus repair would find (e.g. "Skip Credits", which would end the item).
+          focusManager.focus(SURFACE_ID, 'restore');
         }}
       />
       <StatsOverlay visible={statsVisible()} read={readStats} />

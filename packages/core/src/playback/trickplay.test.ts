@@ -98,12 +98,13 @@ describe('trickplay', () => {
       spriteWidth: 3200,
       spriteHeight: 1800,
     });
-    // 1005 s → thumbnail 100 → second sprite, first cell; that sprite holds 90 → 9 rows.
+    // 1005 s → thumbnail 100 → second sprite, first cell; that sprite holds only 90
+    // thumbnails but Jellyfin pads it to the full 10×10 grid (measured 3200×1800).
     expect(trickplayFrame(info, 1005)).toMatchObject({
       tileIndex: 1,
       x: 0,
       y: 0,
-      spriteHeight: 9 * 180,
+      spriteHeight: 10 * 180,
     });
     expect(trickplayFrame(info, 1005).url).toContain('/Trickplay/320/1.jpg?');
     // Clamped to the last thumbnail / to 0.

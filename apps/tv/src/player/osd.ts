@@ -10,8 +10,8 @@ export interface OsdVisibility {
   readonly visible: Accessor<boolean>;
   /** Any input: show and restart the hide countdown. */
   show(): void;
-  /** Hide now (Back while playing). Ignored while pinned. */
-  hide(): void;
+  /** Hide now (Back while playing). Ignored while pinned; returns whether the OSD is hidden. */
+  hide(): boolean;
 }
 
 export interface OsdVisibilityOptions {
@@ -81,9 +81,10 @@ export function createOsdVisibility(options: OsdVisibilityOptions): OsdVisibilit
     visible,
     show,
     hide: () => {
-      if (options.pinned()) return;
+      if (options.pinned()) return false;
       clear();
       setVisible(false);
+      return true;
     },
   };
 }

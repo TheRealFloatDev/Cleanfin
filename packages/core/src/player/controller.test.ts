@@ -686,7 +686,7 @@ describe('PlayerController – next up', () => {
     expect(t.controller.get().item?.id).toBe('ep2');
   });
 
-  it('does not autoplay after dismissing the card; ends with the offer', async () => {
+  it('does not autoplay after dismissing the card and does not offer it again at the end', async () => {
     const t = setup({ next: { ep1: 'ep2' } });
     await t.startPlaying();
     t.controller.seek(1375);
@@ -705,8 +705,9 @@ describe('PlayerController – next up', () => {
     expect(t.fake.take()).toEqual(['stopped ep1 ps1 pos=1400 paused=false a=1 s=-1']);
     expect(t.controller.get()).toMatchObject({
       status: 'ended',
-      nextUp: { visible: true, episode: { id: 'ep2' } },
+      nextUp: { visible: false, episode: { id: 'ep2' } },
     });
+    // An explicit "play next" (e.g. from a menu) still works.
     t.controller.playNext();
     await flush();
     expect(t.fake.take()).toContain('getItem ep2');

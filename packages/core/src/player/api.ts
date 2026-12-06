@@ -34,6 +34,7 @@ export interface PlayerApi {
   ): Promise<MediaItem | undefined>;
   reportStart(state: PlaybackState): Promise<void>;
   reportProgress(state: PlaybackState): Promise<void>;
+  /** Stop report; the default sends it as a keepalive request (survives the page closing). */
   reportStopped(state: PlaybackState & { failed?: boolean }): Promise<void>;
   stopTranscoding(playSessionId: string): Promise<void>;
   /**
@@ -45,7 +46,7 @@ export interface PlayerApi {
   fetchText(url: string, signal: AbortSignal): Promise<string>;
 }
 
-/** {@link PlayerApi} on a user session. `fetch` is used for subtitle files only. */
+/** {@link PlayerApi} on a user session. `fetch` is used for subtitle files and keepalive stop reports. */
 export function createPlayerApi(
   session: UserSession,
   options: { fetch?: FetchFn | undefined } = {},
@@ -58,7 +59,8 @@ export function createPlayerApi(
     getEpisodeAfter: (episode, nextOptions) => getEpisodeAfter(session, episode, nextOptions),
     reportStart: (state) => reportPlaybackStart(session, state),
     reportProgress: (state) => reportPlaybackProgress(session, state),
-    reportStopped: (state) => reportPlaybackStopped(session, state),
+    reportStopped: (state) =>
+      reportPlaybackStopped(session, state, { keepalive: true, fetch: options.fetch }),
     stopTranscoding: (playSessionId) => stopTranscoding(session, playSessionId),
     pingSession: (playSessionId) => pingPlaybackSession(session, playSessionId),
     async fetchText(url, signal) {

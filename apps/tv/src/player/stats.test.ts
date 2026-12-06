@@ -1,7 +1,16 @@
 import type { MediaStream, PlaybackPlan, TrackOption } from '@cleanfin/core';
 import { describe, expect, it } from 'vitest';
 import { createTranslator } from '../i18n';
-import { buildStats, codecLevel, rangeLabel, type StatsInput, type StatsSection } from './stats';
+import {
+  audioChannelsLabel,
+  buildStats,
+  codecLevel,
+  containerLabel,
+  rangeLabel,
+  transcodeReasonLabel,
+  type StatsInput,
+  type StatsSection,
+} from './stats';
 
 const i18n = createTranslator('en');
 
@@ -90,14 +99,14 @@ describe('stats overlay data', () => {
     const rows = flat(buildStats(input(), i18n));
     expect(rows['Playback › Method']).toBe('Direct Play');
     expect(rows['Playback › Engine']).toBe('HTML5 video (progressive)');
-    expect(rows['Playback › Container']).toBe('mkv');
+    expect(rows['Playback › Container']).toBe('MKV');
     expect(rows['Playback › Bitrate limit']).toBe('Automatic');
     expect(rows['Video › Codec']).toBe('HEVC · Main 10 · L5.1 · 10-bit');
     expect(rows['Video › Resolution']).toBe('3840×2160');
     expect(rows['Video › Dynamic range']).toBe('Dolby Vision P8 · HDR10');
     expect(rows['Video › Frame rate']).toBe('23.976 fps');
     expect(rows['Audio › Codec']).toBe('TRUEHD · Atmos');
-    expect(rows['Audio › Channels']).toBe('7.1 (8)');
+    expect(rows['Audio › Channels']).toBe('7.1');
     expect(rows['Audio › Handling']).toBe('Bitstream (passthrough)');
     expect(rows['Buffer › Buffer']).toBe('30 s ahead');
     expect(rows['Buffer › Dropped frames']).toBe('3 of 14,400');
@@ -139,9 +148,12 @@ describe('stats overlay data', () => {
     );
     const rows = flat(sections);
     expect(rows['Playback › Method']).toBe('Transcode');
-    expect(rows['Playback › Reasons']).toBe('VideoRangeTypeNotSupported, AudioCodecNotSupported');
+    expect(rows['Playback › Reasons']?.split('\n')).toEqual([
+      'HDR format not supported',
+      'Audio codec not supported',
+    ]);
     expect(rows['Playback › Engine']).toBe('Native HLS');
-    expect(rows['Playback › Container']).toBe('mkv → ts');
+    expect(rows['Playback › Container']).toBe('MKV → MPEG-TS');
     expect(rows['Playback › Bitrate limit']).toBe('20 Mbit/s');
     expect(rows['Playback › Attempts']?.split('\n')).toEqual([
       'Direct: Direct Play ✕ decode (MediaError 3)',
@@ -184,6 +196,22 @@ describe('stats overlay data', () => {
     expect(rows['Playback › Bitrate limit']).toBe('Automatic');
     expect(rows['Device › Platform']).toBe('Browser');
     expect(rows['Device › Browser']).toBe('Chromium 120');
+  });
+
+  it('names transcode reasons, containers and channel layouts readably', () => {
+    expect(transcodeReasonLabel('ContainerBitrateExceedsLimit', i18n)).toBe(
+      'Bitrate above the limit',
+    );
+    // A reason this client does not know yet stays raw.
+    expect(transcodeReasonLabel('SomethingNew', i18n)).toBe('SomethingNew');
+    expect(containerLabel('mov,mp4,m4a,3gp')).toBe('MOV');
+    expect(containerLabel('webm')).toBe('WebM');
+    expect(containerLabel('flv')).toBe('FLV');
+    expect(containerLabel(undefined)).toBeUndefined();
+    expect(audioChannelsLabel(6, '5.1(side)', i18n)).toBe('5.1');
+    expect(audioChannelsLabel(2, 'stereo', i18n)).toBe('Stereo');
+    expect(audioChannelsLabel(12, undefined, i18n)).toBe('12 ch');
+    expect(audioChannelsLabel(undefined, undefined, i18n)).toBeUndefined();
   });
 
   it('formats codec levels and dynamic range', () => {

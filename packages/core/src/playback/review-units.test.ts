@@ -124,7 +124,8 @@ describe('trickplay', () => {
       thumbnailIndex: 139,
       x: 9 * 320,
       y: 3 * 180,
-      spriteHeight: 4 * 180,
+      // The last sprite is padded to the full 10×10 grid by Jellyfin.
+      spriteHeight: 10 * 180,
     });
     expect(trickplayFrame(base, -5).thumbnailIndex).toBe(0);
     expect(trickplayPreloadUrls(base, 99999)).toEqual(['p/1.jpg', 'p/0.jpg']);

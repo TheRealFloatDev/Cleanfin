@@ -15,6 +15,12 @@ export interface ScrubPolicy {
   readonly repeatWindowMs?: number;
   /** Delay between key release and the seek. Default 800 ms. */
   readonly commitDelayMs?: number;
+  /**
+   * Scrubbing forward stops this far before the end (seconds), so holding
+   * Right never lands on the end (marking the item played / starting the
+   * next episode). Default 5.
+   */
+  readonly endMarginSeconds?: number;
 }
 
 export interface ScrubState {
@@ -38,7 +44,8 @@ export const DEFAULT_SCRUB_STEPS: readonly { afterMs: number; stepSeconds: numbe
 
 /**
  * One Left/Right press or key repeat. Starts scrubbing at `currentSeconds`
- * when `state` is `undefined`. The result is clamped to `[0, durationSeconds]`.
+ * when `state` is `undefined`. The result is clamped to `[0, durationSeconds −
+ * endMarginSeconds]` (a position already past that limit does not move forward).
  */
 export function scrubStep(
   state: ScrubState | undefined,
@@ -59,11 +66,16 @@ export function scrubStep(
   let stepSeconds = steps[0]?.stepSeconds ?? 10;
   for (const step of steps) if (held >= step.afterMs) stepSeconds = step.stepSeconds;
   const from = state?.positionSeconds ?? input.currentSeconds;
+  const margin = Math.max(0, policy.endMarginSeconds ?? 5);
   const max =
     input.durationSeconds !== undefined && Number.isFinite(input.durationSeconds)
-      ? input.durationSeconds
+      ? Math.max(0, input.durationSeconds - margin)
       : Infinity;
-  const positionSeconds = Math.min(max, Math.max(0, from + input.direction * stepSeconds));
+  const target = from + input.direction * stepSeconds;
+  const positionSeconds =
+    input.direction > 0
+      ? Math.max(Math.min(from, target), Math.min(max, target))
+      : Math.max(0, target);
   return {
     positionSeconds,
     originSeconds: state?.originSeconds ?? input.currentSeconds,

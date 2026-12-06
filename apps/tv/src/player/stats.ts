@@ -4,7 +4,8 @@ import type {
   PlaybackAttempt,
   PlayerSnapshot,
 } from '@cleanfin/core';
-import type { I18n } from '../i18n';
+import { channelLabel } from '@cleanfin/core';
+import type { I18n, MessageKey } from '../i18n';
 import { bitrateLabel, languageName } from './format';
 import type { PlaybackEngine } from './html-video-backend';
 
@@ -136,11 +137,55 @@ function audioCodecLabel(stream: MediaStream): string {
   return parts.join(' · ');
 }
 
+/** Readable transcode reason (Jellyfin `TranscodeReason`); unknown values stay raw. */
+export function transcodeReasonLabel(reason: string, i18n: Pick<I18n, 't' | 'has'>): string {
+  const key = `player.stats.reasonNames.${reason}`;
+  return i18n.has(key)
+    ? i18n.t(key as MessageKey as 'player.stats.reasonNames.DirectPlayError')
+    : reason;
+}
+
+const CONTAINER_NAMES: Readonly<Record<string, string>> = {
+  mkv: 'MKV',
+  matroska: 'MKV',
+  webm: 'WebM',
+  mp4: 'MP4',
+  m4v: 'MP4',
+  mov: 'MOV',
+  fmp4: 'fMP4',
+  ts: 'MPEG-TS',
+  mpegts: 'MPEG-TS',
+  m2ts: 'M2TS',
+  avi: 'AVI',
+  hls: 'HLS',
+};
+
+/** `mkv` → `MKV`, `ts` → `MPEG-TS`; a list (`mov,mp4,m4a`) shows its first entry. */
+export function containerLabel(container: string | undefined): string | undefined {
+  const first = container?.split(',')[0]?.trim().toLowerCase();
+  if (!first) return undefined;
+  return CONTAINER_NAMES[first] ?? first.toUpperCase();
+}
+
+/** `5.1`, `Stereo`, `7.1` (layout), else the channel count. */
+export function audioChannelsLabel(
+  channels: number | undefined,
+  layout: string | undefined,
+  i18n: Pick<I18n, 't'>,
+): string | undefined {
+  const label = channelLabel(channels, layout);
+  // core's fallback for unusual counts is an English `N ch`: localise it.
+  if (label && !/^\d+ ch$/.test(label)) return label;
+  return channels ? i18n.t('player.stats.channelCount', { count: channels }) : undefined;
+}
+
 function attemptLabel(attempt: PlaybackAttempt, i18n: StatsI18n): string {
   const stage = i18n.t(`player.stats.stages.${attempt.stage}`);
   const method = methodLabel(attempt.method, i18n);
   const error = attempt.error
-    ? ` ✕ ${attempt.error.code}${attempt.error.detail ? ` (${attempt.error.detail})` : ''}`
+    ? ` ✕ ${attempt.error.code}${
+        attempt.error.httpStatus !== undefined ? ` · HTTP ${String(attempt.error.httpStatus)}` : ''
+      }${attempt.error.detail ? ` (${attempt.error.detail})` : ''}`
     : '';
   return `${stage}: ${method}${error}`;
 }
@@ -177,7 +222,7 @@ export function buildStats(input: StatsInput, i18n: StatsI18n): StatsSection[] {
     if (plan.transcodeReasons.length > 0) {
       playback.push({
         label: i18n.t('player.stats.reasons'),
-        value: plan.transcodeReasons.join(', '),
+        value: plan.transcodeReasons.map((r) => transcodeReasonLabel(r, i18n)).join('\n'),
       });
     }
     playback.push({
@@ -195,11 +240,12 @@ export function buildStats(input: StatsInput, i18n: StatsI18n): StatsSection[] {
         )
       : plan.protocol.toUpperCase();
     playback.push({ label: i18n.t('player.stats.engine'), value: engine });
-    const sourceContainer = plan.mediaSource.container?.split(',')[0];
+    const sourceContainer = containerLabel(plan.mediaSource.container);
+    const target = containerLabel(plan.container);
     const container =
-      plan.container && sourceContainer && plan.container !== sourceContainer
-        ? `${sourceContainer} → ${plan.container}`
-        : (plan.container ?? sourceContainer ?? unknown);
+      target && sourceContainer && target !== sourceContainer
+        ? `${sourceContainer} → ${target}`
+        : (target ?? sourceContainer ?? unknown);
     playback.push({ label: i18n.t('player.stats.container'), value: container });
     const bitrate = bitrateLabel(plan.mediaSource.bitrate, i18n);
     if (bitrate) playback.push({ label: i18n.t('player.stats.bitrate'), value: bitrate });
@@ -270,16 +316,12 @@ export function buildStats(input: StatsInput, i18n: StatsI18n): StatsSection[] {
     const rows: StatsRow[] = [
       { label: i18n.t('player.stats.codec'), value: audioCodecLabel(audio) },
     ];
-    if (audio.channels) {
-      rows.push({
-        label: i18n.t('player.stats.channels'),
-        value: audio.channelLayout
-          ? `${audio.channelLayout} (${String(audio.channels)})`
-          : String(audio.channels),
-      });
-    }
-    if (audio.language) {
-      rows.push({ label: i18n.t('player.stats.audio'), value: languageName(audio.language, i18n) });
+    const channels = audioChannelsLabel(audio.channels, audio.channelLayout, i18n);
+    if (channels) rows.push({ label: i18n.t('player.stats.channels'), value: channels });
+    const language = audio.language ? languageName(audio.language, i18n) : undefined;
+    // "Unknown" (`und`) adds nothing: only a known language gets a row.
+    if (language && language !== i18n.t('player.unknownLanguage')) {
+      rows.push({ label: i18n.t('player.stats.audio'), value: language });
     }
     const bitrate = bitrateLabel(audio.bitRate, i18n);
     if (bitrate) rows.push({ label: i18n.t('player.stats.bitrate'), value: bitrate });

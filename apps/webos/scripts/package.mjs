@@ -12,7 +12,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const tvDist = join(root, '..', 'tv', 'dist');
+// The webOS build of apps/tv (`vite build --mode webos`: without hls.js).
+const tvDist = join(root, '..', 'tv', 'build', 'webos');
 const appDir = join(root, 'build', 'app');
 const outDir = join(root, 'dist');
 

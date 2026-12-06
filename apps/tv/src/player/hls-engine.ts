@@ -1,16 +1,25 @@
-import type { VideoErrorCode } from '@cleanfin/core';
+import type { VideoErrorCode, VideoErrorEvent } from '@cleanfin/core';
+// webOS builds (`vite build --mode webos`) alias this to `hls-stub.ts`: TVs use
+// their native HLS pipeline and never construct hls.js.
 import Hls from 'hls.js/dist/hls.light.mjs';
+import { httpErrorDetails } from './media-errors';
 
 /** One hls.js instance attached to a `<video>` element. */
 export interface HlsEngine {
   destroy(): void;
-  /** Rebuilds the MediaSource after a decode error of the element (hls.js recovery). */
-  recoverMediaError?(): void;
+  /**
+   * The element reported a decode error: let hls.js rebuild its MediaSource.
+   * Returns `false` when the recovery budget (shared with hls.js' own media
+   * errors) is used up – then the caller reports the error.
+   */
+  recoverMediaError?(): boolean;
 }
 
 export interface HlsEngineCallbacks {
   /** A fatal error hls.js could not recover from (after its own retries). */
-  onFatal(code: VideoErrorCode, detail: string): void;
+  onFatal(error: Omit<VideoErrorEvent, 'type'>): void;
+  /** A fragment arrived (data is moving). */
+  onProgress?(loadedBytes: number | undefined): void;
 }
 
 /** Creates hls.js instances; injectable so tests and webOS never touch hls.js. */
@@ -25,8 +34,8 @@ export interface HlsEngineFactory {
   ): HlsEngine;
 }
 
-/** How many times a fatal media (decode) error is recovered before giving up. */
-const MEDIA_RECOVERIES = 2;
+/** How many times a media (decode) error is recovered before giving up – one budget for all paths. */
+export const MEDIA_RECOVERIES = 2;
 
 const UNSUPPORTED_DETAILS: ReadonlySet<string> = new Set([
   'manifestIncompatibleCodecsError',
@@ -34,9 +43,40 @@ const UNSUPPORTED_DETAILS: ReadonlySet<string> = new Set([
   'bufferAddCodecError',
 ]);
 
+/** The fields of an hls.js `ERROR` event this adapter reads. */
+export interface HlsErrorData {
+  readonly type: string;
+  readonly details: string;
+  readonly fatal: boolean;
+  readonly reason?: string | undefined;
+  readonly response?: { readonly code?: number | undefined } | undefined;
+}
+
+/**
+ * Maps a fatal hls.js error to the backend error (`network` with the HTTP
+ * status of `response.code`; 0 = no answer / timeout → transient).
+ */
+export function hlsFatalError(
+  data: HlsErrorData,
+  types: { readonly NETWORK_ERROR: string; readonly MEDIA_ERROR: string },
+): Omit<VideoErrorEvent, 'type'> {
+  const status = data.response?.code;
+  const detail = `hls.js ${data.type}: ${data.details}${data.reason ? ` (${data.reason})` : ''}${
+    status ? ` HTTP ${String(status)}` : ''
+  }`;
+  if (UNSUPPORTED_DETAILS.has(data.details)) return { code: 'notSupported', detail, fatal: true };
+  if (data.type === types.NETWORK_ERROR) {
+    return { code: 'network', detail, ...httpErrorDetails(status) };
+  }
+  const code: VideoErrorCode = data.type === types.MEDIA_ERROR ? 'decode' : 'unknown';
+  return { code, detail };
+}
+
 /**
  * hls.js (light build) for browsers without native HLS. Jellyfin's HLS
- * playlists span the whole item, so seeking is native on the element.
+ * playlists span the whole item, so seeking is native on the element. This
+ * engine is the only owner of media-error recovery (its own errors and the
+ * element's decode errors share one budget).
  */
 export const hlsJsFactory: HlsEngineFactory = {
   isSupported: () => Hls.isSupported(),
@@ -54,27 +94,28 @@ export const hlsJsFactory: HlsEngineFactory = {
     });
     let mediaRecoveries = 0;
     let destroyed = false;
+    const recover = (): boolean => {
+      if (destroyed || mediaRecoveries >= MEDIA_RECOVERIES) return false;
+      // hls.js' documented recovery: recover, then swap the audio codec and recover again.
+      if (mediaRecoveries === 1) hls.swapAudioCodec();
+      mediaRecoveries++;
+      hls.recoverMediaError();
+      return true;
+    };
     hls.on(Hls.Events.ERROR, (_event, data) => {
       if (destroyed || !data.fatal) return;
-      const detail = `hls.js ${data.type}: ${data.details}${data.reason ? ` (${data.reason})` : ''}`;
-      if (UNSUPPORTED_DETAILS.has(data.details)) {
-        callbacks.onFatal('notSupported', detail);
+      if (
+        data.type === Hls.ErrorTypes.MEDIA_ERROR &&
+        !UNSUPPORTED_DETAILS.has(data.details) &&
+        recover()
+      ) {
         return;
       }
-      if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < MEDIA_RECOVERIES) {
-        // hls.js' documented recovery: recover, then swap the audio codec and recover again.
-        if (mediaRecoveries === 1) hls.swapAudioCodec();
-        mediaRecoveries++;
-        hls.recoverMediaError();
-        return;
-      }
-      const code: VideoErrorCode =
-        data.type === Hls.ErrorTypes.NETWORK_ERROR
-          ? 'network'
-          : data.type === Hls.ErrorTypes.MEDIA_ERROR
-            ? 'decode'
-            : 'unknown';
-      callbacks.onFatal(code, detail);
+      callbacks.onFatal(hlsFatalError(data, Hls.ErrorTypes));
+    });
+    hls.on(Hls.Events.FRAG_LOADED, (_event, data) => {
+      if (destroyed) return;
+      callbacks.onProgress?.(data.frag.stats.loaded || undefined);
     });
     hls.loadSource(url);
     hls.attachMedia(video);
@@ -84,9 +125,7 @@ export const hlsJsFactory: HlsEngineFactory = {
         destroyed = true;
         hls.destroy();
       },
-      recoverMediaError() {
-        if (!destroyed) hls.recoverMediaError();
-      },
+      recoverMediaError: recover,
     };
   },
 };

@@ -4,6 +4,8 @@ import type {
   PlaybackStopInfo,
   PlayMethod,
 } from '../api/dto';
+import type { FetchFn } from '../http/client';
+import { HttpError, NetworkError } from '../http/errors';
 import type { UserSession } from '../session';
 import { secondsToTicks } from '../util/ticks';
 import type { PlaybackMethod, PlaybackPlan } from './playback-info';
@@ -91,6 +93,11 @@ export async function reportPlaybackProgress(
 /**
  * Reports the end of playback (`POST /Sessions/Playing/Stopped`); the server
  * stores the resume position and marks the item watched near the end.
+ *
+ * With `keepalive: true` the request is sent as a `fetch(…, { keepalive: true })`
+ * (outside the client's queue and timeout), so the browser completes it even
+ * when the page is closed right after (app exit, `pagehide`). Errors are the
+ * client's: `NetworkError` when it could not be sent, `HttpError` for a status.
  */
 export async function reportPlaybackStopped(
   session: UserSession,
@@ -98,7 +105,7 @@ export async function reportPlaybackStopped(
     PlaybackState,
     'itemId' | 'mediaSourceId' | 'playSessionId' | 'liveStreamId' | 'positionSeconds'
   > & { failed?: boolean },
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; keepalive?: boolean; fetch?: FetchFn | undefined } = {},
 ): Promise<void> {
   const body: PlaybackStopInfo = {
     ItemId: state.itemId,
@@ -108,7 +115,32 @@ export async function reportPlaybackStopped(
     PositionTicks: secondsToTicks(state.positionSeconds),
     Failed: state.failed ?? false,
   };
-  await session.api.post<undefined>('/Sessions/Playing/Stopped', { body, signal: options.signal });
+  if (options.keepalive !== true) {
+    await session.api.post<undefined>('/Sessions/Playing/Stopped', {
+      body,
+      signal: options.signal,
+    });
+    return;
+  }
+  const url = session.api.url('/Sessions/Playing/Stopped');
+  const doFetch: FetchFn = options.fetch ?? ((input, init) => fetch(input, init));
+  let response: Response;
+  try {
+    response = await doFetch(url, {
+      method: 'POST',
+      keepalive: true,
+      headers: {
+        Accept: 'application/json',
+        Authorization: session.api.authorizationHeader(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: options.signal,
+    });
+  } catch (error) {
+    throw new NetworkError('Could not send the stop report', { url, cause: error });
+  }
+  if (!response.ok) throw new HttpError(response.status, url);
 }
 
 /**
