@@ -1,0 +1,15 @@
+node_modules/
+dist/
+build/
+coverage/
+*.ipk
+*.tsbuildinfo
+.vite/
+.eslintcache
+*.log
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.env
+.env.*

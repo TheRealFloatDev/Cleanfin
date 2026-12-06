@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Format
+        run: pnpm format:check
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      - name: Package webOS (.ipk)
+        run: pnpm --filter @cleanfin/webos package
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cleanfin-webos-ipk
+          path: apps/webos/dist/*.ipk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cleanfin-web
+          path: apps/tv/dist
+          if-no-files-found: error

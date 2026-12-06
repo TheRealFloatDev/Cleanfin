@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // No DOM: the WebWorker lib provides fetch, Headers, Request, Response,
+    // AbortController, URL and timers without document/window. See README.md.
+    "lib": ["ES2020", "WebWorker"],
+    "types": []
+  },
+  "include": ["src"]
+}
