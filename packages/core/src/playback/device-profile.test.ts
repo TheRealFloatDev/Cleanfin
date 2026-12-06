@@ -436,6 +436,28 @@ describe('buildDeviceProfile – Dolby Vision outside DV containers (MKV)', () =
     expect(rangeAllowed(overridden, 'hevc', 'ts', 'DOVIWithHDR10')).toBe(false);
     expect(rangeAllowed(overridden, 'hevc', 'mp4', 'DOVIWithHDR10')).toBe(true);
   });
+
+  it('treats empty DV profile or container lists like "no Dolby Vision"', () => {
+    const none = buildDeviceProfile(omit(WEBOS6, 'dolbyVision'));
+    for (const dolbyVision of [
+      { profiles: [], containers: ['mp4', 'ts'] as const },
+      { profiles: [5, 8], containers: [] },
+      { profiles: [5, 8], containers: ['hls'] as const },
+    ]) {
+      expect(buildDeviceProfile({ ...WEBOS6, dolbyVision })).toEqual(none);
+    }
+    expect(getSupportedVideoRangeTypes('hevc', ['hdr10', 'dolbyVision'], { profiles: [] })).toEqual(
+      getSupportedVideoRangeTypes('hevc', ['hdr10', 'dolbyVision']),
+    );
+  });
+
+  it("ignores 'hls' in the DV containers", () => {
+    const withHls = buildDeviceProfile({
+      ...WEBOS6,
+      dolbyVision: { profiles: [5, 8], containers: ['mp4', 'ts', 'hls'] },
+    });
+    expect(withHls).toEqual(buildDeviceProfile(WEBOS6));
+  });
 });
 
 describe('buildDeviceProfile – browser', () => {

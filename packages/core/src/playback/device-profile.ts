@@ -198,7 +198,11 @@ export function getSupportedVideoRangeTypes(
   if (hlg) ranges.push('HLG');
   if (!DOLBY_VISION_CODECS.includes(codec)) return ranges;
 
-  const dvProfiles = hdr.includes('dolbyVision') ? options.profiles : undefined;
+  // An empty profile list is treated like an unknown one (no DV rendering).
+  const dvProfiles =
+    hdr.includes('dolbyVision') && options.profiles && options.profiles.length > 0
+      ? options.profiles
+      : undefined;
   const dvDisplay = dvProfiles !== undefined;
   const fallback = !dvDisplay && (options.fallback ?? true);
   const has = (profile: number) => dvProfiles?.includes(profile) ?? false;
@@ -496,6 +500,22 @@ function subtitleProfiles(): SubtitleProfile[] {
 }
 
 /**
+ * Normalises `dolbyVision`: `'hls'` in `containers` is ignored (HLS is a
+ * delivery protocol; the segment container decides), and an empty `profiles`
+ * or `containers` list means "no Dolby Vision" (as if `dolbyVision` were absent).
+ */
+function normalizeDolbyVision(caps: MediaCapabilities): MediaCapabilities {
+  const dv = caps.dolbyVision;
+  if (!dv) return caps;
+  const containers = dv.containers.filter((c) => c !== 'hls');
+  const usable = dv.profiles.length > 0 && containers.length > 0;
+  const result: { -readonly [K in keyof MediaCapabilities]: MediaCapabilities[K] } = { ...caps };
+  if (usable) result.dolbyVision = { profiles: dv.profiles, containers };
+  else delete result.dolbyVision;
+  return result;
+}
+
+/**
  * Builds the Jellyfin `DeviceProfile` for a device's capabilities.
  *
  * - DirectPlay: every supported container × video codec, with only the audio
@@ -510,9 +530,10 @@ function subtitleProfiles(): SubtitleProfile[] {
  * - Subtitles: text as external VTT, ASS/PGS/VobSub burned in.
  */
 export function buildDeviceProfile(
-  caps: MediaCapabilities,
+  capabilities: MediaCapabilities,
   options: DeviceProfileOptions = {},
 ): DeviceProfile {
+  const caps = normalizeDolbyVision(capabilities);
   const bitrate =
     options.maxStreamingBitrate ?? caps.maxStreamingBitrate ?? DEFAULT_MAX_STREAMING_BITRATE;
   return {

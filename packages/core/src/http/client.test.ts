@@ -134,7 +134,7 @@ describe('createApiClient', () => {
     const authed = api.withAccessToken('t');
     expect(api.accessToken).toBeUndefined();
     expect(authed.url('/Items', { a: 1 }, { withToken: true })).toBe(
-      'http://srv:8096/jf/Items?a=1&api_key=t',
+      'http://srv:8096/jf/Items?a=1&ApiKey=t',
     );
     expect(authed.authorizationHeader()).toContain('Token="t"');
   });

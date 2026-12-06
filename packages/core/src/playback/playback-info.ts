@@ -34,7 +34,7 @@ export interface ExternalSubtitle {
 export interface PlaybackPlan {
   readonly itemId: string;
   readonly method: PlaybackMethod;
-  /** Absolute media URL (includes `api_key` where needed). */
+  /** Absolute media URL (includes the `ApiKey` token where needed). */
   readonly url: string;
   /** `hls` → an m3u8 playlist; `http` → a progressive file. */
   readonly protocol: 'http' | 'hls';
@@ -184,7 +184,7 @@ function absoluteUrl(api: ApiClient, relative: string): string {
     return absolute;
   }
   if (!isOnServer(parsed, api.address)) return absolute;
-  return `${absolute}${absolute.includes('?') ? '&' : '?'}api_key=${encodeURIComponent(api.accessToken)}`;
+  return `${absolute}${absolute.includes('?') ? '&' : '?'}ApiKey=${encodeURIComponent(api.accessToken)}`;
 }
 
 function firstContainer(container: string | null | undefined): string | undefined {

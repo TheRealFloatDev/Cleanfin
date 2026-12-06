@@ -67,7 +67,9 @@ export interface ApiClient {
   authorizationHeader(): string;
   /**
    * Absolute URL for `path` on this server. With `withToken`, appends
-   * `api_key=<token>` for consumers that cannot send headers (`<video src>`).
+   * `ApiKey=<token>` for consumers that cannot send headers (`<video src>`,
+   * trickplay sprites). Not `api_key`: Jellyfin 10.11+ rejects that legacy
+   * parameter unless "legacy authorization" is enabled on the server.
    */
   url(path: string, query?: QueryParams, options?: { withToken?: boolean }): string;
   /** Performs a request and returns the parsed JSON body (`undefined` for empty bodies). */
@@ -112,7 +114,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 
     url(path, query, urlOptions) {
       const withToken = urlOptions?.withToken === true && options.accessToken !== undefined;
-      return joinUrl(address, path, withToken ? { ...query, api_key: options.accessToken } : query);
+      return joinUrl(address, path, withToken ? { ...query, ApiKey: options.accessToken } : query);
     },
 
     async request<T>(method: HttpMethod, path: string, requestOptions: RequestOptions = {}) {

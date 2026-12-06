@@ -1,5 +1,6 @@
 import type { ClientInfo, DeviceInfo } from './device';
 import { createApiClient, type ApiClient, type FetchFn } from './http/client';
+import type { UnauthorizedError } from './http/errors';
 import type { Profile } from './profile';
 
 /**
@@ -15,7 +16,14 @@ export interface UserSession {
 /** Creates the {@link UserSession} for a stored profile. */
 export function createUserSession(
   profile: Profile,
-  deps: { device: DeviceInfo; client: ClientInfo; fetch?: FetchFn; timeoutMs?: number },
+  deps: {
+    device: DeviceInfo;
+    client: ClientInfo;
+    fetch?: FetchFn;
+    timeoutMs?: number;
+    /** Passed to the {@link ApiClient}: called on the first 401 (token revoked/expired). */
+    onUnauthorized?: (error: UnauthorizedError) => void;
+  },
 ): UserSession {
   return {
     api: createApiClient({
@@ -25,6 +33,7 @@ export function createUserSession(
       client: deps.client,
       fetch: deps.fetch,
       timeoutMs: deps.timeoutMs,
+      onUnauthorized: deps.onUnauthorized,
     }),
     serverId: profile.server.id,
     userId: profile.user.id,
