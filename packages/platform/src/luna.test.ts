@@ -58,6 +58,36 @@ describe('createLunaClient', () => {
     ).rejects.toMatchObject({ kind: 'parse' });
   });
 
+  it('cancels the bridge after a one-shot response (success or error)', async () => {
+    const fake = fakeBridgeFactory({
+      [SYSPROP]: () => ({ returnValue: true }),
+      'luna://a.b/c': () => ({ returnValue: false, errorCode: 1 }),
+    });
+    const luna = createLunaClient({ createBridge: fake.factory });
+    await luna.call('com.webos.service.tv.systemproperty', 'getSystemInfo');
+    expect(fake.cancelled).toBe(1);
+    await luna.call('a.b', 'c').catch(() => undefined);
+    expect(fake.cancelled).toBe(2);
+  });
+
+  it('still resolves when cancel() throws after a response', async () => {
+    const luna = createLunaClient({
+      createBridge: () => {
+        const bridge = {
+          onservicecallback: null as ((m: string) => void) | null,
+          call() {
+            queueMicrotask(() => bridge.onservicecallback?.('{"returnValue":true,"x":1}'));
+          },
+          cancel() {
+            throw new Error('already closed');
+          },
+        };
+        return bridge;
+      },
+    });
+    await expect(luna.call('a.b', 'c')).resolves.toMatchObject({ x: 1 });
+  });
+
   it('times out and cancels a hanging call', async () => {
     vi.useFakeTimers();
     const fake = fakeBridgeFactory({ [SYSPROP]: 'hang' });

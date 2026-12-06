@@ -3,7 +3,8 @@
  *
  * Talks to `PalmServiceBridge` directly (the same mechanism webOSTV.js uses
  * internally) instead of bundling webOSTV.js. One-shot calls only; every call
- * has a timeout so a missing/hanging service never blocks app start.
+ * has a timeout so a missing/hanging service never blocks app start, and the
+ * bridge is cancelled after the answer (or the timeout).
  */
 
 /** The `PalmServiceBridge` instance API injected by the webOS web runtime. */
@@ -132,6 +133,13 @@ export function createLunaClient(options: LunaClientOptions): LunaClient {
 
         bridge.onservicecallback = (message: string) => {
           if (!finish()) return;
+          // One-shot call (no `subscribe`): close the bridge after the first
+          // answer, as webOSTV.js does, so the service can release it.
+          try {
+            bridge.cancel();
+          } catch {
+            // Ignore: the answer is what matters.
+          }
           let response: unknown;
           try {
             response = JSON.parse(message);

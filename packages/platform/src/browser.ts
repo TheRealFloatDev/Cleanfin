@@ -6,12 +6,7 @@ import { deviceNameFromUserAgent, generateDeviceId, loadOrCreateDeviceId } from 
 import { mapKeyEvent, type KeyCodeMap } from './keys';
 import { createMediaProbe, probeAny, type MediaProbe } from './probe';
 import { createMousePointerSignal, createVisibilitySignal, defaultWindow } from './shared';
-import {
-  createWebStorage,
-  DEFAULT_STORAGE_PREFIX,
-  probeLocalStorage,
-  type WebStorage,
-} from './storage';
+import { createLocalStorage, DEFAULT_STORAGE_PREFIX, type WebStorage } from './storage';
 import type {
   AudioCodec,
   ContainerFormat,
@@ -53,6 +48,8 @@ export interface BrowserPlatform extends Platform {
 
 interface WakeLockSentinelLike {
   release(): Promise<void>;
+  /** Fires `release` when the lock is released (by us or by the browser). */
+  addEventListener?(type: 'release', listener: () => void): void;
 }
 interface WakeLockLike {
   request(type: 'screen'): Promise<WakeLockSentinelLike>;
@@ -63,10 +60,7 @@ export function createBrowserPlatform(options: BrowserPlatformOptions = {}): Bro
   const doc = win?.document;
   const userAgent = options.userAgent ?? win?.navigator.userAgent ?? '';
   const disposer = new Disposer();
-  const storage = createWebStorage(
-    probeLocalStorage(win),
-    options.storagePrefix ?? DEFAULT_STORAGE_PREFIX,
-  );
+  const storage = createLocalStorage(win, options.storagePrefix ?? DEFAULT_STORAGE_PREFIX);
 
   let deviceInfo: Promise<PlatformDeviceInfo> | undefined;
   let capabilities: Promise<MediaCapabilities> | undefined;
@@ -74,15 +68,36 @@ export function createBrowserPlatform(options: BrowserPlatformOptions = {}): Bro
   // --- Screensaver via Screen Wake Lock API (Chromium 84+; absent on Chromium 79).
   const wakeLock = (win?.navigator as { wakeLock?: WakeLockLike } | undefined)?.wakeLock;
   let wantWakeLock = false;
+  let disposed = false;
+  let requesting = false;
   let sentinel: WakeLockSentinelLike | null = null;
   const acquire = (): void => {
-    if (!wakeLock || sentinel) return;
-    wakeLock.request('screen').then(
+    if (!wakeLock || disposed || !wantWakeLock || sentinel || requesting) return;
+    requesting = true;
+    let request: Promise<WakeLockSentinelLike>;
+    try {
+      request = wakeLock.request('screen');
+    } catch {
+      requesting = false;
+      return;
+    }
+    request.then(
       (lock) => {
-        if (wantWakeLock) sentinel = lock;
-        else void lock.release().catch(() => undefined);
+        requesting = false;
+        if (!wantWakeLock || disposed) {
+          void lock.release().catch(() => undefined);
+          return;
+        }
+        sentinel = lock;
+        // The browser/system may release the lock on its own (page hidden,
+        // battery saver); forget it then so the next request is not skipped.
+        lock.addEventListener?.('release', () => {
+          if (sentinel === lock) sentinel = null;
+        });
       },
-      () => undefined, // Denied (e.g. tab hidden): retried on next visibility change.
+      () => {
+        requesting = false; // Denied (e.g. tab hidden): retried on next visibility change.
+      },
     );
   };
   const release = (): void => {
@@ -138,12 +153,14 @@ export function createBrowserPlatform(options: BrowserPlatformOptions = {}): Bro
     },
 
     setScreensaverEnabled(enabled) {
+      if (disposed) return;
       wantWakeLock = !enabled;
       if (wantWakeLock) acquire();
       else release();
     },
 
     dispose() {
+      disposed = true;
       wantWakeLock = false;
       disposer.dispose();
     },

@@ -6,16 +6,24 @@ import {
   WEBOS_CAPABILITY_TABLE,
   webosVersionFromChromium,
   webosVersionFromPlatformMajor,
+  type WebosCapabilityOverrides,
 } from './webos-capabilities';
 
 const AV1_MIME = 'video/mp4; codecs="av01.0.13M.10"';
 const DV5_MIME = 'video/mp4; codecs="dvh1.05.06"';
 const DTS_MIME = 'video/mp4; codecs="dts-"';
+const VP9P2_MIME = 'video/mp4; codecs="vp09.02.51.10"';
 
-function resolve(version: number, supported: string[] = [], uhd: boolean | null = true) {
+function resolve(
+  version: number,
+  supported: string[] = [],
+  uhd: boolean | null = true,
+  overrides?: WebosCapabilityOverrides,
+) {
   return resolveWebosCapabilities(capabilityEntryFor(version), {
     probe: fakeProbe(supported),
     uhd,
+    ...(overrides ? { overrides } : {}),
   });
 }
 
@@ -70,7 +78,7 @@ describe('capability table', () => {
 });
 
 describe('webOS 6 (OLED55A19LA)', () => {
-  const caps = resolve(6, [DV5_MIME]);
+  const caps = resolve(6, [DV5_MIME, VP9P2_MIME]);
 
   it('direct-plays mp4/mkv/ts/hls but not webm without probe', () => {
     expect(caps.containers).toEqual(['mp4', 'mkv', 'ts', 'hls']);
@@ -98,6 +106,14 @@ describe('webOS 6 (OLED55A19LA)', () => {
       maxBitDepth: 10,
       maxLevel: 13,
     });
+  });
+
+  it('reports VP9 profile 2 (10-bit HDR) only when vp09.02 probes positive', () => {
+    const noProbe = resolve(6, [DV5_MIME]).video.find((v) => v.codec === 'vp9');
+    expect(noProbe).toMatchObject({ profiles: ['profile 0'], maxBitDepth: 8 });
+    expect(noProbe?.hdr).toBeUndefined();
+    const probed = caps.video.find((v) => v.codec === 'vp9');
+    expect(probed).toMatchObject({ maxBitDepth: 10, hdr: ['hdr10', 'hlg'] });
   });
 
   it('decodes the documented audio codecs, never DTS or TrueHD', () => {
@@ -128,20 +144,20 @@ describe('webOS 6 (OLED55A19LA)', () => {
 });
 
 describe('other webOS versions', () => {
-  it('webOS 4 has no AV1 even if probed, DTS only if probed', () => {
+  it('webOS 4 has no AV1 even if probed', () => {
     expect(resolve(4, [AV1_MIME]).video.some((v) => v.codec === 'av1')).toBe(false);
-    expect(resolve(4).audio).not.toContain('dts');
-    expect(resolve(4, [DTS_MIME]).audio).toContain('dts');
   });
+
+  it.each([4, 5, 6, 22, 23, 24, 25])(
+    'webOS %i never reports DTS by default, even if probed',
+    (v) => {
+      expect(resolve(v, [DTS_MIME, 'video/mp4; codecs="dts+"']).audio).not.toContain('dts');
+    },
+  );
 
   it('webOS 5 and 22 equal webOS 6', () => {
     expect(resolve(5, [AV1_MIME])).toEqual(resolve(6, [AV1_MIME]));
     expect(resolve(22, [AV1_MIME])).toEqual(resolve(6, [AV1_MIME]));
-  });
-
-  it('webOS 23 re-enables DTS when probed', () => {
-    expect(resolve(23, [DTS_MIME]).audio).toContain('dts');
-    expect(resolve(23).audio).not.toContain('dts');
   });
 
   it('webOS 25 allows Dolby Vision from MKV', () => {
@@ -160,5 +176,31 @@ describe('other webOS versions', () => {
     expect(fhd.video.find((v) => v.codec === 'h264')?.maxLevel).toBe(42);
     expect(fhd.hdr).toEqual([]);
     expect(fhd.dolbyVision).toBeUndefined();
+  });
+});
+
+describe('capability overrides', () => {
+  it('reports DTS only when explicitly enabled', () => {
+    expect(resolve(6, [], true, { dts: true }).audio).toContain('dts');
+    expect(resolve(23, [], true, { dts: true }).audio).toContain('dts');
+    expect(resolve(23, [DTS_MIME], true, { dts: false }).audio).not.toContain('dts');
+  });
+
+  it('can switch off the AC3/EAC3 passthrough assumption', () => {
+    expect(resolve(6, [], true, { passthrough: false }).audioPassthrough).toEqual([]);
+    expect(resolve(6, [], true, { passthrough: true }).audioPassthrough).toEqual(['ac3', 'eac3']);
+  });
+
+  it('can switch off the Dolby Vision profile 8 assumption', () => {
+    const withoutP8 = resolve(6, [DV5_MIME], true, { dolbyVisionProfile8: false });
+    expect(withoutP8.dolbyVision?.profiles).toEqual([5]);
+    const noDv = resolve(6, [], true, { dolbyVisionProfile8: false });
+    expect(noDv.dolbyVision).toBeUndefined();
+    expect(noDv.hdr).toEqual(['hdr10', 'hlg']);
+    expect(noDv.video.find((v) => v.codec === 'hevc')?.hdr).toEqual(['hdr10', 'hlg']);
+  });
+
+  it('leaves the defaults unchanged for an empty override object', () => {
+    expect(resolve(6, [DV5_MIME], true, {})).toEqual(resolve(6, [DV5_MIME]));
   });
 });

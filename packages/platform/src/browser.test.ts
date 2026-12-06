@@ -139,6 +139,58 @@ describe('browser platform', () => {
       expect(release).toHaveBeenCalledTimes(1);
       p.dispose();
     });
+
+    it('never requests a wake lock after dispose()', async () => {
+      const request = vi.fn(() => Promise.resolve({ release: () => Promise.resolve() }));
+      const win = fakeWindow({ navigator: { value: { userAgent: 'x', wakeLock: { request } } } });
+      const p = createBrowserPlatform({ window: win });
+      p.dispose();
+      p.setScreensaverEnabled(false);
+      setVisibility('hidden');
+      setVisibility('visible');
+      await Promise.resolve();
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('releases a lock that is granted after dispose()', async () => {
+      let grant: ((lock: { release: () => Promise<void> }) => void) | undefined;
+      const request = vi.fn(
+        () =>
+          new Promise<{ release: () => Promise<void> }>((resolve) => {
+            grant = resolve;
+          }),
+      );
+      const release = vi.fn(() => Promise.resolve());
+      const win = fakeWindow({ navigator: { value: { userAgent: 'x', wakeLock: { request } } } });
+      const p = createBrowserPlatform({ window: win });
+      p.setScreensaverEnabled(false);
+      p.setScreensaverEnabled(false); // no second request while one is pending
+      expect(request).toHaveBeenCalledTimes(1);
+      p.dispose();
+      grant?.({ release });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    it('re-acquires after the system released the lock (release event)', async () => {
+      const sentinels: EventTarget[] = [];
+      const request = vi.fn(() => {
+        const sentinel = Object.assign(new EventTarget(), { release: () => Promise.resolve() });
+        sentinels.push(sentinel);
+        return Promise.resolve(sentinel);
+      });
+      const win = fakeWindow({ navigator: { value: { userAgent: 'x', wakeLock: { request } } } });
+      const p = createBrowserPlatform({ window: win });
+      p.setScreensaverEnabled(false);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(request).toHaveBeenCalledTimes(1);
+      sentinels[0]?.dispatchEvent(new Event('release'));
+      p.setScreensaverEnabled(false);
+      expect(request).toHaveBeenCalledTimes(2);
+      p.dispose();
+    });
   });
 });
 

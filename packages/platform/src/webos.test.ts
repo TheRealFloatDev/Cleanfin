@@ -1,7 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLunaClient } from './luna';
-import { fakeBridgeFactory, fakeProbe, fakeWindow, type LunaHandler } from './test-utils';
-import { createWebosPlatform, webosDeviceName, type WebosPlatform } from './webos';
+import {
+  fakeBridgeFactory,
+  fakeProbe,
+  fakeWindow,
+  type DelayedLunaHandler,
+  type LunaHandler,
+} from './test-utils';
+import type { WebosCapabilityOverrides } from './webos-capabilities';
+import {
+  createWebosPlatform,
+  DEFAULT_STARTUP_TIMEOUT_MS,
+  webosDeviceName,
+  type WebosPlatform,
+} from './webos';
 
 const UA_WEBOS6 =
   'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Safari/537.36 WebAppManager';
@@ -25,19 +37,28 @@ const LGUDID_OK = {
 };
 
 function setup(
-  handlers: Record<string, LunaHandler | 'hang'>,
-  extra: { userAgent?: string; window?: Window; useHardwareId?: boolean } = {},
+  handlers: Record<string, LunaHandler | DelayedLunaHandler | 'hang'>,
+  extra: {
+    userAgent?: string;
+    window?: Window;
+    useHardwareId?: boolean;
+    lunaTimeoutMs?: number;
+    capabilityOverrides?: WebosCapabilityOverrides;
+  } = {},
 ) {
   const fake = fakeBridgeFactory(handlers);
   const platform = createWebosPlatform({
     window: extra.window ?? window,
     userAgent: extra.userAgent ?? UA_WEBOS6,
-    luna: createLunaClient({ createBridge: fake.factory, timeoutMs: 100 }),
+    luna: createLunaClient({ createBridge: fake.factory, timeoutMs: extra.lunaTimeoutMs ?? 100 }),
     probe: fakeProbe(),
     ...(extra.useHardwareId === undefined ? {} : { useHardwareId: extra.useHardwareId }),
+    ...(extra.capabilityOverrides ? { capabilityOverrides: extra.capabilityOverrides } : {}),
   });
   return { platform, fake };
 }
+
+const late = (delayMs: number, handler: LunaHandler): DelayedLunaHandler => ({ delayMs, handler });
 
 describe('webOS platform', () => {
   let platform: WebosPlatform | undefined;
@@ -178,6 +199,121 @@ describe('webOS platform', () => {
       await p.getDeviceInfo();
       await p.getMediaCapabilities();
       expect(fake.calls.filter((c) => c.uri === SYSPROP)).toHaveLength(1);
+    });
+  });
+
+  describe('startup with a slow or silent Luna bridge', () => {
+    it('uses a 600 ms startup limit', () => {
+      expect(DEFAULT_STARTUP_TIMEOUT_MS).toBe(600);
+    });
+
+    it('starts the Luna calls at construction', () => {
+      const { platform: p, fake } = setup({ [SYSPROP]: 'hang', [DEVICE_ID]: 'hang' });
+      platform = p;
+      expect(fake.calls.map((c) => c.uri).sort()).toEqual([DEVICE_ID, SYSPROP].sort());
+    });
+
+    it('does not ask for the LGUDID when an id is already stored', () => {
+      localStorage.setItem('cleanfin:deviceId', 'cf-0123456789abcdef');
+      const { platform: p, fake } = setup({ [SYSPROP]: 'hang', [DEVICE_ID]: 'hang' });
+      platform = p;
+      expect(fake.calls.some((c) => c.uri === DEVICE_ID)).toBe(false);
+    });
+
+    it('resolves capabilities and device info from local data after 600 ms', async () => {
+      vi.useFakeTimers();
+      const win = fakeWindow({
+        webOSSystem: { value: { deviceInfo: JSON.stringify({ modelName: '55UP75006LF' }) } },
+      });
+      ({ platform } = setup(
+        { [SYSPROP]: 'hang', [DEVICE_ID]: 'hang' },
+        { window: win, lunaTimeoutMs: 3000 },
+      ));
+      let caps: unknown;
+      let info: { deviceId: string; deviceName: string } | undefined;
+      void platform.getMediaCapabilities().then((c) => (caps = c));
+      void platform.getDeviceInfo().then((i) => (info = i));
+      await vi.advanceTimersByTimeAsync(599);
+      expect(caps).toBeUndefined();
+      expect(info).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(caps).toMatchObject({ containers: ['mp4', 'mkv', 'ts', 'hls'] });
+      expect(info).toEqual({
+        deviceName: 'LG 55UP75006LF',
+        deviceId: expect.stringMatching(/^cf-/) as unknown,
+      });
+    });
+
+    it('uses Luna results that arrive within the limit', async () => {
+      vi.useFakeTimers();
+      ({ platform } = setup(
+        {
+          [SYSPROP]: late(300, () => ({ ...A1_SYSTEM_INFO, UHD: 'false' })),
+          [DEVICE_ID]: late(300, () => LGUDID_OK),
+        },
+        { lunaTimeoutMs: 3000 },
+      ));
+      const caps = platform.getMediaCapabilities();
+      const info = platform.getDeviceInfo();
+      await vi.advanceTimersByTimeAsync(300);
+      expect((await caps).video.every((v) => v.maxWidth === 1920)).toBe(true);
+      expect(await info).toMatchObject({ deviceName: 'LG OLED55A19LA' });
+      expect((await info).deviceId).toMatch(/^lg-/);
+    });
+
+    it('keeps the first-run random id when the LGUDID arrives too late', async () => {
+      vi.useFakeTimers();
+      const handlers = {
+        [SYSPROP]: late(2000, () => A1_SYSTEM_INFO),
+        [DEVICE_ID]: late(2000, () => LGUDID_OK),
+      };
+      const first = setup(handlers, { lunaTimeoutMs: 3000 }).platform;
+      const pending = first.getDeviceInfo();
+      await vi.advanceTimersByTimeAsync(600);
+      const { deviceId } = await pending;
+      expect(deviceId).toMatch(/^cf-/);
+      await vi.advanceTimersByTimeAsync(2000); // late LGUDID answer
+      expect(localStorage.getItem('cleanfin:deviceId')).toBe(deviceId);
+      const later = await first.getDeviceInfo();
+      expect(later.deviceId).toBe(deviceId);
+      // The name is refined once Luna answered; the id stays.
+      expect(later.deviceName).toBe('LG OLED55A19LA');
+      first.dispose();
+
+      // Next start: the stored id wins although the LGUDID now answers at once.
+      ({ platform } = setup({ [SYSPROP]: () => A1_SYSTEM_INFO, [DEVICE_ID]: () => LGUDID_OK }));
+      expect((await platform.getDeviceInfo()).deviceId).toBe(deviceId);
+    });
+
+    it('waits for the LGUDID up to the Luna timeout when storage is not persistent', async () => {
+      vi.useFakeTimers();
+      const win = fakeWindow({
+        localStorage: {
+          get() {
+            throw new Error('SecurityError');
+          },
+        },
+      });
+      ({ platform } = setup(
+        { [SYSPROP]: 'hang', [DEVICE_ID]: late(1500, () => LGUDID_OK) },
+        { window: win, lunaTimeoutMs: 3000 },
+      ));
+      const pending = platform.getDeviceInfo();
+      await vi.advanceTimersByTimeAsync(1500);
+      expect((await pending).deviceId).toMatch(/^lg-/);
+    });
+
+    it('passes capability overrides through (DTS off by default)', async () => {
+      ({ platform } = setup({ [SYSPROP]: () => A1_SYSTEM_INFO }));
+      expect((await platform.getMediaCapabilities()).audio).not.toContain('dts');
+      platform.dispose();
+      ({ platform } = setup(
+        { [SYSPROP]: () => A1_SYSTEM_INFO },
+        { capabilityOverrides: { dts: true, passthrough: false } },
+      ));
+      const caps = await platform.getMediaCapabilities();
+      expect(caps.audio).toContain('dts');
+      expect(caps.audioPassthrough).toEqual([]);
     });
   });
 

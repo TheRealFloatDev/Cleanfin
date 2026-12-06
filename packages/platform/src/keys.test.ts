@@ -46,6 +46,18 @@ describe('browser key mapping', () => {
     expect(map({ keyCode: 179 })).toBe('playPause');
   });
 
+  it.each(['', 'Unidentified', 'Dead'])('falls back to keyCode when key is %j', (key) => {
+    expect(map({ key, keyCode: 38 })).toBe('up');
+    expect(map({ key, keyCode: 27 })).toBe('back');
+  });
+
+  it('ignores keys named like Object.prototype members', () => {
+    for (const key of ['toString', 'constructor', 'hasOwnProperty', '__proto__', 'valueOf']) {
+      expect(map({ key })).toBeNull();
+      expect(mapKeyEvent(keyEvent({ key }), TIZEN_KEY_CODES)).toBeNull();
+    }
+  });
+
   it('ignores unknown keys and modifier combos', () => {
     expect(map({ key: 'a' })).toBeNull();
     expect(map({ key: 'F5' })).toBeNull();
@@ -84,6 +96,60 @@ describe('browser key mapping', () => {
       expect(map({ key: 'Enter', target: input('checkbox') })).toBe('select');
       expect(map({ key: ' ', target: input('button') })).toBe('playPause');
     });
+
+    it.each(['number', 'range', 'date', 'time', 'datetime-local', 'month', 'week'])(
+      'does not map Up/Down in <input type=%s> (they change the value)',
+      (type) => {
+        const target = input(type);
+        expect(map({ key: 'ArrowUp', target })).toBeNull();
+        expect(map({ key: 'ArrowDown', target })).toBeNull();
+        expect(map({ key: 'Escape', target })).toBe('back');
+      },
+    );
+
+    it('treats role=textbox and the contenteditable attribute as editable', () => {
+      const textbox = document.createElement('div');
+      textbox.setAttribute('role', 'textbox');
+      expect(map({ key: 'k', target: textbox })).toBeNull();
+      expect(map({ key: 'ArrowDown', target: textbox })).toBe('down');
+      textbox.setAttribute('aria-multiline', 'true');
+      expect(map({ key: 'ArrowDown', target: textbox })).toBeNull();
+
+      const editable = document.createElement('div');
+      editable.setAttribute('contenteditable', '');
+      expect(map({ key: 'ArrowDown', target: editable })).toBeNull();
+      editable.setAttribute('contenteditable', 'false');
+      expect(map({ key: 'ArrowDown', target: editable })).toBe('down');
+    });
+
+    it('does not treat readonly or disabled inputs as editable', () => {
+      const readonly = input();
+      readonly.readOnly = true;
+      const disabled = input();
+      disabled.disabled = true;
+      const area = document.createElement('textarea');
+      area.readOnly = true;
+      for (const target of [readonly, disabled, area]) {
+        expect(map({ key: 'ArrowLeft', target })).toBe('left');
+        expect(map({ key: 'k', target })).toBe('playPause');
+      }
+    });
+
+    it('uses composedPath()[0] (shadow DOM) instead of the retargeted target', () => {
+      const field = input();
+      const event = {
+        key: 'k',
+        target: document.body, // shadow host after retargeting
+        composedPath: () => [field, document.body],
+      } as unknown as KeyboardEvent;
+      expect(platform.mapKey(event)).toBeNull();
+      const emptyPath = {
+        key: 'k',
+        target: field,
+        composedPath: () => [],
+      } as unknown as KeyboardEvent;
+      expect(platform.mapKey(emptyPath)).toBeNull();
+    });
   });
 });
 
@@ -91,7 +157,9 @@ describe('editableKind', () => {
   it('classifies targets', () => {
     expect(editableKind(input())).toBe('single-line');
     expect(editableKind(input('password'))).toBe('single-line');
-    expect(editableKind(input('range'))).toBeNull();
+    expect(editableKind(input('range'))).toBe('value');
+    expect(editableKind(input('number'))).toBe('value');
+    expect(editableKind(input('checkbox'))).toBeNull();
     expect(editableKind(document.createElement('textarea'))).toBe('multi-line');
     expect(editableKind(document.createElement('button'))).toBeNull();
     expect(editableKind(null)).toBeNull();

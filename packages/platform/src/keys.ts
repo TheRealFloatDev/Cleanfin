@@ -15,6 +15,8 @@ export interface KeyLike {
   readonly altKey?: boolean;
   readonly metaKey?: boolean;
   readonly target?: EventTarget | null;
+  /** Preferred over `target` when present (sees into shadow roots). */
+  composedPath?(): EventTarget[];
 }
 
 /** Reads the legacy `keyCode` without tripping deprecation lint at call sites. */
@@ -143,29 +145,86 @@ const NON_TEXT_INPUT_TYPES = new Set([
   'hidden',
   'image',
   'radio',
-  'range',
   'reset',
   'submit',
 ]);
 
-export type EditableKind = 'single-line' | 'multi-line' | 'select';
+/**
+ * Inputs whose value the arrow keys change (spin buttons, sliders, date
+ * segments). Up/Down must stay with the control, so they are not mapped.
+ */
+const VALUE_INPUT_TYPES = new Set([
+  'number',
+  'range',
+  'date',
+  'time',
+  'datetime-local',
+  'month',
+  'week',
+]);
+
+/** `contenteditable` attribute values that make an element editable. */
+const CONTENT_EDITABLE_VALUES = new Set(['', 'true', 'plaintext-only']);
 
 /**
- * Classifies an event target as a text-editing control. Uses tag names and
- * properties instead of `instanceof` so it works across windows/realms.
+ * - `single-line`: text input; Up/Down still leave the field.
+ * - `multi-line`: textarea, contenteditable, multi-line textbox; arrows stay inside.
+ * - `select`: arrows change the selection.
+ * - `value`: number/range/date… inputs; arrows change the value.
+ */
+export type EditableKind = 'single-line' | 'multi-line' | 'select' | 'value';
+
+/**
+ * Classifies an event target as a control that consumes editing keys. Uses
+ * tag names and properties instead of `instanceof` so it works across
+ * windows/realms. Read-only and disabled form controls do not count.
  */
 export function editableKind(target: EventTarget | null | undefined): EditableKind | null {
   if (!target || typeof target !== 'object') return null;
-  const el = target as Partial<HTMLElement> & { type?: unknown };
+  const el = target as Partial<HTMLInputElement>;
   const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    if (el.disabled === true) return null;
+    if (tag !== 'SELECT' && el.readOnly === true) return null;
+  }
   if (tag === 'INPUT') {
     const type = typeof el.type === 'string' ? el.type.toLowerCase() : 'text';
+    if (VALUE_INPUT_TYPES.has(type)) return 'value';
     return NON_TEXT_INPUT_TYPES.has(type) ? null : 'single-line';
   }
   if (tag === 'TEXTAREA') return 'multi-line';
   if (tag === 'SELECT') return 'select';
   if (el.isContentEditable === true) return 'multi-line';
+  const attr = (name: string): string | null =>
+    typeof el.getAttribute === 'function' ? el.getAttribute(name) : null;
+  const contentEditable = attr('contenteditable');
+  if (contentEditable !== null && CONTENT_EDITABLE_VALUES.has(contentEditable.toLowerCase())) {
+    return 'multi-line';
+  }
+  if (attr('role') === 'textbox') {
+    return attr('aria-multiline') === 'true' ? 'multi-line' : 'single-line';
+  }
   return null;
+}
+
+/** Own-property lookup, so keys like `toString` never hit `Object.prototype`. */
+function lookup<K extends PropertyKey, V>(table: Readonly<Record<K, V>>, key: K): V | null {
+  return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : null;
+}
+
+/**
+ * `key` values that carry no information: empty, `Unidentified` (common for
+ * TV remote buttons) and `Dead` (dead keys / IME). The keyCode decides then.
+ */
+const NO_KEY = new Set(['', 'Unidentified', 'Dead']);
+
+/** The innermost target: `composedPath()[0]` sees through shadow roots. */
+function originalTarget(event: KeyLike): EventTarget | null | undefined {
+  if (typeof event.composedPath === 'function') {
+    const [first] = event.composedPath();
+    if (first) return first;
+  }
+  return event.target;
 }
 
 /**
@@ -177,16 +236,14 @@ export function mapKeyEvent(event: KeyLike, platformCodes?: KeyCodeMap): InputAc
   if (event.ctrlKey === true || event.altKey === true || event.metaKey === true) return null;
 
   const code = legacyKeyCode(event);
-  const key = event.key ?? '';
-  let action: InputAction | null = null;
-  if (platformCodes && code in platformCodes) action = platformCodes[code] ?? null;
-  if (action === null && key in KEYBOARD_KEYS) action = KEYBOARD_KEYS[key] ?? null;
-  if (action === null && !key && code in KEYBOARD_KEY_CODES) {
-    action = KEYBOARD_KEY_CODES[code] ?? null;
-  }
+  const rawKey = event.key ?? '';
+  const key = NO_KEY.has(rawKey) ? '' : rawKey;
+  let action: InputAction | null = platformCodes ? lookup(platformCodes, code) : null;
+  if (action === null && key) action = lookup(KEYBOARD_KEYS, key);
+  if (action === null && !key) action = lookup(KEYBOARD_KEY_CODES, code);
   if (action === null) return null;
 
-  const kind = editableKind(event.target);
+  const kind = editableKind(originalTarget(event));
   if (kind === null) return action;
   if (TEXT_EDITING_KEYS.has(key) || (!key && TEXT_EDITING_KEY_CODES.has(code))) return null;
   if (ACTIONS_IN_TEXT_FIELD.has(action)) return action;

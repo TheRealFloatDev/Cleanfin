@@ -21,10 +21,34 @@ describe('detectPlatform', () => {
   });
 
   it('trusts runtime globals over the user agent', () => {
-    expect(detectPlatform(UA_DESKTOP, { webOSSystem: {} })).toBe('webos');
-    expect(detectPlatform(UA_DESKTOP, { PalmSystem: {} })).toBe('webos');
-    expect(detectPlatform(UA_DESKTOP, { tizen: {} })).toBe('tizen');
+    expect(detectPlatform(UA_DESKTOP, { webOSSystem: { deviceInfo: '{}' } })).toBe('webos');
+    expect(detectPlatform(UA_DESKTOP, { PalmSystem: { launchParams: '{}' } })).toBe('webos');
+    expect(detectPlatform(UA_DESKTOP, { tizen: { application: {} } })).toBe('tizen');
     expect(detectPlatform(UA_DESKTOP, {})).toBe('browser');
+  });
+
+  it('ignores DOM elements exposed as named window properties', () => {
+    // Browsers expose `<div id="tizen">` as `window.tizen` (jsdom does not
+    // implement named access, so the window-like object is built by hand).
+    for (const id of ['tizen', 'webOSSystem', 'PalmSystem']) {
+      const el = document.createElement('div');
+      el.id = id;
+      expect(detectPlatform(UA_DESKTOP, { [id]: el })).toBe('browser');
+    }
+    // Several elements with that id: `window.tizen` is an HTMLCollection.
+    const parent = document.createElement('div');
+    parent.innerHTML = '<p id="tizen"></p><p id="tizen"></p>';
+    expect(detectPlatform(UA_DESKTOP, { tizen: parent.children })).toBe('browser');
+    // A form whose controls happen to carry the expected member names.
+    const form = document.createElement('form');
+    form.innerHTML = '<input name="application"><input name="deviceInfo">';
+    expect(detectPlatform(UA_DESKTOP, { tizen: form, webOSSystem: form })).toBe('browser');
+  });
+
+  it('ignores globals without the expected members', () => {
+    expect(detectPlatform(UA_DESKTOP, { tizen: {}, webOSSystem: 'x', PalmSystem: 1 })).toBe(
+      'browser',
+    );
   });
 
   it('uses navigator.userAgent by default', () => {
@@ -44,7 +68,7 @@ describe('createPlatform', () => {
   });
 
   it('detects webOS from injected globals', () => {
-    const win = fakeWindow({ webOSSystem: { value: {} } });
+    const win = fakeWindow({ webOSSystem: { value: { deviceInfo: '{}' } } });
     const platform = createPlatform({ window: win, userAgent: UA_DESKTOP });
     expect(platform.id).toBe('webos');
     platform.dispose();

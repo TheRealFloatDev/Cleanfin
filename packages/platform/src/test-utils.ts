@@ -41,12 +41,20 @@ export function fakeProbe(supported: readonly string[] = []): MediaProbe {
 
 export type LunaHandler = (params: Record<string, unknown>) => unknown;
 
+/** A handler whose response is delivered after `delayMs` (via `setTimeout`). */
+export interface DelayedLunaHandler {
+  readonly delayMs: number;
+  readonly handler: LunaHandler;
+}
+
 /**
  * Fake `PalmServiceBridge`: `handlers[uri]` returns the response object
- * (answered asynchronously), `'hang'` never answers, a thrown error makes
- * `call()` throw.
+ * (answered asynchronously), `'hang'` never answers, `{ delayMs, handler }`
+ * answers after a timer, a thrown error makes `call()` throw.
  */
-export function fakeBridgeFactory(handlers: Record<string, LunaHandler | 'hang'>): {
+export function fakeBridgeFactory(
+  handlers: Record<string, LunaHandler | DelayedLunaHandler | 'hang'>,
+): {
   factory: LunaBridgeFactory;
   calls: { uri: string; params: Record<string, unknown> }[];
   cancelled: number;
@@ -60,16 +68,19 @@ export function fakeBridgeFactory(handlers: Record<string, LunaHandler | 'hang'>
         call(uri, payload) {
           const params = JSON.parse(payload) as Record<string, unknown>;
           state.calls.push({ uri, params });
-          const handler = handlers[uri];
-          if (handler === 'hang') return;
+          const entry = handlers[uri];
+          if (entry === 'hang') return;
+          const handler = typeof entry === 'object' ? entry.handler : entry;
           const response = handler
             ? handler(params)
             : { returnValue: false, errorCode: -1, errorText: 'Unknown method' };
-          queueMicrotask(() => {
+          const deliver = (): void => {
             bridge.onservicecallback?.(
               typeof response === 'string' ? response : JSON.stringify(response),
             );
-          });
+          };
+          if (typeof entry === 'object') setTimeout(deliver, entry.delayMs);
+          else queueMicrotask(deliver);
         },
         cancel() {
           state.cancelled++;

@@ -16,6 +16,8 @@
  * Claims with `probe` are only kept if at least one MIME type passes a runtime
  * probe. Claims without `probe` are kept regardless, because `canPlayType` is
  * known to under-report on webOS (e.g. HEVC, Opus – see jellyfin-web).
+ * Claims with `toggle` are switched on/off by {@link WebosCapabilityOverrides}
+ * (DTS off by default; the passthrough and DV profile 8 assumptions on).
  *
  * To add a TV generation: append an entry to `WEBOS_CAPABILITY_TABLE` (usually
  * `derive(previous, {...})`) and, if needed, a Chromium version mapping.
@@ -32,11 +34,44 @@ import type {
 
 export type Evidence = 'lg-av-spec' | 'lg-product-spec' | 'jellyfin-web' | 'assumption';
 
+/**
+ * Switches for claims that cannot be verified at runtime. A failed direct play
+ * costs more than an audio transcode, so only well-founded assumptions are on
+ * by default. Meant to be set from the app's advanced settings.
+ */
+export interface WebosCapabilityOverrides {
+  /**
+   * Report DTS decoding. Default `false`: `canPlayType` is not trusted for
+   * DTS and 2020–2022 models ship without it. Enable only if the TV/firmware
+   * is known to decode DTS.
+   */
+  readonly dts?: boolean;
+  /**
+   * Report AC3/EAC3 bitstream passthrough (Atmos as E-AC-3 JOC). Default
+   * `true` (product spec sheet); disable if the audio chain cannot take it.
+   */
+  readonly passthrough?: boolean;
+  /**
+   * Report Dolby Vision profile 8 without a positive probe, like jellyfin-web.
+   * Default `true`; disable if DV P8 files show wrong colours.
+   */
+  readonly dolbyVisionProfile8?: boolean;
+}
+
+/** Defaults for {@link WebosCapabilityOverrides}. */
+export const DEFAULT_WEBOS_CAPABILITY_OVERRIDES: Readonly<Required<WebosCapabilityOverrides>> = {
+  dts: false,
+  passthrough: true,
+  dolbyVisionProfile8: true,
+};
+
 export interface Claim<T> {
   readonly value: T;
   readonly evidence: readonly Evidence[];
   /** Runtime probe MIME types; claim is dropped unless one of them passes. */
   readonly probe?: readonly string[];
+  /** Override switch that must be on for this claim to be kept. */
+  readonly toggle?: keyof WebosCapabilityOverrides;
   /** Why / what to verify. */
   readonly note?: string;
 }
@@ -114,7 +149,8 @@ const VP9_PROFILE_2: Claim<VideoCodecSupport> = {
     hdr: ['hdr10', 'hlg'],
   },
   evidence: ['assumption'],
-  note: 'Profile 2 (10-bit HDR) is not named by LG; assumed from YouTube HDR support. Verify.',
+  probe: ['video/mp4; codecs="vp09.02.51.10"', 'video/webm; codecs="vp09.02.51.10"'],
+  note: 'Profile 2 (10-bit HDR) is not named by LG; kept only if the vp09.02 runtime probe agrees. Verify.',
 };
 
 const AV1: Claim<VideoCodecSupport> = {
@@ -182,22 +218,31 @@ const AUDIO_BASE: readonly AudioClaim[] = [
   },
 ];
 
-const DTS_PROBED: AudioClaim = {
+/**
+ * DTS is never reported unless the user enables it (`overrides.dts`), on any
+ * version. Not probed: a positive `canPlayType` is not trusted, and a failed
+ * direct play costs more than an audio transcode.
+ */
+const DTS: AudioClaim = {
   value: 'dts',
-  evidence: ['jellyfin-web'],
-  probe: ['video/mp4; codecs="dts-"', 'video/mp4; codecs="dts+"'],
-  note: 'jellyfin-web trusts canPlayType for DTS outside webOS 5–22.',
+  evidence: ['lg-av-spec', 'jellyfin-web'],
+  toggle: 'dts',
+  note: 'LG 6.0 AV page lists DTS in MKV, but 2020–2022 models shipped without DTS (jellyfin-web disables it for webOS 5–22, trusts canPlayType otherwise). Opt-in only.',
 };
+
+const AUDIO: readonly AudioClaim[] = [...AUDIO_BASE, DTS];
 
 const PASSTHROUGH: readonly Claim<AudioCodec>[] = [
   {
     value: 'ac3',
     evidence: ['lg-product-spec', 'assumption'],
+    toggle: 'passthrough',
     note: 'Bitstream to AVR/soundbar via (e)ARC when the TV audio output is set to Passthrough/Auto.',
   },
   {
     value: 'eac3',
     evidence: ['lg-product-spec', 'assumption'],
+    toggle: 'passthrough',
     note: 'Dolby Atmos is carried as E-AC-3 JOC; requires eARC (HDMI 3 on the A1) and Passthrough/Auto.',
   },
 ];
@@ -222,6 +267,7 @@ const DV_PROFILES: readonly Claim<number>[] = [
   {
     value: 8,
     evidence: ['jellyfin-web', 'assumption'],
+    toggle: 'dolbyVisionProfile8',
     note: 'jellyfin-web assumes profile 8 on webOS ≥ 4 even if canPlayType says no. Verify 8.1 (HDR10 base) and 8.4 (HLG base) separately.',
   },
 ];
@@ -248,39 +294,36 @@ const WEBOS_4: WebosCapabilityEntry = {
   year: 2018,
   containers: CONTAINERS,
   video: [H264, HEVC, VP9_PROFILE_0, VP9_PROFILE_2], // no AV1 before webOS 5
-  audio: [...AUDIO_BASE, DTS_PROBED],
+  audio: AUDIO,
   audioPassthrough: PASSTHROUGH,
   hdr: HDR,
   dolbyVisionProfiles: DV_PROFILES,
   dolbyVisionContainers: DV_CONTAINERS_MP4_TS,
 };
 
-/** webOS 5 (2020): AV1 added; DTS removed from 2020 models (jellyfin-web: off for webOS 5–22). */
+/** webOS 5 (2020): AV1 added. (DTS removed from 2020 models; DTS is opt-in everywhere anyway.) */
 const WEBOS_5 = derive(WEBOS_4, {
   webosVersion: 5,
   chromium: 68,
   year: 2020,
   video: [H264, HEVC, VP9_PROFILE_0, VP9_PROFILE_2, AV1],
-  audio: AUDIO_BASE,
 });
 
 /**
  * webOS 6 (2021, e.g. OLED55A19LA). Same decoder matrix as webOS 5 per LG.
  * Note: LG's AV-format page lists DTS for MKV, but 2020–2021 TVs shipped
- * without DTS decoding; jellyfin-web disables it. We report no DTS.
+ * without DTS decoding; jellyfin-web disables it. DTS is opt-in (`overrides.dts`).
  */
 const WEBOS_6 = derive(WEBOS_5, { webosVersion: 6, chromium: 79, year: 2021 });
 
 /** webOS 22 (2022): no documented change relevant here; DTS still off per jellyfin-web. */
 const WEBOS_22 = derive(WEBOS_6, { webosVersion: 22, chromium: 87, year: 2022 });
 
-/** webOS 23 (2023): DTS returns (jellyfin-web relies on canPlayType from 23). */
-const WEBOS_23 = derive(WEBOS_22, {
-  webosVersion: 23,
-  chromium: 94,
-  year: 2023,
-  audio: [...AUDIO_BASE, DTS_PROBED],
-});
+/**
+ * webOS 23 (2023): DTS returned on some models (jellyfin-web relies on
+ * canPlayType from 23); still opt-in here (`overrides.dts`).
+ */
+const WEBOS_23 = derive(WEBOS_22, { webosVersion: 23, chromium: 94, year: 2023 });
 
 /** webOS 24 (2024): assumed equal to 23. Chromium 108 mapping is an assumption. */
 const WEBOS_24 = derive(WEBOS_23, { webosVersion: 24, chromium: 108, year: 2024 });
@@ -346,10 +389,20 @@ export interface ResolveOptions {
    * drops HDR (FHD webOS models). `null`/absent = unknown, keep the table.
    */
   readonly uhd?: boolean | null;
+  /** Switches for unverifiable claims; missing fields use the defaults. */
+  readonly overrides?: WebosCapabilityOverrides;
 }
 
-function keep<T extends Claim<unknown>>(claims: readonly T[], probe: MediaProbe): T[] {
-  return claims.filter((claim) => !claim.probe || probeAny(probe, claim.probe));
+/** Missing override fields filled with {@link DEFAULT_WEBOS_CAPABILITY_OVERRIDES}. */
+export function resolveOverrides(
+  overrides: WebosCapabilityOverrides = {},
+): Required<WebosCapabilityOverrides> {
+  return {
+    dts: overrides.dts ?? DEFAULT_WEBOS_CAPABILITY_OVERRIDES.dts,
+    passthrough: overrides.passthrough ?? DEFAULT_WEBOS_CAPABILITY_OVERRIDES.passthrough,
+    dolbyVisionProfile8:
+      overrides.dolbyVisionProfile8 ?? DEFAULT_WEBOS_CAPABILITY_OVERRIDES.dolbyVisionProfile8,
+  };
 }
 
 function unique<T>(values: readonly T[]): T[] {
@@ -397,11 +450,18 @@ export function resolveWebosCapabilities(
   options: ResolveOptions,
 ): MediaCapabilities {
   const { probe } = options;
+  const switches = resolveOverrides(options.overrides);
+  const keep = <T extends Claim<unknown>>(claims: readonly T[]): T[] =>
+    claims.filter(
+      (claim) =>
+        (claim.toggle === undefined || switches[claim.toggle]) &&
+        (!claim.probe || probeAny(probe, claim.probe)),
+    );
   const fhdOnly = options.uhd === false;
 
-  let video = mergeVideo(keep(entry.video, probe).map((claim) => claim.value));
-  let hdr = fhdOnly ? [] : unique(keep(entry.hdr, probe).map((claim) => claim.value));
-  const dvProfiles = keep(entry.dolbyVisionProfiles, probe).map((claim) => claim.value);
+  let video = mergeVideo(keep(entry.video).map((claim) => claim.value));
+  let hdr = fhdOnly ? [] : unique(keep(entry.hdr).map((claim) => claim.value));
+  const dvProfiles = keep(entry.dolbyVisionProfiles).map((claim) => claim.value);
   if (!dvProfiles.length) hdr = hdr.filter((format) => format !== 'dolbyVision');
 
   video = video.map((codec) => {
@@ -418,24 +478,24 @@ export function resolveWebosCapabilities(
     return withoutHdr(capped, hdr);
   });
 
-  const audioClaims = keep(entry.audio, probe);
+  const audioClaims = keep(entry.audio);
   const audioMaxChannels: Partial<Record<AudioCodec, number>> = {};
   for (const claim of audioClaims) {
     if (claim.maxChannels !== undefined) audioMaxChannels[claim.value] = claim.maxChannels;
   }
 
   const result: MediaCapabilities = {
-    containers: unique(keep(entry.containers, probe).map((claim) => claim.value)),
+    containers: unique(keep(entry.containers).map((claim) => claim.value)),
     video,
     audio: unique(audioClaims.map((claim) => claim.value)),
-    audioPassthrough: unique(keep(entry.audioPassthrough, probe).map((claim) => claim.value)),
+    audioPassthrough: unique(keep(entry.audioPassthrough).map((claim) => claim.value)),
     hdr,
     audioMaxChannels,
     ...(hdr.includes('dolbyVision')
       ? {
           dolbyVision: {
             profiles: unique(dvProfiles).sort((a, b) => a - b),
-            containers: unique(keep(entry.dolbyVisionContainers, probe).map((c) => c.value)),
+            containers: unique(keep(entry.dolbyVisionContainers).map((c) => c.value)),
           },
         }
       : {}),
