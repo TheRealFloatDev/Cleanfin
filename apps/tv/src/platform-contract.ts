@@ -54,12 +54,11 @@ export type PlatformContract = [
 ];
 
 /**
- * Fields core accepts but the platform does not report yet. Listed explicitly
- * so a new core field shows up here (and gets a decision) instead of being
- * silently absent: `canSwitchAudioTracks` – no adapter probes
- * `video.audioTracks` yet, so core treats it as `false`.
+ * Fields core accepts but the platform does not report. Currently none; a new
+ * core-only field must be listed here (and gets a decision) instead of being
+ * silently absent.
  */
-export type CoreOnlyCapabilityFields = 'canSwitchAudioTracks';
+export type CoreOnlyCapabilityFields = never;
 
 export type CoreOnlyContract = Assert<
   Equals<
