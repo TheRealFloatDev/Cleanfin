@@ -4,19 +4,28 @@
   "private": true,
   "license": "GPL-3.0-only",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles/index.css"
   },
   "scripts": {
+    "dev": "vite",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lint": "pnpm run lint:css",
+    "lint:css": "node scripts/check-css.mjs",
+    "screenshots": "node scripts/screenshots.mjs"
   },
   "dependencies": {
     "solid-js": "^1.9.20"
   },
   "devDependencies": {
+    "blurhash": "^2.0.5",
     "jsdom": "^31.0.1",
+    "vite": "^8.4.1",
     "vite-plugin-solid": "^2.11.17"
   }
 }

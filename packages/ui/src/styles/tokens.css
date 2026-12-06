@@ -1,0 +1,145 @@
+/*
+ * Cleanfin design tokens. Mirrors src/tokens/tokens.ts (kept in sync by
+ * tokens.test.ts). All lengths are px on the fixed 1920×1080 stage.
+ */
+:root {
+  /* Colour: true black, white at graded alpha, no accent. */
+  --cf-color-bg: #000000;
+  --cf-color-text-primary: rgba(255, 255, 255, 0.96);
+  --cf-color-text-secondary: rgba(255, 255, 255, 0.64);
+  --cf-color-text-tertiary: rgba(255, 255, 255, 0.42);
+  --cf-color-text-inverse: #0a0a0a;
+  --cf-color-surface1: rgba(255, 255, 255, 0.06);
+  --cf-color-surface2: rgba(255, 255, 255, 0.12);
+  --cf-color-surface3: rgba(255, 255, 255, 0.22);
+  --cf-color-placeholder: #161616;
+  --cf-color-hairline: rgba(255, 255, 255, 0.14);
+  --cf-color-fill: #ffffff;
+  --cf-color-scrim: rgba(0, 0, 0, 0.62);
+
+  /* Spacing (4 px grid). */
+  --cf-space-0: 0px;
+  --cf-space-1: 4px;
+  --cf-space-2: 8px;
+  --cf-space-3: 12px;
+  --cf-space-4: 16px;
+  --cf-space-5: 24px;
+  --cf-space-6: 32px;
+  --cf-space-7: 40px;
+  --cf-space-8: 48px;
+  --cf-space-9: 64px;
+  --cf-space-10: 80px;
+  --cf-space-11: 96px;
+  --cf-space-12: 128px;
+
+  /* Radii. */
+  --cf-radius-xs: 6px;
+  --cf-radius-s: 8px;
+  --cf-radius-m: 12px;
+  --cf-radius-l: 16px;
+  --cf-radius-xl: 24px;
+  --cf-radius-pill: 999px;
+
+  /* Overscan-safe inset. */
+  --cf-safe-area-x: 90px;
+  --cf-safe-area-y: 60px;
+
+  /* Layers. */
+  --cf-z-content: 0;
+  --cf-z-raised: 10;
+  --cf-z-top-bar: 100;
+  --cf-z-sheet: 200;
+  --cf-z-modal: 300;
+  --cf-z-transition: 400;
+  --cf-z-toast: 500;
+
+  /* Typography. */
+  --cf-font-family:
+    'LG Smart UI', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Inter,
+    'Helvetica Neue', Arial, sans-serif;
+  --cf-font-weight-regular: 400;
+  --cf-font-weight-medium: 500;
+  --cf-font-weight-semibold: 600;
+  --cf-font-weight-bold: 700;
+
+  --cf-type-display-size: 88px;
+  --cf-type-display-line: 1.04;
+  --cf-type-display-weight: 700;
+  --cf-type-display-tracking: -0.022em;
+  --cf-type-title1-size: 64px;
+  --cf-type-title1-line: 1.08;
+  --cf-type-title1-weight: 700;
+  --cf-type-title1-tracking: -0.018em;
+  --cf-type-title2-size: 48px;
+  --cf-type-title2-line: 1.12;
+  --cf-type-title2-weight: 600;
+  --cf-type-title2-tracking: -0.012em;
+  --cf-type-title3-size: 38px;
+  --cf-type-title3-line: 1.2;
+  --cf-type-title3-weight: 600;
+  --cf-type-title3-tracking: -0.006em;
+  --cf-type-headline-size: 32px;
+  --cf-type-headline-line: 1.25;
+  --cf-type-headline-weight: 600;
+  --cf-type-headline-tracking: 0em;
+  --cf-type-body-size: 28px;
+  --cf-type-body-line: 1.42;
+  --cf-type-body-weight: 400;
+  --cf-type-body-tracking: 0em;
+  --cf-type-callout-size: 26px;
+  --cf-type-callout-line: 1.36;
+  --cf-type-callout-weight: 500;
+  --cf-type-callout-tracking: 0.004em;
+  --cf-type-caption-size: 24px;
+  --cf-type-caption-line: 1.32;
+  --cf-type-caption-weight: 500;
+  --cf-type-caption-tracking: 0.01em;
+
+  /* Tiles. */
+  --cf-tile-poster-width: 248px;
+  --cf-tile-poster-height: 372px;
+  --cf-tile-landscape-width: 380px;
+  --cf-tile-landscape-height: 214px;
+  --cf-tile-gap: 40px;
+  --cf-tile-row-title-gap: 20px;
+  --cf-tile-row-gap: 40px;
+  --cf-tile-meta-height: 84px;
+
+  /* Focus. */
+  --cf-focus-scale: 1.06;
+  --cf-focus-control-scale: 1.04;
+
+  /* Motion. */
+  --cf-duration-instant: 100ms;
+  --cf-duration-focus: 200ms;
+  --cf-duration-fade: 250ms;
+  --cf-duration-screen: 350ms;
+  --cf-duration-shared: 450ms;
+  --cf-duration-hero: 500ms;
+  --cf-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --cf-easing-spring: cubic-bezier(0.2, 1.3, 0.4, 1);
+  --cf-easing-exit: cubic-bezier(0.4, 0, 1, 1);
+  --cf-easing-linear: linear;
+
+  /* Shadows and glows (animate only the opacity of their carrier). */
+  --cf-shadow-rest: 0 6px 16px rgba(0, 0, 0, 0.4);
+  --cf-shadow-focus: 0 26px 48px rgba(0, 0, 0, 0.7);
+  --cf-shadow-glow: inset 0 0 0 2px rgba(255, 255, 255, 0.5), 0 0 32px rgba(255, 255, 255, 0.12);
+  --cf-shadow-control: 0 12px 28px rgba(0, 0, 0, 0.45);
+}
+
+/*
+ * Reduced motion: set by setReducedMotion() / initReducedMotion() as
+ * <html data-cf-motion="reduced">. No scale, no travel, only short fades.
+ */
+:root[data-cf-motion='reduced'] {
+  --cf-duration-instant: 0ms;
+  --cf-duration-focus: 120ms;
+  --cf-duration-fade: 150ms;
+  --cf-duration-screen: 180ms;
+  --cf-duration-shared: 180ms;
+  --cf-duration-hero: 250ms;
+  --cf-easing-spring: cubic-bezier(0.2, 0, 0, 1);
+  --cf-focus-scale: 1;
+  --cf-focus-control-scale: 1;
+}

@@ -1,0 +1,164 @@
+/*
+ * Global base styles and utilities. Imported once by the app through
+ * `@cleanfin/ui/styles.css` (which also pulls in the tokens).
+ * Chromium 79: no flex `gap`, no `aspect-ratio`, no `inset`, no `:focus-visible`.
+ */
+
+html,
+body {
+  background: var(--cf-color-bg);
+  color: var(--cf-color-text-primary);
+}
+
+body {
+  font-family: var(--cf-font-family);
+  font-size: var(--cf-type-body-size);
+  line-height: var(--cf-type-body-line);
+  font-weight: var(--cf-type-body-weight);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* ---- Type roles ---------------------------------------------------------- */
+
+.cf-type-display,
+.cf-type-title1,
+.cf-type-title2,
+.cf-type-title3,
+.cf-type-headline,
+.cf-type-body,
+.cf-type-callout,
+.cf-type-caption {
+  margin: 0;
+}
+
+.cf-type-display {
+  font-size: var(--cf-type-display-size);
+  line-height: var(--cf-type-display-line);
+  font-weight: var(--cf-type-display-weight);
+  letter-spacing: var(--cf-type-display-tracking);
+}
+.cf-type-title1 {
+  font-size: var(--cf-type-title1-size);
+  line-height: var(--cf-type-title1-line);
+  font-weight: var(--cf-type-title1-weight);
+  letter-spacing: var(--cf-type-title1-tracking);
+}
+.cf-type-title2 {
+  font-size: var(--cf-type-title2-size);
+  line-height: var(--cf-type-title2-line);
+  font-weight: var(--cf-type-title2-weight);
+  letter-spacing: var(--cf-type-title2-tracking);
+}
+.cf-type-title3 {
+  font-size: var(--cf-type-title3-size);
+  line-height: var(--cf-type-title3-line);
+  font-weight: var(--cf-type-title3-weight);
+  letter-spacing: var(--cf-type-title3-tracking);
+}
+.cf-type-headline {
+  font-size: var(--cf-type-headline-size);
+  line-height: var(--cf-type-headline-line);
+  font-weight: var(--cf-type-headline-weight);
+  letter-spacing: var(--cf-type-headline-tracking);
+}
+.cf-type-body {
+  font-size: var(--cf-type-body-size);
+  line-height: var(--cf-type-body-line);
+  font-weight: var(--cf-type-body-weight);
+  letter-spacing: var(--cf-type-body-tracking);
+}
+.cf-type-callout {
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  font-weight: var(--cf-type-callout-weight);
+  letter-spacing: var(--cf-type-callout-tracking);
+}
+.cf-type-caption {
+  font-size: var(--cf-type-caption-size);
+  line-height: var(--cf-type-caption-line);
+  font-weight: var(--cf-type-caption-weight);
+  letter-spacing: var(--cf-type-caption-tracking);
+}
+
+.cf-text-primary {
+  color: var(--cf-color-text-primary);
+}
+.cf-text-secondary {
+  color: var(--cf-color-text-secondary);
+}
+.cf-text-tertiary {
+  color: var(--cf-color-text-tertiary);
+}
+
+/* ---- Layout utilities (replacements for missing CSS features) ----------- */
+
+/* `inset: 0` replacement. */
+.cf-fill {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
+.cf-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Horizontal / vertical overscan-safe padding. */
+.cf-safe-x {
+  padding-left: var(--cf-safe-area-x);
+  padding-right: var(--cf-safe-area-x);
+}
+.cf-safe-y {
+  padding-top: var(--cf-safe-area-y);
+  padding-bottom: var(--cf-safe-area-y);
+}
+
+.cf-truncate {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* -webkit-line-clamp works in Chromium 79 with the -webkit-box display. */
+.cf-clamp-2,
+.cf-clamp-3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cf-clamp-2 {
+  -webkit-line-clamp: 2;
+}
+.cf-clamp-3 {
+  -webkit-line-clamp: 3;
+}
+
+/* Visually hidden but readable for assistive tech. */
+.cf-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Overlay layer for shared-element transitions (see motion/flip.ts). */
+.cf-transition-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: var(--cf-z-transition);
+}

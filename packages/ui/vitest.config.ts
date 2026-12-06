@@ -6,6 +6,8 @@ export default defineProject({
   test: {
     name: 'ui',
     environment: 'jsdom',
-    include: ['src/**/*.test.{ts,tsx}'],
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs'],
+    // Process token CSS so `?raw` imports return the real text (tokens.test.ts).
+    css: { include: [/tokens\.css/] },
   },
 });
