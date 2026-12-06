@@ -1,0 +1,60 @@
+/**
+ * Abstract input actions. Structurally identical to `InputAction` in
+ * `@cleanfin/platform` (this package must not depend on it).
+ */
+export type InputAction =
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'select'
+  | 'back'
+  | 'play'
+  | 'pause'
+  | 'playPause'
+  | 'stop'
+  | 'fastForward'
+  | 'rewind';
+
+/** The four D-pad directions. */
+export type Direction = 'up' | 'down' | 'left' | 'right';
+
+/** Input actions that are neither navigation, select nor back. */
+export type MediaAction = Exclude<InputAction, Direction | 'select' | 'back'>;
+
+/** How the user is currently driving the UI. */
+export type InputMode = 'keys' | 'pointer';
+
+/**
+ * A framework-agnostic observable value. Structurally identical to
+ * `Subscribable` in `@cleanfin/platform`: `subscribe` does NOT call the
+ * listener immediately and returns an unsubscribe function.
+ */
+export interface Subscribable<T> {
+  get(): T;
+  subscribe(listener: (value: T) => void): () => void;
+}
+
+/** Viewport rectangle. `DOMRect` satisfies this. */
+export interface Rect {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+/**
+ * Layout of a container's children.
+ * - `horizontal` / `vertical`: a row / column; navigation by index, O(1).
+ * - `grid`: row-major grid with `columns` columns; navigation by index, O(1).
+ * - `free`: geometric nearest-neighbour search over the children's rects.
+ */
+export type Orientation = 'horizontal' | 'vertical' | 'grid' | 'free';
+
+/** Mouse-wheel input handed to `onWheel`. */
+export interface WheelInput {
+  readonly deltaX: number;
+  readonly deltaY: number;
+  /** 0 = pixels, 1 = lines, 2 = pages (as in `WheelEvent.deltaMode`). */
+  readonly deltaMode: number;
+}
