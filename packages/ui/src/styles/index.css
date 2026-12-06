@@ -1,0 +1,3 @@
+/* Entry for `@cleanfin/ui/styles.css`: tokens + global base. Import once in the app. */
+@import './tokens.css';
+@import './base.css';
