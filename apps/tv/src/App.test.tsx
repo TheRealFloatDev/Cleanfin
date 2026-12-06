@@ -61,20 +61,11 @@ const topScreen = (host: HTMLElement): string | null => {
 };
 
 describe('App', () => {
-  it('starts with onboarding without profiles and navigates by keyboard', async () => {
+  it('starts with onboarding without profiles, focus on the on-screen keyboard', async () => {
     const { host } = await start();
     expect(topScreen(host)).toBe('onboarding');
-    expect(
-      host.querySelector('[data-testid="onboarding-next"]')?.hasAttribute('data-focused'),
-    ).toBe(true);
-
-    press('Enter');
-    await tick();
-    expect(topScreen(host)).toBe('profiles');
-
-    press('Escape');
-    await tick();
-    expect(topScreen(host)).toBe('onboarding');
+    const focused = host.querySelector('[data-focused]');
+    expect(focused?.closest('.cf-keyboard')).not.toBeNull();
   });
 
   it('asks before exiting on the root screen; Back closes the prompt', async () => {
@@ -119,10 +110,9 @@ describe('App', () => {
   });
 
   it('catches screen errors and retries', async () => {
-    const { host } = await start();
-    press('Enter'); // → profiles
-    await tick();
-    press('Enter'); // → home
+    createProfileStore(createLocalStorage(window)).saveProfile(makeProfile('anna'));
+    const { host, services: s } = await start();
+    s.profileStore.setActiveProfile('srv1:anna');
     await tick();
     expect(topScreen(host)).toBe('home');
     press('ArrowRight');

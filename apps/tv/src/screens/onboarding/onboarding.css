@@ -1,0 +1,339 @@
+/*
+ * Onboarding: server address, Quick Connect, password sign-in.
+ * Fixed 1920×1080 stage. One calm grid for all three screens: a centred
+ * header (eyebrow · title · lead) at the same height everywhere, content
+ * below. Only opacity/transform animate.
+ */
+
+.ob-screen {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  background: radial-gradient(ellipse 1500px 820px at 50% -12%, #18191d 0%, #000 72%);
+  color: var(--cf-color-text-primary);
+}
+
+/* ---- Header ------------------------------------------------------------- */
+
+.ob-header {
+  position: absolute;
+  top: 168px;
+  left: var(--cf-safe-area-x);
+  right: var(--cf-safe-area-x);
+  text-align: center;
+}
+
+.ob-eyebrow {
+  margin: 0;
+  font-size: var(--cf-type-caption-size);
+  line-height: var(--cf-type-caption-line);
+  font-weight: var(--cf-font-weight-semibold);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--cf-color-text-tertiary);
+}
+
+.ob-title {
+  margin: 16px 0 0;
+  font-size: var(--cf-type-title1-size);
+  line-height: var(--cf-type-title1-line);
+  font-weight: var(--cf-type-title1-weight);
+  letter-spacing: var(--cf-type-title1-tracking);
+}
+
+.ob-lead {
+  max-width: 1040px;
+  margin: 20px auto 0;
+  font-size: var(--cf-type-body-size);
+  line-height: var(--cf-type-body-line);
+  color: var(--cf-color-text-secondary);
+}
+
+.ob-notice {
+  display: inline-block;
+  margin: 24px 0 0;
+  padding: 10px 24px;
+  border-radius: var(--cf-radius-pill);
+  background: var(--cf-color-surface1);
+  box-shadow: inset 0 0 0 1px var(--cf-color-hairline);
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  color: var(--cf-color-text-secondary);
+}
+
+/* ---- Two columns: form left, keyboard right ------------------------------ */
+
+.ob-columns {
+  position: absolute;
+  top: 432px;
+  left: 0;
+  width: 1920px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.ob-columns--form {
+  top: 0;
+}
+
+.ob-column {
+  width: 720px;
+  flex: none;
+}
+
+/* Keyboard top aligns with the text field box (label height + label gap). */
+.ob-keyboard {
+  flex: none;
+  margin-left: 112px;
+  padding-top: 47px;
+  opacity: 1;
+  transition: opacity var(--cf-duration-fade) var(--cf-easing-standard);
+}
+
+.ob-keyboard.is-busy {
+  opacity: 0.32;
+}
+
+.ob-actions {
+  margin-top: 8px;
+}
+
+.ob-actions--centred .cf-inline {
+  justify-content: center;
+}
+
+/* ---- Status line (loading / error), fixed height ----------------------------- */
+
+.ob-status {
+  box-sizing: border-box;
+  /* Room for a title and a two-line explanation without moving the button. */
+  height: 164px;
+  padding-top: 28px;
+}
+
+.ob-status--compact {
+  height: 104px;
+}
+
+.ob-status__content {
+  display: flex;
+  align-items: flex-start;
+}
+
+.ob-status__glyph {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin: 2px 16px 0 0;
+  color: var(--cf-color-text-secondary);
+}
+
+.ob-status[data-tone='info'] .ob-status__glyph,
+.ob-status[data-tone='none'] .ob-status__glyph {
+  display: none;
+}
+
+.ob-status__text {
+  min-width: 0;
+}
+
+.ob-status__title {
+  display: block;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  font-weight: var(--cf-font-weight-semibold);
+  color: var(--cf-color-text-primary);
+}
+
+.ob-status[data-tone='busy'] .ob-status__title,
+.ob-status[data-tone='info'] .ob-status__title {
+  font-weight: var(--cf-font-weight-medium);
+  color: var(--cf-color-text-secondary);
+}
+
+.ob-status__body {
+  display: block;
+  margin-top: 4px;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  color: var(--cf-color-text-secondary);
+}
+
+.ob-status--centred .ob-status__content {
+  justify-content: center;
+}
+
+/* ---- Recent servers ------------------------------------------------------- */
+
+.ob-recent {
+  margin-top: 56px;
+}
+
+.ob-recent__title {
+  margin: 0 0 16px;
+  font-size: var(--cf-type-caption-size);
+  line-height: var(--cf-type-caption-line);
+  font-weight: var(--cf-font-weight-semibold);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cf-color-text-tertiary);
+}
+
+.ob-recent__pill {
+  max-width: 340px;
+}
+
+/* ---- Loading / error placeholders ------------------------------------------ */
+
+.ob-loading {
+  position: absolute;
+  top: 512px;
+  left: 0;
+  width: 1920px;
+  display: flex;
+  justify-content: center;
+  opacity: 0;
+  /* Short loads never show a spinner (no flash). */
+  animation: ob-appear var(--cf-duration-fade) var(--cf-easing-standard) 400ms forwards;
+}
+
+@keyframes ob-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.ob-center {
+  position: absolute;
+  top: 300px;
+  left: 0;
+  width: 1920px;
+  display: flex;
+  justify-content: center;
+}
+
+/* ---- Quick Connect ---------------------------------------------------------- */
+
+.ob-qc__body {
+  position: absolute;
+  top: 492px;
+  left: 0;
+  width: 1920px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.ob-code {
+  display: flex;
+  justify-content: center;
+}
+
+.ob-code__cell {
+  width: 120px;
+  height: 152px;
+  border-radius: var(--cf-radius-xl);
+  background: var(--cf-color-surface1);
+  box-shadow: inset 0 0 0 1px var(--cf-color-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 92px;
+  line-height: 1;
+  font-weight: var(--cf-font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-color-text-primary);
+}
+
+.ob-code__cell + .ob-code__cell {
+  margin-left: 20px;
+}
+
+/* A gap after the third digit groups the code like 123 456. */
+.ob-code__cell:nth-child(4) {
+  margin-left: 48px;
+}
+
+.ob-code.is-empty .ob-code__cell {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ob-qc .ob-status {
+  width: 1200px;
+}
+
+.ob-qc .ob-lead {
+  max-width: 1320px;
+}
+
+/* ---- Password sign-in --------------------------------------------------------- */
+
+.ob-password__content {
+  position: absolute;
+  top: 400px;
+  left: 0;
+  width: 1920px;
+}
+
+.ob-users {
+  display: flex;
+  justify-content: center;
+  padding-top: 40px;
+}
+
+.ob-user {
+  display: flex;
+  align-items: center;
+  height: 127px; /* same height as a labelled text field */
+}
+
+.ob-user__name {
+  margin-left: 28px;
+  font-size: var(--cf-type-title3-size);
+  line-height: var(--cf-type-title3-line);
+  font-weight: var(--cf-type-title3-weight);
+}
+
+.ob-password__form .ob-field + .ob-field,
+.ob-password__form .ob-user + .ob-field {
+  margin-top: 32px;
+}
+
+/* Focusable text field: a white rim fades in around the box on focus. */
+.ob-field {
+  position: relative;
+  transform: scale(1);
+  transition: transform var(--cf-duration-focus) var(--cf-easing-spring);
+  cursor: pointer;
+}
+
+.ob-field[data-focused] {
+  transform: scale(1.02);
+}
+
+.ob-field__ring {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 720px;
+  height: 80px;
+  border-radius: var(--cf-radius-l);
+  box-shadow: var(--cf-shadow-glow);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+  pointer-events: none;
+}
+
+.ob-field[data-focused] .ob-field__ring {
+  opacity: 1;
+}
+
+:root[data-cf-motion='reduced'] .ob-field[data-focused] {
+  transform: none;
+}
