@@ -7,6 +7,7 @@ import {
 import { createEffect, ErrorBoundary, on, onCleanup, type JSX } from 'solid-js';
 import type { AppServices } from './bootstrap';
 import { DebugOverlay } from './dev/DebugOverlay';
+import { DevPlayerStart } from './dev/DevPlayerStart';
 import { I18nProvider, resolveLocale } from './i18n';
 import { PlatformProvider } from './platform/context';
 import {
@@ -166,7 +167,14 @@ export function App(props: AppProps): JSX.Element {
  * and drops the overlay module from production bundles (`{DEV && <X />}`
  * inside JSX would survive as a memo).
  */
-const renderDevTools: () => JSX.Element = import.meta.env.DEV ? () => <DebugOverlay /> : () => null;
+const renderDevTools: () => JSX.Element = import.meta.env.DEV
+  ? () => (
+      <>
+        <DebugOverlay />
+        <DevPlayerStart />
+      </>
+    )
+  : () => null;
 
 /** Screens + layers, and the root-screen switch on profile changes. */
 function Shell(props: { router: RouterInternals<ScreenParams>; layers: LayersApi }): JSX.Element {

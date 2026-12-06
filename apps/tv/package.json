@@ -17,6 +17,7 @@
     "@cleanfin/platform": "workspace:*",
     "@cleanfin/ui": "workspace:*",
     "@tanstack/solid-query": "^5.108.6",
+    "hls.js": "1.5.20",
     "solid-js": "^1.9.20"
   },
   "devDependencies": {
