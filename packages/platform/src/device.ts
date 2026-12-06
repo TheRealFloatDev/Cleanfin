@@ -28,19 +28,29 @@ export function generateDeviceId(random?: RandomSource | null): string {
   return `cf-${hex}`;
 }
 
+/** The stored device id, or `null` if none (or a corrupt one) is stored. */
+export function readStoredDeviceId(storage: PlatformStorage): string | null {
+  const stored = storage.get(DEVICE_ID_KEY);
+  return stored !== null && VALID_ID.test(stored) ? stored : null;
+}
+
 /**
  * Returns the persisted device id, or stores and returns a new one.
  *
  * Once stored, the id never changes (Jellyfin binds access tokens to it), so
  * `createId` is only consulted on first run or if the stored value is corrupt.
+ * Because `createId` may be asynchronous, the storage is read again afterwards:
+ * an id stored in the meantime (another caller/instance) wins over the new one.
  */
 export async function loadOrCreateDeviceId(
   storage: PlatformStorage,
   createId: () => string | Promise<string>,
 ): Promise<string> {
-  const stored = storage.get(DEVICE_ID_KEY);
-  if (stored !== null && VALID_ID.test(stored)) return stored;
+  const stored = readStoredDeviceId(storage);
+  if (stored !== null) return stored;
   const id = await createId();
+  const storedMeanwhile = readStoredDeviceId(storage);
+  if (storedMeanwhile !== null) return storedMeanwhile;
   storage.set(DEVICE_ID_KEY, id);
   return id;
 }

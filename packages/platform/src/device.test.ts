@@ -39,6 +39,18 @@ describe('loadOrCreateDeviceId', () => {
     expect(storage.get(DEVICE_ID_KEY)).toBe(first);
   });
 
+  it('prefers an id stored while the new one was being created', async () => {
+    const storage = createWebStorage(null);
+    const id = await loadOrCreateDeviceId(storage, async () => {
+      await Promise.resolve();
+      // Another caller (e.g. a second adapter instance) stored an id meanwhile.
+      storage.set(DEVICE_ID_KEY, 'cf-stored-meanwhile');
+      return 'cf-created-late';
+    });
+    expect(id).toBe('cf-stored-meanwhile');
+    expect(storage.get(DEVICE_ID_KEY)).toBe('cf-stored-meanwhile');
+  });
+
   it('replaces a corrupt stored id', async () => {
     const storage = createWebStorage(null);
     storage.set(DEVICE_ID_KEY, 'x');

@@ -25,12 +25,13 @@ export {
 } from './browser';
 export {
   createWebosPlatform,
+  DEFAULT_STARTUP_TIMEOUT_MS,
   type WebosPlatform,
   type WebosPlatformOptions,
   type WebosSystemInfo,
 } from './webos';
 export { createTizenPlatform, TIZEN_NOT_IMPLEMENTED } from './tizen';
-export { createWebStorage, type WebStorage } from './storage';
+export { createLocalStorage, createWebStorage, type WebStorage } from './storage';
 export { createValue, type WritableValue } from './value';
 export {
   bridgeFactoryFromWindow,
@@ -44,6 +45,7 @@ export {
 export { editableKind, mapKeyEvent, TIZEN_KEY_CODES, WEBOS_KEY_CODES } from './keys';
 export {
   capabilityEntryFor,
+  DEFAULT_WEBOS_CAPABILITY_OVERRIDES,
   resolveWebosCapabilities,
   WEBOS_CAPABILITY_TABLE,
   webosVersionFromChromium,
@@ -51,5 +53,6 @@ export {
   type Claim,
   type Evidence,
   type WebosCapabilityEntry,
+  type WebosCapabilityOverrides,
 } from './webos-capabilities';
 export { createMediaProbe, type MediaProbe } from './probe';

@@ -43,14 +43,15 @@ platform.exit(); // after own exit dialog
 | Export                                                                                    | Purpose                                                                    |
 | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `Platform` and related types (`types.ts`)                                                 | The contract the app codes against                                         |
-| `detectPlatform(ua?, window?)`                                                            | `'webos' \| 'tizen' \| 'browser'` (globals first, then UA)                 |
-| `createPlatform({ window?, userAgent?, force? })`                                         | Detects and creates the adapter                                            |
+| `detectPlatform(ua?, window?)`                                                            | `'webos' \| 'tizen' \| 'browser'` (globals first, shape-checked; then UA)  |
+| `createPlatform({ window?, userAgent?, force?, capabilityOverrides? })`                   | Detects and creates the adapter                                            |
 | `createBrowserPlatform(opts)` / `createWebosPlatform(opts)` / `createTizenPlatform(opts)` | Individual adapters; all have `dispose()`                                  |
 | `WebosPlatform.getSystemInfo()`                                                           | Model, firmware, webOS version (+ how detected), UHD – for a stats overlay |
 | `createLunaClient`, `LunaError`                                                           | Luna call wrapper on `PalmServiceBridge` with timeout                      |
 | `WEBOS_CAPABILITY_TABLE`, `resolveWebosCapabilities`, `capabilityEntryFor`                | Capability data per webOS version                                          |
+| `WebosCapabilityOverrides`, `DEFAULT_WEBOS_CAPABILITY_OVERRIDES`                          | Switches for unverifiable claims (DTS, passthrough, DV P8)                 |
 | `mapKeyEvent`, `editableKind`, `WEBOS_KEY_CODES`, `TIZEN_KEY_CODES`                       | Key mapping building blocks                                                |
-| `createValue`, `createWebStorage`, `createMediaProbe`                                     | Small helpers                                                              |
+| `createValue`, `createWebStorage`, `createLocalStorage`, `createMediaProbe`               | Small helpers                                                              |
 
 ### Interface extensions (compared to the initial scaffold)
 
@@ -70,10 +71,19 @@ All additions are optional fields or new members; nothing was renamed.
 ## Keys
 
 `mapKey` returns `null` for keys it does not handle, for Ctrl/Alt/Meta combos
-(browser shortcuts), and for keys that edit text when the event target is a text
-field (`input` of a text type, `textarea`, `select`, contenteditable). In text
-fields only Back, media keys and – in single-line inputs – Up/Down stay mapped, so
-the user can still leave the field.
+(browser shortcuts), and for keys that edit text when the event target is an
+editable control. The target is `event.composedPath()[0]` when available (sees
+into shadow roots), else `event.target`. Editable means: `input` of a text type,
+`input` of type number/range/date/time/datetime-local/month/week, `textarea`,
+`select`, contenteditable (property or attribute) and `role="textbox"`;
+`readonly`/`disabled` inputs and textareas do not count. In editable controls only
+Back and media keys stay mapped, plus Up/Down in single-line text inputs (and
+single-line `role="textbox"`) so the user can leave the field. Number/range/date
+inputs keep Up/Down because the arrows change their value.
+
+`keyCode` is used as a fallback when `key` is empty, `Unidentified` or `Dead`
+(common for TV remote buttons). Table lookups use own properties only, so keys
+such as `toString` map to `null`.
 
 | Action             | webOS remote (keyCode) | Tizen (keyCode) | Keyboard (`key`)               |
 | ------------------ | ---------------------- | --------------- | ------------------------------ |
@@ -109,23 +119,34 @@ convention) never fire in text fields.
 
 ## Storage and device id
 
-`localStorage` with the prefix `cleanfin:`; if it is missing/blocked or a write
-throws (quota), values are kept in memory and `storage.persistent` is `false`.
+`localStorage` with the prefix `cleanfin:`. If accessing it throws (blocked) or it
+is missing, values are kept in memory only. If it is merely full (the probe write or
+a later write throws), it stays the backend for **reading** – the stored device id
+and login data survive – and values that cannot be written are kept in an in-memory
+overlay. In both cases `storage.persistent` is `false`.
 
 Device id: stored id first (never changes once stored, Jellyfin binds tokens to it).
-On first run:
+`loadOrCreateDeviceId` re-reads the storage after creating an id asynchronously and
+prefers an id stored in the meantime. On first run:
 
 - Browser: random 128-bit `cf-<hex>` (`crypto.getRandomValues`, Math.random fallback).
 - webOS: `lg-<hash>` from the LGUDID (`luna://com.webos.service.sm/deviceid/getIDs`,
   `idType: ['LGUDID']`), hashed with a Cleanfin salt so the raw hardware id never
   reaches the server. Same id after reinstall (Developer Mode apps get removed when
-  the dev session expires). Falls back to `cf-<hex>` if the call fails. LG asks apps
+  the dev session expires). Falls back to `cf-<hex>` if the call fails **or does not
+  answer within the startup limit (600 ms)**. The fallback id is stored and stays:
+  a late LGUDID answer is ignored, and on later starts the stored id wins (the
+  LGUDID is then not even requested). Only if storage is not persistent does the
+  first run wait up to the full Luna timeout, since a random id would change on
+  every start there. Consequence: if Luna is slow on the very first start (or after
+  a reinstall), the device id is random rather than hardware-derived. LG asks apps
   to get user consent before using this API (personal information); disable with
   `useHardwareId: false` if that becomes a concern.
 
 Device name: browser `"Chrome on Linux"` from the UA; webOS `"LG " + modelName` from
-Luna `getSystemInfo` (fallback `webOSSystem.deviceInfo.modelName`, then
-`"LG webOS TV"`).
+Luna `getSystemInfo` if it answered in time (fallback `webOSSystem.deviceInfo.modelName`,
+then `"LG webOS TV"`). Later `getDeviceInfo()` calls pick up a late Luna answer; the
+id never changes.
 
 ## Luna calls and permissions
 
@@ -137,8 +158,15 @@ Luna `getSystemInfo` (fallback `webOSSystem.deviceInfo.modelName`, then
 Both are public webOS TV APIs; their LG reference pages list no
 `requiredPermissions`/ACG entries, and the `appinfo.json` reference documents no such
 field for TV apps, so `apps/webos/appinfo.json` is unchanged. **Verify on the TV**
-that both calls succeed for a Developer-Mode app (see checklist). Every call has a
-3 s timeout; failures never block startup.
+that both calls succeed for a Developer-Mode app (see checklist).
+
+Both calls start when the adapter is created. Every call has a 3 s timeout
+(`lunaTimeoutMs`) and the bridge is cancelled after the answer or the timeout.
+`getDeviceInfo()` and `getMediaCapabilities()` wait for Luna at most
+`startupTimeoutMs` (default 600 ms, `DEFAULT_STARTUP_TIMEOUT_MS`) and then continue
+with local data (`webOSSystem.deviceInfo`, user agent); a Luna answer that arrives
+later only refines subsequent calls (capabilities are cached once Luna has answered).
+`getSystemInfo()` waits for the full Luna result.
 
 ## Screensaver
 
@@ -147,7 +175,9 @@ that both calls succeed for a Developer-Mode app (see checklist). Every call has
   after the idle timeout, which is desired (OLED burn-in). There is no public
   suppression API, and LG staff state Wake Lock is not supported on webOS TV.
 - **Browser:** Screen Wake Lock API when present (Chromium 84+, feature-detected; not
-  on Chromium 79), re-acquired after the tab becomes visible again.
+  on Chromium 79), re-acquired after the tab becomes visible again or after the
+  system released it (`release` event). No lock is requested after `dispose()`; a
+  lock granted after `dispose()` is released immediately.
 
 ## Media capabilities (webOS)
 
@@ -160,7 +190,22 @@ Each claim records its evidence (`lg-av-spec`, `lg-product-spec`, `jellyfin-web`
 `assumption`). Claims with a `probe` are kept only if `canPlayType` or
 `MediaSource.isTypeSupported` accepts one of the MIME types. Claims without a probe are
 kept regardless because `canPlayType` under-reports on webOS (jellyfin-web ignores it
-for HEVC and Opus). Luna `UHD: false` caps video to 1080p and drops HDR.
+for HEVC and Opus). Luna `UHD: false` caps video to 1080p and drops HDR (only if Luna
+answers within the startup limit; otherwise the UHD table applies).
+
+### Overrides
+
+Claims that cannot be verified at runtime are switched by `capabilityOverrides`
+(`createWebosPlatform({ capabilityOverrides })` or `createPlatform({ capabilityOverrides })`),
+meant to be set from the app's advanced settings. A failed direct play costs more
+than an audio transcode, so only well-founded assumptions default to on.
+Capabilities are cached per adapter: re-create it after a change.
+
+| Field                 | Default | Effect                                                                    |
+| --------------------- | ------- | ------------------------------------------------------------------------- |
+| `dts`                 | `false` | Report DTS decoding (any webOS version, no probe – the user asserts it)   |
+| `passthrough`         | `true`  | Report AC3/EAC3 passthrough (product spec sheet; documented assumption)   |
+| `dolbyVisionProfile8` | `true`  | Report DV profile 8 without a probe (jellyfin-web; documented assumption) |
 
 Result for **webOS 6 / OLED55A19LA**:
 
@@ -169,20 +214,21 @@ Result for **webOS 6 / OLED55A19LA**:
 | Containers    | mp4, mkv, ts, hls (+ webm only if probed)                          | LG AV format 6.0; HLS: LG streaming spec                                                                                  |
 | H.264         | high/main/baseline, 3840×2160, 8-bit, L5.1                         | LG (4K@30p, 50 Mbps), level per jellyfin-web                                                                              |
 | HEVC          | main, main 10, 3840×2160, L5.1, HDR10/HLG/DV                       | LG (2160p@60p, 60 Mbps); L5.1 derived                                                                                     |
-| VP9           | profile 0 (LG); profile 2 10-bit HDR                               | profile 2 = **assumption**                                                                                                |
+| VP9           | profile 0 (LG); profile 2 10-bit HDR only if `vp09.02` probes      | profile 2 = **assumption**, runtime-gated                                                                                 |
 | AV1           | main 10-bit 4K L5.1, **only if probe passes**                      | LG lists AV1 from webOS 5; runtime-gated                                                                                  |
 | Audio decode  | aac, mp3, ac3, eac3, opus, flac (2 ch), pcm; vorbis only if probed | LG; Opus per jellyfin-web                                                                                                 |
-| DTS           | **no**                                                             | jellyfin-web disables DTS for webOS 5–22. LG's 6.0 AV page still lists DTS in MKV – contradiction, treat as not supported |
+| DTS           | **no** (opt-in via `overrides.dts`)                                | jellyfin-web disables DTS for webOS 5–22. LG's 6.0 AV page still lists DTS in MKV – contradiction, treat as not supported |
 | TrueHD        | **no**                                                             | not listed by LG                                                                                                          |
-| Passthrough   | ac3, eac3 (Atmos = E-AC-3 JOC)                                     | A1 spec: Dolby Atmos, eARC on HDMI 3; app passthrough **to verify**                                                       |
+| Passthrough   | ac3, eac3 (Atmos = E-AC-3 JOC); off via `overrides.passthrough`    | A1 spec: Dolby Atmos, eARC on HDMI 3; app passthrough **to verify**                                                       |
 | HDR           | HDR10, HLG, Dolby Vision                                           | A1 spec sheet (HDR10 Pro, HLG, Dolby Vision IQ)                                                                           |
-| DV profiles   | 8 (always), 5 (if `dvh1.05.06` probes)                             | jellyfin-web behaviour; **verify**                                                                                        |
+| DV profiles   | 8 (unless `overrides.dolbyVisionProfile8: false`), 5 (if probed)   | jellyfin-web behaviour; **verify**                                                                                        |
 | DV containers | mp4, ts (mkv from webOS 25)                                        | jellyfin-web; **DV in MKV to verify**                                                                                     |
 | Max bitrate   | not set                                                            | LG's 60 Mbps is a guarantee, not a hard limit                                                                             |
 
-Other versions: webOS 4 – no AV1, DTS only if probed. webOS 5/22 – same as 6.
-webOS 23/24 – DTS if probed. webOS 25 – DV also in MKV. 24/25 Chromium numbers are
-assumptions.
+Other versions: webOS 4 – no AV1. webOS 5/22/23/24 – same as 6. webOS 25 – DV also
+in MKV. DTS is never reported by default on any version, even if `canPlayType`
+accepts it (jellyfin-web trusts the probe on webOS 4 and 23+; we do not). 24/25
+Chromium numbers are assumptions.
 
 Sources: webostv.developer.lge.com "AV Format on webOS TV 5.0/6.0", "Streaming
 Protocol and DRM", "Magic Remote", "System UI Visibility", "Back Button",

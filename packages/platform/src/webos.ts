@@ -3,7 +3,13 @@
  * `cursorStateChange`, device info via Luna services, capability table per
  * webOS version.
  */
-import { chromiumMajorVersion, fnv1a64, generateDeviceId, loadOrCreateDeviceId } from './device';
+import {
+  chromiumMajorVersion,
+  fnv1a64,
+  generateDeviceId,
+  loadOrCreateDeviceId,
+  readStoredDeviceId,
+} from './device';
 import { mapKeyEvent, WEBOS_KEY_CODES } from './keys';
 import {
   bridgeFactoryFromWindow,
@@ -13,23 +19,25 @@ import {
 } from './luna';
 import { createMediaProbe, type MediaProbe } from './probe';
 import { createVisibilitySignal, defaultWindow } from './shared';
-import {
-  createWebStorage,
-  DEFAULT_STORAGE_PREFIX,
-  probeLocalStorage,
-  type WebStorage,
-} from './storage';
-import type { MediaCapabilities, Platform, PlatformDeviceInfo, Subscribable } from './types';
+import { createLocalStorage, DEFAULT_STORAGE_PREFIX, type WebStorage } from './storage';
+import type { MediaCapabilities, Platform, Subscribable } from './types';
 import { createValue, Disposer, readOnly } from './value';
 import {
   capabilityEntryFor,
   resolveWebosCapabilities,
   webosVersionFromChromium,
   webosVersionFromPlatformMajor,
+  type WebosCapabilityOverrides,
 } from './webos-capabilities';
 
 /** Default webOS version if nothing can be detected (the project baseline). */
 export const FALLBACK_WEBOS_VERSION = 6;
+
+/**
+ * How long start-critical paths (`getDeviceInfo`, `getMediaCapabilities`)
+ * wait for Luna before continuing with local data.
+ */
+export const DEFAULT_STARTUP_TIMEOUT_MS = 600;
 
 /** Luna services used by this adapter. */
 export const LUNA_SYSTEM_PROPERTY = 'luna://com.webos.service.tv.systemproperty';
@@ -44,8 +52,20 @@ export interface WebosPlatformOptions {
   readonly storagePrefix?: string;
   /** Injectable Luna client; default talks to `PalmServiceBridge` of `window`. */
   readonly luna?: LunaClient;
-  /** Timeout per Luna call (ms). Default 3000. */
+  /** Timeout per Luna call (ms). Default 3000. Bounds `getSystemInfo()`. */
   readonly lunaTimeoutMs?: number;
+  /**
+   * Max wait for Luna in `getDeviceInfo`/`getMediaCapabilities` (ms); after
+   * that, local data (`webOSSystem.deviceInfo`, user agent) is used.
+   * Default {@link DEFAULT_STARTUP_TIMEOUT_MS} (600).
+   */
+  readonly startupTimeoutMs?: number;
+  /**
+   * Switches for unverifiable capability claims (DTS opt-in, AC3/EAC3
+   * passthrough, DV profile 8). Capabilities are cached per adapter, so
+   * re-create the adapter after the user changes them.
+   */
+  readonly capabilityOverrides?: WebosCapabilityOverrides;
   /** Injectable media probe (tests). */
   readonly probe?: MediaProbe;
   /**
@@ -137,10 +157,7 @@ export function createWebosPlatform(options: WebosPlatformOptions = {}): WebosPl
   const doc = win?.document;
   const userAgent = options.userAgent ?? win?.navigator.userAgent ?? '';
   const disposer = new Disposer();
-  const storage = createWebStorage(
-    probeLocalStorage(win),
-    options.storagePrefix ?? DEFAULT_STORAGE_PREFIX,
-  );
+  const storage = createLocalStorage(win, options.storagePrefix ?? DEFAULT_STORAGE_PREFIX);
   const luna =
     options.luna ??
     createLunaClient({
@@ -166,68 +183,124 @@ export function createWebosPlatform(options: WebosPlatformOptions = {}): WebosPl
   // when the app is launched again while running (comes back to foreground).
   const visibility = createVisibilitySignal(doc, disposer, ['webOSRelaunch']);
 
+  // --- Startup data. Local sources (webOSSystem.deviceInfo, user agent) are
+  // read synchronously; the Luna calls start right away. Start-critical paths
+  // (device info, capabilities) wait for Luna at most `startupTimeoutMs` and
+  // otherwise continue with local data; a later Luna answer only refines
+  // subsequent calls.
+  const local = parseDeviceInfo(webosSystem(win)?.deviceInfo);
+  const chromium = chromiumMajorVersion(userAgent);
+
+  /** Luna `getSystemInfo` answer once settled (`{}` on failure), else `undefined`. */
+  let lunaSystem: Partial<LunaResponse> | undefined;
+  const lunaSystemPromise: Promise<Partial<LunaResponse>> = luna
+    .call(LUNA_SYSTEM_PROPERTY, 'getSystemInfo', {
+      keys: ['modelName', 'firmwareVersion', 'sdkVersion', 'UHD'],
+    })
+    .catch((): Partial<LunaResponse> => ({}))
+    .then((response) => (lunaSystem = response));
+
+  // Only needed on first run (no stored id): a stored id always wins.
+  const hardwareIdPromise: Promise<string | null> | null =
+    options.useHardwareId !== false && luna.available && readStoredDeviceId(storage) === null
+      ? fetchHardwareId()
+      : null;
+
+  // Resolves after `startupTimeoutMs` (immediately without a Luna bridge, and on dispose).
+  const startupDeadline = luna.available
+    ? new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS);
+        disposer.add(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      })
+    : Promise.resolve();
+
+  function buildSystemInfo(response: Partial<LunaResponse>): WebosSystemInfo {
+    const sdkVersion = str(response.sdkVersion);
+    const platformMajor = majorOf(local.platformVersionMajor);
+    const sdkMajor = majorOf(sdkVersion);
+
+    let webosVersion = FALLBACK_WEBOS_VERSION;
+    let webosVersionSource: WebosSystemInfo['webosVersionSource'] = 'fallback';
+    if (platformMajor !== null) {
+      webosVersion = webosVersionFromPlatformMajor(platformMajor);
+      webosVersionSource = 'deviceInfo';
+    } else if (chromium !== null) {
+      webosVersion = webosVersionFromChromium(chromium);
+      webosVersionSource = 'userAgent';
+    } else if (sdkMajor !== null) {
+      webosVersion = webosVersionFromPlatformMajor(sdkMajor);
+      webosVersionSource = 'sdkVersion';
+    }
+
+    return {
+      webosVersion,
+      webosVersionSource,
+      chromium,
+      modelName: str(response.modelName) ?? str(local.modelName),
+      firmwareVersion: str(response.firmwareVersion) ?? str(local.platformVersion),
+      sdkVersion,
+      uhd: bool(response.UHD),
+    };
+  }
+
   let systemInfo: Promise<WebosSystemInfo> | undefined;
-  let deviceInfo: Promise<PlatformDeviceInfo> | undefined;
+  let deviceId: Promise<string> | undefined;
   let capabilities: Promise<MediaCapabilities> | undefined;
 
+  /** Full system info: waits for Luna (up to its own timeout). */
   function getSystemInfo(): Promise<WebosSystemInfo> {
-    systemInfo ??= luna
-      .call(LUNA_SYSTEM_PROPERTY, 'getSystemInfo', {
-        keys: ['modelName', 'firmwareVersion', 'sdkVersion', 'UHD'],
-      })
-      .catch((): Partial<LunaResponse> => ({}))
-      .then((response) => {
-        const local = parseDeviceInfo(webosSystem(win)?.deviceInfo);
-        const chromium = chromiumMajorVersion(userAgent);
-        const sdkVersion = str(response.sdkVersion);
-        const platformMajor = majorOf(local.platformVersionMajor);
-        const sdkMajor = majorOf(sdkVersion);
-
-        let webosVersion = FALLBACK_WEBOS_VERSION;
-        let webosVersionSource: WebosSystemInfo['webosVersionSource'] = 'fallback';
-        if (platformMajor !== null) {
-          webosVersion = webosVersionFromPlatformMajor(platformMajor);
-          webosVersionSource = 'deviceInfo';
-        } else if (chromium !== null) {
-          webosVersion = webosVersionFromChromium(chromium);
-          webosVersionSource = 'userAgent';
-        } else if (sdkMajor !== null) {
-          webosVersion = webosVersionFromPlatformMajor(sdkMajor);
-          webosVersionSource = 'sdkVersion';
-        }
-
-        return {
-          webosVersion,
-          webosVersionSource,
-          chromium,
-          modelName: str(response.modelName) ?? str(local.modelName),
-          firmwareVersion: str(response.firmwareVersion) ?? str(local.platformVersion),
-          sdkVersion,
-          uhd: bool(response.UHD),
-        };
-      });
+    systemInfo ??= lunaSystemPromise.then(buildSystemInfo);
     return systemInfo;
   }
 
-  async function hardwareDerivedId(): Promise<string> {
-    if (options.useHardwareId !== false && luna.available) {
-      try {
-        const response = await luna.call(LUNA_SECURITY_MANAGER, 'deviceid/getIDs', {
-          idType: ['LGUDID'],
-        });
-        const list = Array.isArray(response.idList) ? (response.idList as unknown[]) : [];
-        for (const item of list) {
-          const entry = item as { idType?: unknown; idValue?: unknown } | null;
-          const value = str(entry?.idValue);
-          if (entry?.idType === 'LGUDID' && value) {
-            return `lg-${fnv1a64(HARDWARE_ID_SALT + value)}`;
-          }
+  /** System info for start-critical paths: Luna only if it answers before the deadline. */
+  function startupSystemInfo(): Promise<WebosSystemInfo> {
+    return Promise.race([lunaSystemPromise, startupDeadline]).then(() =>
+      buildSystemInfo(lunaSystem ?? {}),
+    );
+  }
+
+  async function fetchHardwareId(): Promise<string | null> {
+    try {
+      const response = await luna.call(LUNA_SECURITY_MANAGER, 'deviceid/getIDs', {
+        idType: ['LGUDID'],
+      });
+      const list = Array.isArray(response.idList) ? (response.idList as unknown[]) : [];
+      for (const item of list) {
+        const entry = item as { idType?: unknown; idValue?: unknown } | null;
+        const value = str(entry?.idValue);
+        if (entry?.idType === 'LGUDID' && value) {
+          return `lg-${fnv1a64(HARDWARE_ID_SALT + value)}`;
         }
-      } catch {
-        // No LGUDID (old firmware, permission, emulator): use a random id.
       }
+    } catch {
+      // No LGUDID (old firmware, permission, emulator): use a random id.
     }
-    return generateDeviceId(win?.crypto);
+    return null;
+  }
+
+  /**
+   * First run: the hardware-derived id if Luna delivers it in time, else a
+   * random one. Whatever is chosen is stored and never replaced (a late LGUDID
+   * is ignored, and `loadOrCreateDeviceId` prefers an id stored meanwhile), so
+   * the id reported to the server stays stable. Without persistent storage a
+   * random id would change on every start, so then the full Luna timeout is
+   * worth waiting for.
+   */
+  function getDeviceId(): Promise<string> {
+    deviceId ??= loadOrCreateDeviceId(storage, async () => {
+      if (hardwareIdPromise) {
+        const hardwareId = storage.persistent
+          ? await Promise.race([hardwareIdPromise, startupDeadline.then(() => null)])
+          : await hardwareIdPromise;
+        if (hardwareId) return hardwareId;
+      }
+      return generateDeviceId(win?.crypto);
+    });
+    return deviceId;
   }
 
   return {
@@ -241,21 +314,27 @@ export function createWebosPlatform(options: WebosPlatformOptions = {}): WebosPl
     mapKey: (event) => mapKeyEvent(event, WEBOS_KEY_CODES),
 
     getDeviceInfo() {
-      deviceInfo ??= Promise.all([
-        getSystemInfo(),
-        loadOrCreateDeviceId(storage, hardwareDerivedId),
-      ]).then(([info, deviceId]) => ({ deviceId, deviceName: webosDeviceName(info.modelName) }));
-      return deviceInfo;
+      return Promise.all([startupSystemInfo(), getDeviceId()]).then(([info, id]) => ({
+        deviceId: id,
+        deviceName: webosDeviceName(info.modelName),
+      }));
     },
 
     getMediaCapabilities() {
-      capabilities ??= getSystemInfo().then((info) =>
-        resolveWebosCapabilities(capabilityEntryFor(info.webosVersion), {
-          probe: options.probe ?? createMediaProbe(win),
-          uhd: info.uhd,
-        }),
+      // Cached once based on the Luna answer; a local-only result is not
+      // cached, so a later call can still pick up the Luna refinement.
+      return (
+        capabilities ??
+        startupSystemInfo().then((info) => {
+          const caps = resolveWebosCapabilities(capabilityEntryFor(info.webosVersion), {
+            probe: options.probe ?? createMediaProbe(win),
+            uhd: info.uhd,
+            ...(options.capabilityOverrides ? { overrides: options.capabilityOverrides } : {}),
+          });
+          if (lunaSystem !== undefined) capabilities ??= Promise.resolve(caps);
+          return caps;
+        })
       );
-      return capabilities;
     },
 
     exit() {
