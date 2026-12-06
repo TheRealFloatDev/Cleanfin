@@ -56,6 +56,9 @@ importers:
       '@cleanfin/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@tanstack/solid-query':
+        specifier: ^5.108.6
+        version: 5.108.6(solid-js@1.9.20)
       solid-js:
         specifier: ^1.9.20
         version: 1.9.20
@@ -461,6 +464,14 @@ packages:
 
   '@rolldown/pluginutils@1.1.1':
     resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
+
+  '@tanstack/query-core@5.108.6':
+    resolution: {integrity: sha512-HvF8gQzWHTd3rSQcY/0wa11qeeCXSd5AOiqzJGiE6tSnA81Y61/aEgt9j94FcBPscMNof+ViDnWPBCOOrxW2fw==}
+
+  '@tanstack/solid-query@5.108.6':
+    resolution: {integrity: sha512-ivZKOhCRkkTtR6l1I/ZaUlfV4uBxFvDkhE5aXGiAdwht/LfvJyt7Lvl9oSEg06fUB6BsIl+8j5fYm9N1jweQrg==}
+    peerDependencies:
+      solid-js: ^1.6.0
 
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
@@ -2536,6 +2547,13 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.1.1': {}
+
+  '@tanstack/query-core@5.108.6': {}
+
+  '@tanstack/solid-query@5.108.6(solid-js@1.9.20)':
+    dependencies:
+      '@tanstack/query-core': 5.108.6
+      solid-js: 1.9.20
 
   '@types/babel__core@7.20.5':
     dependencies:

@@ -1,0 +1,72 @@
+/*
+ * Placeholder screens (onboarding / profiles / home). Replaced by the real
+ * screens; kept deliberately simple, built from the ui tokens only.
+ */
+
+.ph-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  text-align: center;
+  background: radial-gradient(ellipse at 50% 30%, #17171a 0%, #000 70%);
+}
+
+.ph-eyebrow {
+  margin: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+}
+
+.ph-body {
+  margin: 0;
+  max-width: 980px;
+}
+
+/* Artwork-like tile used as shared-element source. */
+.ph-tile {
+  width: 248px;
+  height: 372px;
+  border-radius: var(--cf-radius-m);
+  background: linear-gradient(160deg, #3b4a6b 0%, #1d2436 55%, #0d1018 100%);
+  box-shadow: var(--cf-shadow-rest);
+}
+
+.ph-tile--avatar {
+  width: 220px;
+  height: 220px;
+  border-radius: 110px;
+  background: linear-gradient(160deg, #6b5b3b 0%, #3a2f1c 60%, #15110a 100%);
+}
+
+/* Shared-element target on the home placeholder. */
+.ph-hero {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 640px;
+  background: linear-gradient(160deg, #3b4a6b 0%, #1d2436 55%, #0d1018 100%);
+}
+
+.ph-hero__scrim {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 320px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, #000 100%);
+}
+
+.ph-home__content {
+  position: absolute;
+  left: var(--cf-safe-area-x);
+  right: var(--cf-safe-area-x);
+  bottom: 140px;
+  text-align: left;
+}
+
+.ph-home__content .cf-row {
+  justify-content: flex-start;
+}

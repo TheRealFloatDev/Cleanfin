@@ -1,0 +1,163 @@
+import { createProfileStore } from '@cleanfin/core';
+import { createLocalStorage } from '@cleanfin/platform';
+import { render } from 'solid-js/web';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import { bootstrap, CLIENT_INFO, type AppServices } from './bootstrap';
+import { SETTINGS_STORAGE_KEY } from './settings';
+import { makeProfile } from './test-utils';
+
+let dispose: (() => void) | undefined;
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  document.body.innerHTML = '';
+  (services?.platform as { dispose?: () => void } | undefined)?.dispose?.();
+  services = undefined;
+});
+
+let services: AppServices | undefined;
+
+const tick = (): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+
+async function start(): Promise<{ services: AppServices; host: HTMLElement }> {
+  services = await bootstrap({ window });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const s = services;
+  dispose = render(
+    () => (
+      <App
+        services={s}
+        routerOptions={{
+          schedule: (cb) => {
+            cb();
+          },
+        }}
+      />
+    ),
+    host,
+  );
+  await tick();
+  return { services: s, host };
+}
+
+function press(key: string): void {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  document.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
+}
+
+const topScreen = (host: HTMLElement): string | null => {
+  const screens = host.querySelectorAll('.cf-screen:not(.cf-screen--inactive)');
+  return screens[screens.length - 1]?.getAttribute('data-screen') ?? null;
+};
+
+describe('App', () => {
+  it('starts with onboarding without profiles and navigates by keyboard', async () => {
+    const { host } = await start();
+    expect(topScreen(host)).toBe('onboarding');
+    expect(
+      host.querySelector('[data-testid="onboarding-next"]')?.hasAttribute('data-focused'),
+    ).toBe(true);
+
+    press('Enter');
+    await tick();
+    expect(topScreen(host)).toBe('profiles');
+
+    press('Escape');
+    await tick();
+    expect(topScreen(host)).toBe('onboarding');
+  });
+
+  it('asks before exiting on the root screen; Back closes the prompt', async () => {
+    const { host, services: s } = await start();
+    const exit = vi.spyOn(s.platform, 'exit').mockImplementation(() => undefined);
+    press('Escape');
+    await tick();
+    expect(host.querySelector('[data-testid="exit-prompt"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="exit-stay"]')?.hasAttribute('data-focused')).toBe(
+      true,
+    );
+    press('Escape');
+    await tick();
+    expect(host.querySelector('[data-testid="exit-prompt"]')).toBeNull();
+    expect(topScreen(host)).toBe('onboarding');
+
+    press('Escape');
+    await tick();
+    press('ArrowRight');
+    await tick();
+    press('Enter');
+    await tick();
+    expect(exit).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the profile picker on a cold start and home after picking', async () => {
+    const store = createProfileStore(createLocalStorage(window));
+    store.saveProfile(makeProfile('anna'));
+    store.setActiveProfile('srv1:anna');
+    const { host, services: s } = await start();
+    expect(s.profileStore.get().activeProfileId).toBeNull();
+    expect(topScreen(host)).toBe('profiles');
+
+    s.profileStore.setActiveProfile('srv1:anna');
+    await tick();
+    expect(topScreen(host)).toBe('home');
+    expect(host.querySelectorAll('.cf-screen')).toHaveLength(1);
+
+    s.profileStore.removeProfile('srv1:anna');
+    await tick();
+    expect(topScreen(host)).toBe('onboarding');
+  });
+
+  it('catches screen errors and retries', async () => {
+    const { host } = await start();
+    press('Enter'); // → profiles
+    await tick();
+    press('Enter'); // → home
+    await tick();
+    expect(topScreen(host)).toBe('home');
+    press('ArrowRight');
+    await tick();
+    expect(host.querySelector('[data-testid="home-crash"]')?.hasAttribute('data-focused')).toBe(
+      true,
+    );
+    press('Enter');
+    await tick();
+    expect(host.querySelector('[data-testid="error-screen"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="error-retry"]')?.hasAttribute('data-focused')).toBe(
+      true,
+    );
+    press('Enter');
+    await tick();
+    expect(host.querySelector('[data-testid="error-screen"]')).toBeNull();
+    expect(host.querySelector('[data-testid="screen-home"]')).not.toBeNull();
+  });
+
+  it('follows the language setting', async () => {
+    localStorage.setItem(
+      `cleanfin:${SETTINGS_STORAGE_KEY}`,
+      JSON.stringify({ version: 1, settings: { language: 'de' } }),
+    );
+    const { host, services: s } = await start();
+    expect(document.documentElement.lang).toBe('de');
+    expect(host.textContent).toContain('Willkommen bei Cleanfin');
+    s.settings.set('language', 'en');
+    expect(host.textContent).toContain('Welcome to Cleanfin');
+  });
+
+  it('identifies itself as Cleanfin with the package version', async () => {
+    const { services: s } = await start();
+    expect(CLIENT_INFO.name).toBe('Cleanfin');
+    expect(s.client.version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(s.device.deviceId).toMatch(/^cf-/);
+  });
+});

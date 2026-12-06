@@ -1,3 +1,8 @@
+/*
+ * App-level page setup. Colours, font and type come from `@cleanfin/ui/styles.css`
+ * (imported first in main.tsx); only the viewport/stage frame lives here.
+ */
+
 html,
 body {
   margin: 0;
@@ -5,15 +10,6 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #000;
-  color: #fff;
-}
-
-body {
-  font-family:
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'LG Smart UI', 'Helvetica Neue', Arial,
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
 }
 
 #root {
@@ -32,21 +28,6 @@ body {
   width: 1920px;
   height: 1080px;
   overflow: hidden;
-  background: #000;
+  background: var(--cf-color-bg);
   transform-origin: 0 0;
-}
-
-.splash {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-}
-
-.splash__title {
-  margin: 0;
-  font-size: 96px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
 }
