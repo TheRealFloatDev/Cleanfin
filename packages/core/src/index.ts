@@ -37,6 +37,7 @@ export {
   ServerTooOldError,
   NotJellyfinServerError,
   isAbortError,
+  redactUrl,
 } from './http/errors';
 export { createUserSession, type UserSession } from './session';
 
@@ -44,6 +45,7 @@ export { createUserSession, type UserSession } from './session';
 export {
   normalizeServerAddress,
   getServerAddressCandidates,
+  isLocalNetworkHost,
   DEFAULT_HTTP_PORT,
   DEFAULT_HTTPS_PORT,
 } from './server/address';
@@ -57,6 +59,7 @@ export {
   connectToServer,
   fetchServerInfo,
   ServerConnectionError,
+  InsecureServerError,
   type ConnectOptions,
   type ConnectAttempt,
 } from './server/connect';
@@ -93,6 +96,7 @@ export {
   type ProfileStore,
   type ProfileStoreOptions,
   type ProfileStoreSnapshot,
+  type ProfileStoreStatus,
 } from './profiles/store';
 
 // Library
@@ -160,6 +164,7 @@ export {
 export type {
   AudioCodec,
   ContainerFormat,
+  DolbyVisionSupport,
   HdrFormat,
   MediaCapabilities,
   VideoCodec,
@@ -171,6 +176,8 @@ export {
   DEFAULT_MAX_STREAMING_BITRATE,
   type DeviceProfile,
   type DeviceProfileOptions,
+  type DolbyVisionMkvStrategy,
+  type VideoRangeTypeOptions,
 } from './playback/device-profile';
 export {
   getPlaybackInfo,

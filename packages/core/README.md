@@ -72,18 +72,27 @@ in **seconds** in the public API (ticks only on the wire).
 ### Setup and server connection
 
 ```ts
-createApiClient({ address, accessToken?, device: DeviceInfo, client: ClientInfo, fetch?, timeoutMs? }): ApiClient
+createApiClient({ address, accessToken?, device: DeviceInfo, client: ClientInfo, fetch?, timeoutMs?,
+                  onUnauthorized?: (e: UnauthorizedError) => void }): ApiClient
 //   ApiClient: { address, accessToken, device, client, withAccessToken(t), authorizationHeader(),
 //                url(path, query?, { withToken? }), get/post/delete<T>(path, { query?, body?, signal?, timeoutMs? }) }
+//   onUnauthorized: called once per client instance on the first 401 of a request made with a token
+//   (token revoked/expired → e.g. go back to the login); instances from withAccessToken() inherit it.
 createUserSession(profile, { device, client, fetch?, timeoutMs? }): UserSession  // { api, serverId, userId }
 
 getServerAddressCandidates(input: string): string[]
 //   '192.168.1.10' → ['http://192.168.1.10:8096', 'http://192.168.1.10', 'https://…:8920', 'https://…']
 //   'media.example.com/jf' → https first; explicit scheme/port is respected; '/web/…' is stripped
 normalizeServerAddress(url: string): string | null
-connectToServer(input, { device, client, fetch?, signal?, timeoutMs? }): Promise<ServerInfo>
+connectToServer(input, { device, client, fetch?, signal?, timeoutMs?, allowInsecure? = false }): Promise<ServerInfo>
 //   probes all candidates in parallel, best-ranked answer wins; ServerInfo { id, name, address, version }
-fetchServerInfo(address, options): Promise<ServerInfo>   // one exact address
+//   address = final URL after redirects (canonical). Plain http is accepted silently only for
+//   local-network hosts (isLocalNetworkHost) or when the input itself starts with 'http://';
+//   a public host that only answers on http throws InsecureServerError { server, attempts } —
+//   ask the user, then retry with allowInsecure: true.
+fetchServerInfo(address, options): Promise<ServerInfo>   // one exact address, follows redirects
+isLocalNetworkHost(host): boolean  // localhost, single label, .local/.lan/.home/.internal/.home.arpa,
+                                   // RFC 1918, 127/8, 169.254/16, 100.64/10, ::1, fc00::/7, fe80::/10
 compareVersions(a, b): -1 | 0 | 1
 isSupportedServerVersion(v): boolean                     // >= MIN_SERVER_VERSION ('10.11.0')
 ```
@@ -105,6 +114,13 @@ qc.waitForAuthorization({ signal?, initialIntervalMs? = 2000, maxIntervalMs? = 8
 //            waitForQuickConnect(api, secret, opts)
 ```
 
+Quick Connect polling treats network errors, timeouts, 5xx and 429 as
+transient and keeps polling with backoff until `timeoutMs`; then it throws the
+last transient error (or `QuickConnectExpiredError` if the last poll
+succeeded). Only other 4xx (e.g. 404 = code expired server-side) or an abort end
+it early. The secret (and `api_key`/`ApiKey`/`Token`) is redacted in all error
+messages and `url` fields (`redactUrl(url)`).
+
 Typical flow:
 
 ```ts
@@ -120,14 +136,23 @@ store.saveProfile(createProfile(server, auth));
 ```ts
 createProfileStore(storage: KeyValueStorage, { key?, now? }?): ProfileStore
 //   get(): ProfileStoreSnapshot { profiles (most recently used first), activeProfileId,
-//                                 activeProfile, recentAddresses }
+//                                 activeProfile, recentAddresses, status: ProfileStoreStatus,
+//                                 backupKey: string | null }
 //   subscribe(listener) => unsubscribe   (Subscribable<ProfileStoreSnapshot>, no initial call)
 //   getProfile(id), saveProfile(profile), removeProfile(id), setActiveProfile(id | null),
 //   addRecentAddress(address), removeRecentAddress(address), clear()
 ```
 
-Persisted as versioned JSON under `cleanfin.profiles`; unreadable data or
-invalid entries are dropped instead of crashing.
+Persisted as versioned JSON under `cleanfin.profiles`. `status`:
+
+- `ok` – data read as is (or nothing stored).
+- `repaired` – unparseable data or invalid entries were dropped. Before the
+  first write the original raw value is copied to `cleanfin.profiles.backup`
+  (or `….backup.<timestamp>` if taken; then `backupKey` is set). If the backup
+  cannot be written, the main key is not overwritten either.
+- `newerVersion` – written by a newer app version: the store works on an empty
+  state in memory and never writes, so the data survives a downgrade.
+- `unavailable` – storage could not be read; starts empty, writes are still attempted.
 
 ### Library (all take a `UserSession`, return domain types carrying `serverId`)
 
@@ -187,16 +212,22 @@ argument only needs `{ address }` (an `ApiClient` or `ServerInfo` works).
 
 ```ts
 buildDeviceProfile(caps: MediaCapabilities, options?: DeviceProfileOptions): DeviceProfile
-//   options: { maxStreamingBitrate?, maxAudioChannels? = 6, transcodingMaxAudioChannels?,
-//              canSwitchAudioTracks? = false, hlsSegmentContainer? = 'mp4', allowHevcInHls? = true,
-//              allowAv1InHls? = false, videoLevels?, dolbyVisionContainers?, dolbyVisionFallback? = true }
+//   options: { maxStreamingBitrate? = caps.maxStreamingBitrate ?? DEFAULT_MAX_STREAMING_BITRATE (400 Mbit/s),
+//              maxAudioChannels? = 6, transcodingMaxAudioChannels? (8 with eac3 passthrough, 6 with ac3, else 2),
+//              canSwitchAudioTracks? = caps.canSwitchAudioTracks ?? false, hlsSegmentContainer? = 'mp4',
+//              allowHevcInHls? = true (fMP4, and TS if caps list 'ts'), allowAv1InHls? = false,
+//              videoLevels? (> caps maxLevel > estimate), dolbyVisionContainers? (> caps.dolbyVision.containers),
+//              dolbyVisionFallback? = true, dolbyVisionMkvStrategy?: 'remux' | 'hdr10Fallback' | 'directPlay' = 'remux' }
+getSupportedVideoRangeTypes(codec, hdr, { profiles?, fallback? = true }?): VideoRangeType[]
 getPlaybackInfo(s, itemId, { deviceProfile, startSeconds?, audioStreamIndex?,
-                             subtitleStreamIndex? (-1 = off), mediaSourceId?, maxStreamingBitrate?,
-                             enableDirectPlay?, enableDirectStream?, enableTranscoding? }): Promise<PlaybackPlan>
+                             subtitleStreamIndex? = -1 (off), mediaSourceId?, maxStreamingBitrate?,
+                             enableDirectPlay?, enableDirectStream?, enableTranscoding?,
+                             allowVideoStreamCopy?, allowAudioStreamCopy? }): Promise<PlaybackPlan>
 //   PlaybackPlan { itemId, method: 'directPlay' | 'directStream' | 'transcode',
 //                  url (absolute, with api_key), protocol: 'http' | 'hls', container?, mediaSource,
-//                  playSessionId?, transcodeReasons, isVideoDirect, isAudioDirect, audioStream?,
-//                  subtitleStream?, subtitleBurnedIn, startSeconds,
+//                  playSessionId?, transcodeReasons (informational), isVideoDirect, isAudioDirect
+//                  (boolean | undefined), audioStream?, subtitleStream?, subtitleBurnedIn,
+//                  burnInSubtitleIndexes, startSeconds,
 //                  externalSubtitles: { index, url (VTT), format, language?, displayTitle?,
 //                                       isDefault, isForced, isHearingImpaired }[] }
 playbackStateFromPlan(plan): PlaybackState
@@ -207,16 +238,42 @@ stopTranscoding(s, playSessionId)
 ticksToSeconds(t); secondsToTicks(s); TICKS_PER_SECOND
 ```
 
-`MediaCapabilities` is structurally identical to the one in
-`@cleanfin/platform`, so `await platform.getMediaCapabilities()` can be passed
-straight in. `directStream` means the server only repackages (remux to HLS);
-`isVideoDirect`/`isAudioDirect` are derived from the transcode reasons. To
-switch to an audio/subtitle track that needs a different delivery, call
-`getPlaybackInfo` again (and `stopTranscoding` for the old session).
+`MediaCapabilities` mirrors the one in `@cleanfin/platform`, so
+`await platform.getMediaCapabilities()` can be passed straight in. Fields used
+by the profile builder:
+
+- `video[].maxLevel` – codec level cap (Jellyfin notation); `video[].hdr` –
+  per-codec HDR formats (absent = SDR only), intersected with the global `hdr`.
+- `dolbyVision: { profiles, containers }` – `DOVI` (profile 5) is only allowed
+  with profile 5, `DOVIWith{HDR10,HLG,SDR,HDR10Plus}` (8.x) only with profile 8.
+  Without it, `'dolbyVision'` in `hdr` is ignored. HEVC with HDR10 also gets
+  `DOVIWithEL`, `DOVIWithELHDR10Plus` and `DOVIInvalid` (HDR10 base layer).
+- `audioMaxChannels` – per-codec limit, effective `min(audioMaxChannels[codec], maxAudioChannels)`.
+- `canSwitchAudioTracks` – see the option above.
+
+Dolby Vision in containers outside `dolbyVision.containers` (MKV on webOS <
+25): with the default `dolbyVisionMkvStrategy: 'remux'` no `DOVI*` stream is
+direct-played from them; the server remuxes to fMP4 HLS, copies the video and
+(because the HLS profile lists the `DOVI*` range types for `mp4`) tags it
+`dvh1`, so DV is kept. If the codec cannot be copied into the HLS segment
+container, `remux` degrades to `hdr10Fallback`.
+
+`directStream` means the server only repackages (video and audio copied);
+`transcode` means at least one of them is re-encoded or that is undecidable.
+`isVideoDirect`/`isAudioDirect` are predicted from the transcoding URL's
+parameters with the server's stream-copy rules (`true` copy, `false`
+re-encode, `undefined` unknown); `TranscodeReasons` only says why direct play
+failed. `getPlaybackInfo` sends `SubtitleStreamIndex=-1` unless a subtitle is
+chosen, so the server never picks (and burns in) a default subtitle;
+`burnInSubtitleIndexes` lists the subtitle streams that would be burned in if
+selected. The token is only appended to URLs on the server (same origin and
+path prefix). To switch to an audio/subtitle track that needs a different
+delivery, call `getPlaybackInfo` again (and `stopTranscoding` for the old session).
 
 ### Errors
 
 `CleanfinError` ← `NetworkError` (← `TimeoutError`, `ServerConnectionError { attempts }`),
+`InsecureServerError { server, attempts }`,
 `HttpError { status, body }` (← `UnauthorizedError`), `AbortedError` (name `AbortError`;
 test with `isAbortError(e)`), `ServerTooOldError { version, minimumVersion }`,
 `NotJellyfinServerError`, `AuthenticationError`, `QuickConnectDisabledError`,

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { NotJellyfinServerError, ServerTooOldError } from '../http/errors';
 import { createMockFetch, TEST_CLIENT, TEST_DEVICE } from '../testing/mock-fetch';
-import { getServerAddressCandidates, normalizeServerAddress } from './address';
-import { connectToServer, ServerConnectionError } from './connect';
+import { getServerAddressCandidates, isLocalNetworkHost, normalizeServerAddress } from './address';
+import { connectToServer, InsecureServerError, ServerConnectionError } from './connect';
 import { compareVersions, isSupportedServerVersion, parseVersion } from './version';
 
 describe('normalizeServerAddress', () => {
@@ -127,6 +127,92 @@ describe('connectToServer', () => {
       address: 'http://192.168.1.10',
       version: '10.11.3',
     });
+  });
+
+  /** fetch that fails for https and answers http with the server info. */
+  function httpOnly(version = '10.11.3') {
+    const mock = createMockFetch().on('GET', /\/System\/Info\/Public$/, info(version));
+    const fetchFn: typeof mock.fetch = (url, init) =>
+      url.startsWith('https:')
+        ? Promise.reject(new TypeError('TLS handshake failed'))
+        : mock.fetch(url, init);
+    return { ...opts(mock), fetch: fetchFn };
+  }
+
+  it('does not silently fall back to http for public host names', async () => {
+    const error = await connectToServer('media.example.com', httpOnly()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(InsecureServerError);
+    expect((error as InsecureServerError).server).toEqual({
+      id: 'srv1',
+      name: 'Home',
+      address: 'http://media.example.com',
+      version: '10.11.3',
+    });
+    // Every https candidate was tried before giving up on https.
+    expect((error as InsecureServerError).attempts.map((a) => a.address)).toEqual([
+      'https://media.example.com',
+      'https://media.example.com:8920',
+    ]);
+    const allowed = await connectToServer('media.example.com', {
+      ...httpOnly(),
+      allowInsecure: true,
+    });
+    expect(allowed.address).toBe('http://media.example.com');
+    // Public IP literals count as public, too.
+    await expect(connectToServer('203.0.113.7', httpOnly())).rejects.toBeInstanceOf(
+      InsecureServerError,
+    );
+  });
+
+  it('keeps plain http without asking for LAN hosts and explicit http:// input', async () => {
+    for (const input of [
+      '192.168.1.10',
+      '10.0.0.2:8096',
+      '172.20.1.1',
+      '100.100.1.2',
+      'nas',
+      'jellyfin.local',
+      '[fd00::1]:8096',
+      'http://media.example.com',
+    ]) {
+      await expect(connectToServer(input, httpOnly()), input).resolves.toMatchObject({
+        id: 'srv1',
+      });
+    }
+    expect(isLocalNetworkHost('192.168.1.10')).toBe(true);
+    expect(isLocalNetworkHost('172.32.0.1')).toBe(false);
+    expect(isLocalNetworkHost('[2001:db8::1]')).toBe(false);
+    expect(isLocalNetworkHost('[fe80::1]')).toBe(true);
+    expect(isLocalNetworkHost('example.com')).toBe(false);
+  });
+
+  it('adopts the final URL after redirects as the canonical address', async () => {
+    const mock = createMockFetch().on('GET', /\/System\/Info\/Public$/, info('10.11.3'));
+    const redirecting: typeof mock.fetch = async (url, init) => {
+      const response = await mock.fetch(url, init);
+      const target = url.replace('https://media.example.com', 'https://media.example.com/jellyfin');
+      Object.defineProperty(response, 'url', { value: target });
+      Object.defineProperty(response, 'redirected', { value: target !== url });
+      return response;
+    };
+    const server = await connectToServer('media.example.com', {
+      ...opts(mock),
+      fetch: redirecting,
+    });
+    expect(server.address).toBe('https://media.example.com/jellyfin');
+
+    // A redirect from https to http on a public host is a downgrade, too.
+    const downgrading: typeof mock.fetch = async (url, init) => {
+      const response = await mock.fetch(url, init);
+      Object.defineProperty(response, 'url', { value: url.replace('https:', 'http:') });
+      return response;
+    };
+    const error = await connectToServer('https://media.example.com', {
+      ...opts(mock),
+      fetch: downgrading,
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(InsecureServerError);
+    expect((error as InsecureServerError).server.address).toBe('http://media.example.com');
   });
 
   it('throws ServerTooOldError for old servers', async () => {

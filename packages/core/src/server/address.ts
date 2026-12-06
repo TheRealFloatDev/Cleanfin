@@ -105,6 +105,39 @@ function withDefaultPort(address: string, port: number): string | null {
   }
 }
 
+/**
+ * Whether a URL host name (as `URL.hostname` gives it, IPv6 in brackets)
+ * belongs to the local network: `localhost`, single-label names, `*.local`,
+ * `*.lan`, `*.home`, `*.internal`, `*.home.arpa`, private/loopback/link-local
+ * IPv4 (10/8, 172.16/12, 192.168/16, 127/8, 169.254/16, CGNAT 100.64/10 as
+ * used by Tailscale) and IPv6 (::1, fc00::/7, fe80::/10). Plain http to these
+ * is accepted without asking; to anything else it needs consent.
+ */
+export function isLocalNetworkHost(host: string): boolean {
+  const h = host.toLowerCase();
+  if (h.startsWith('[')) {
+    const ip = h.slice(1, -1);
+    return ip === '::1' || /^f[cd][0-9a-f]{0,2}:/.test(ip) || /^fe[89ab][0-9a-f]?:/.test(ip);
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    return (
+      a === 10 ||
+      a === 127 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+  if (h === 'localhost' || h.endsWith('.localhost')) return true;
+  if (!h.includes('.')) return true;
+  return /\.(local|lan|home|internal|home\.arpa)$/.test(h);
+}
+
+/** Candidate ordering only: any IP literal is tried with plain http first. */
 function isLocalHost(host: string): boolean {
   const h = host.toLowerCase();
   if (h === 'localhost' || h.startsWith('[')) return true;

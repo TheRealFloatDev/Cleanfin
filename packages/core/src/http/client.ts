@@ -1,7 +1,14 @@
 import type { ClientInfo, DeviceInfo } from '../device';
 import { linkSignals } from '../util/abort';
 import { buildAuthorizationHeader } from './authorization';
-import { AbortedError, HttpError, NetworkError, TimeoutError, UnauthorizedError } from './errors';
+import {
+  AbortedError,
+  HttpError,
+  NetworkError,
+  redactUrl,
+  TimeoutError,
+  UnauthorizedError,
+} from './errors';
 import { joinUrl, type QueryParams } from './query';
 
 /** The `fetch` signature core needs (injectable for tests). */
@@ -23,6 +30,14 @@ export interface ApiClientOptions {
   readonly fetch?: FetchFn | undefined;
   /** Per-request timeout in ms. Default {@link DEFAULT_TIMEOUT_MS}. */
   readonly timeoutMs?: number | undefined;
+  /**
+   * Called when a request sent with an access token is answered with 401
+   * (token revoked or expired), at most once per client instance (clients
+   * from `withAccessToken` are new instances and inherit the callback). Lets
+   * the app mark the profile as signed out. The request still rejects with
+   * {@link UnauthorizedError}; exceptions thrown by the callback are ignored.
+   */
+  readonly onUnauthorized?: ((error: UnauthorizedError) => void) | undefined;
 }
 
 export interface RequestOptions {
@@ -67,6 +82,19 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   const address = options.address.replace(/\/+$/, '');
   const doFetch: FetchFn = options.fetch ?? ((input, init) => fetch(input, init));
   const defaultTimeout = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  let unauthorizedReported = false;
+
+  const reportUnauthorized = (error: UnauthorizedError): void => {
+    if (unauthorizedReported || options.accessToken === undefined || !options.onUnauthorized) {
+      return;
+    }
+    unauthorizedReported = true;
+    try {
+      options.onUnauthorized(error);
+    } catch (callbackError) {
+      console.warn('[cleanfin/core] onUnauthorized callback failed', callbackError);
+    }
+  };
 
   const api: ApiClient = {
     address,
@@ -127,7 +155,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
           throw translateFetchError(error, { timedOut, external, timeoutMs, url });
         }
 
-        if (response.status === 401) throw new UnauthorizedError(url, text);
+        if (response.status === 401) {
+          const error = new UnauthorizedError(url, text);
+          reportUnauthorized(error);
+          throw error;
+        }
         if (!response.ok) throw new HttpError(response.status, url, text);
         if (text === '') return undefined as T;
         try {
@@ -161,6 +193,6 @@ function translateFetchError(
 ): Error {
   if (context.external?.aborted) return new AbortedError();
   if (context.timedOut) return new TimeoutError(context.timeoutMs, context.url);
-  const message = error instanceof Error ? error.message : String(error);
+  const message = redactUrl(error instanceof Error ? error.message : String(error));
   return new NetworkError(`Network request failed: ${message}`, { url: context.url, cause: error });
 }
