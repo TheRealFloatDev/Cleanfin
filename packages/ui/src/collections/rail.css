@@ -1,0 +1,86 @@
+/*
+ * Rail: title, viewport, translated track with absolutely positioned slots.
+ * The track's transform/transition are written by the scroller (JS); slots
+ * are positioned with transform too, so recycling never triggers layout of
+ * the other tiles.
+ */
+
+.cf-rail {
+  position: relative;
+}
+
+.cf-rail__title {
+  margin: 0 0 var(--cf-tile-row-title-gap) 0;
+  height: 40px;
+  font-size: var(--cf-type-headline-size);
+  line-height: 40px;
+  font-weight: var(--cf-type-headline-weight);
+  letter-spacing: var(--cf-type-headline-tracking);
+  color: var(--cf-color-text-primary);
+  white-space: nowrap;
+}
+
+.cf-rail__viewport {
+  position: relative;
+}
+
+.cf-rail__track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 100%;
+}
+
+.cf-rail__slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/*
+ * Page arrows: only in pointer mode, only where the row can scroll. A soft
+ * dark disc over the peeking edge tiles; opacity transition only.
+ */
+.cf-rail__arrow {
+  position: absolute;
+  width: 72px;
+  height: 72px;
+  border-radius: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--cf-color-text-primary);
+  background: rgba(20, 20, 22, 0.72);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 8px 24px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  transform: scale(1);
+  transition:
+    opacity var(--cf-duration-fade) var(--cf-easing-standard),
+    transform var(--cf-duration-focus) var(--cf-easing-spring);
+  cursor: pointer;
+}
+
+.cf-rail__arrow--prev {
+  left: 12px;
+}
+
+.cf-rail__arrow--next {
+  right: 12px;
+}
+
+html[data-input-mode='pointer'] .cf-rail[data-can-prev] .cf-rail__arrow--prev,
+html[data-input-mode='pointer'] .cf-rail[data-can-next] .cf-rail__arrow--next {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+html[data-input-mode='pointer'] .cf-rail__arrow:hover {
+  transform: scale(1.08);
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--cf-color-text-inverse);
+}

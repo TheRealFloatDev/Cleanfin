@@ -3,8 +3,10 @@
  * artwork loading and presentational views. Import `@cleanfin/ui/styles.css`
  * once in the app for the token custom properties and global base.
  *
- * Focusable components (rows, focus-aware cards, top bar) build on these
- * views once the focus engine exists; everything here gets state via props.
+ * Views get their state via props. Focusable components (cards, buttons,
+ * Rail, RailList, Grid, TopBar, Sheet, keyboard …) register with
+ * `@cleanfin/focus` and must be rendered inside its `FocusProvider`; their
+ * focus styling is CSS on `[data-focused]`. Everything is data-agnostic.
  */
 
 // Tokens
@@ -82,6 +84,59 @@ export type { ProgressBarProps } from './components/ProgressBar';
 export { Badge, GlassSurface, Skeleton, Spinner } from './components/misc';
 export type { BadgeProps, GlassSurfaceProps, SkeletonProps, SpinnerProps } from './components/misc';
 
+// Focusable components (wired to @cleanfin/focus)
+export { LandscapeCard, PosterCard, cardArtElement } from './focusable/cards';
+export type {
+  CardSelectInfo,
+  FocusableCardProps,
+  LandscapeCardProps,
+  PosterCardProps,
+} from './focusable/cards';
+export { Button, ButtonRow, IconButton, Pill } from './focusable/controls';
+export type { ButtonProps, ButtonRowProps, IconButtonProps, PillProps } from './focusable/controls';
+
+// Virtualized collections
+export { RAIL_TITLE_HEIGHT, Rail, railHeight } from './collections/Rail';
+export type { RailKind, RailProps } from './collections/Rail';
+export { RailList, railSectionHeight } from './collections/RailList';
+export type { RailListFocus, RailListProps, RailListSection } from './collections/RailList';
+export { Grid } from './collections/Grid';
+export type { GridProps } from './collections/Grid';
+export { CollectionItemContext, useCollectionItem } from './collections/context';
+export { SectionContext, useSection } from './collections/section-context';
+export type { SectionMemory } from './collections/section-context';
+export * as virtual from './collections/virtual';
+export { createAxisScroller } from './collections/scroller';
+export type { AxisScroller, AxisScrollerOptions } from './collections/scroller';
+
+// Navigation, overlays, feedback
+export { TopBar } from './navigation/TopBar';
+export type { TopBarItem, TopBarProps } from './navigation/TopBar';
+export { Dialog, Sheet } from './overlays/Sheet';
+export type { DialogAction, DialogProps, SheetProps } from './overlays/Sheet';
+export { MenuItem, MenuList } from './overlays/Menu';
+export type { MenuItemProps, MenuListProps } from './overlays/Menu';
+export { Toast, createToaster } from './overlays/Toast';
+export type { ToastMessage, ToastProps, Toaster } from './overlays/Toast';
+export { EmptyState, ErrorState } from './overlays/States';
+export type { EmptyStateProps, ErrorStateProps, StateAction } from './overlays/States';
+
+// Keyboard
+export { KEY_SIZE, OnScreenKeyboard, TextField, physicalKeyEdit } from './keyboard/Keyboard';
+export type { OnScreenKeyboardProps, TextFieldProps } from './keyboard/Keyboard';
+export { KEYBOARD_LAYOUTS } from './keyboard/layouts';
+export type {
+  KeyAction,
+  KeySpec,
+  KeyboardLayout,
+  KeyboardLayoutName,
+  KeyboardMode,
+} from './keyboard/layouts';
+
+// Hero
+export { HeroBackdrop, HeroInfo } from './hero/Hero';
+export type { HeroBackdropProps, HeroBadge, HeroInfoProps } from './hero/Hero';
+
 // Icons
 export * from './icons/icons';
 
@@ -89,3 +144,5 @@ export * from './icons/icons';
 export { Lru } from './util/lru';
 export { cx } from './util/cx';
 export { whenIdle } from './util/schedule';
+export { createSettler } from './util/settle';
+export type { Settler } from './util/settle';

@@ -19,7 +19,8 @@
   transition: transform var(--cf-duration-focus) var(--cf-easing-spring);
 }
 
-.cf-card.is-focused .cf-card__frame {
+.cf-card.is-focused .cf-card__frame,
+.cf-card[data-focused] .cf-card__frame {
   transform: scale(var(--cf-focus-scale));
 }
 
@@ -66,8 +67,11 @@
 }
 
 .cf-card.is-focused .cf-card__shadow,
+.cf-card[data-focused] .cf-card__shadow,
 .cf-card.is-focused .cf-card__ring,
-.cf-card.is-focused .cf-card__sheen {
+.cf-card[data-focused] .cf-card__ring,
+.cf-card.is-focused .cf-card__sheen,
+.cf-card[data-focused] .cf-card__sheen {
   opacity: 1;
 }
 
@@ -129,7 +133,8 @@
     transform var(--cf-duration-focus) var(--cf-easing-standard);
 }
 
-.cf-card.is-focused .cf-card__meta {
+.cf-card.is-focused .cf-card__meta,
+.cf-card[data-focused] .cf-card__meta {
   opacity: 1;
   transform: translate3d(0, calc((var(--cf-focus-scale) - 1) * var(--cf-card-h) / 2), 0);
 }
@@ -138,7 +143,8 @@
   opacity: 1;
   transform: none;
 }
-.cf-card--meta-always.is-focused .cf-card__meta {
+.cf-card--meta-always.is-focused .cf-card__meta,
+.cf-card--meta-always[data-focused] .cf-card__meta {
   transform: translate3d(0, calc((var(--cf-focus-scale) - 1) * var(--cf-card-h) / 2), 0);
 }
 
@@ -160,6 +166,18 @@
 
 /* Reduced motion: no travel, only fades. */
 :root[data-cf-motion='reduced'] .cf-card__meta,
-:root[data-cf-motion='reduced'] .cf-card.is-focused .cf-card__meta {
+:root[data-cf-motion='reduced'] .cf-card.is-focused .cf-card__meta,
+:root[data-cf-motion='reduced'] .cf-card[data-focused] .cf-card__meta {
   transform: none;
+}
+
+/* Skeleton state (item not loaded yet): the artwork pulses, no meta. */
+.cf-card--loading .cf-card__art {
+  animation: cf-skeleton-pulse 1600ms ease-in-out infinite alternate both;
+}
+.cf-card--loading .cf-card__meta {
+  visibility: hidden;
+}
+:root[data-cf-motion='reduced'] .cf-card--loading .cf-card__art {
+  animation: none;
 }

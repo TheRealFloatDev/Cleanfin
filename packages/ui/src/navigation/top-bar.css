@@ -1,0 +1,39 @@
+.cf-topbar {
+  position: absolute;
+  top: 40px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  z-index: var(--cf-z-top-bar);
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity var(--cf-duration-screen) var(--cf-easing-standard),
+    transform var(--cf-duration-screen) var(--cf-easing-standard);
+  pointer-events: none;
+}
+
+.cf-topbar.is-hidden {
+  opacity: 0;
+  transform: translate3d(0, -32px, 0);
+}
+
+.cf-topbar__glass {
+  display: flex;
+  align-items: center;
+  padding: 8px;
+  pointer-events: auto;
+}
+
+.cf-topbar.is-hidden .cf-topbar__glass {
+  pointer-events: none;
+}
+
+.cf-topbar__pill + .cf-topbar__pill {
+  margin-left: 4px;
+}
+
+:root[data-cf-motion='reduced'] .cf-topbar.is-hidden {
+  transform: none;
+}

@@ -1,0 +1,114 @@
+/* Interactive demo (preview only, prefix pv-demo). */
+
+.pv-demo,
+.pv-demo__screen,
+.pv-demo-home,
+.pv-demo-library,
+.pv-demo-search {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
+/* ---- Home ------------------------------------------------------------------ */
+
+.pv-demo-home__info {
+  position: absolute;
+  top: 150px;
+  left: var(--cf-safe-area-x);
+  z-index: 1;
+  pointer-events: none;
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--cf-duration-screen) var(--cf-easing-standard);
+}
+
+/* In the rows the top bar is gone: the hero text moves up a little. */
+.pv-demo-home.is-rows .pv-demo-home__info {
+  transform: translate3d(0, -60px, 0);
+}
+
+.pv-demo-home__list {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+}
+
+.pv-demo-home__actions {
+  position: absolute;
+  top: 566px;
+  left: var(--cf-safe-area-x);
+}
+
+/* ---- Library --------------------------------------------------------------- */
+
+.pv-demo-library__header {
+  position: absolute;
+  top: 150px;
+  left: 116px;
+  opacity: 1;
+  transition: opacity var(--cf-duration-screen) var(--cf-easing-standard);
+}
+
+.pv-demo-library__header.is-hidden {
+  opacity: 0;
+}
+
+.pv-demo-library__title {
+  font-size: var(--cf-type-title2-size);
+  line-height: var(--cf-type-title2-line);
+  font-weight: var(--cf-type-title2-weight);
+  letter-spacing: var(--cf-type-title2-tracking);
+  color: var(--cf-color-text-primary);
+}
+
+.pv-demo-library__count {
+  margin-top: 4px;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  color: var(--cf-color-text-secondary);
+}
+
+/* ---- Search ---------------------------------------------------------------- */
+
+.pv-demo-search__left {
+  position: absolute;
+  top: 160px;
+  left: var(--cf-safe-area-x);
+}
+
+.pv-demo-search__field {
+  margin-top: 40px;
+}
+
+.pv-demo-search__keyboard {
+  margin-top: 32px;
+}
+
+.pv-demo-search__results {
+  position: absolute;
+  top: 250px;
+  left: 820px;
+  right: 0;
+  height: 620px;
+  overflow: hidden;
+}
+
+.pv-demo-search__empty {
+  margin-top: 120px;
+}
+
+/* ---- Series (states) ------------------------------------------------------- */
+
+.pv-demo-state {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

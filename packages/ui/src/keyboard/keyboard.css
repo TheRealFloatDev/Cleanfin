@@ -1,0 +1,154 @@
+/* ---- On-screen keyboard --------------------------------------------------- */
+
+.cf-keyboard {
+  position: relative;
+  flex: none;
+}
+
+.cf-keyboard__row {
+  /* Keys are absolutely positioned on the keyboard's unit grid. */
+  display: contents;
+}
+
+.cf-key {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: var(--cf-radius-s);
+  background: var(--cf-color-surface1);
+  color: var(--cf-color-text-primary);
+  font-size: 30px;
+  line-height: 1;
+  font-weight: var(--cf-font-weight-medium);
+  transform: scale(1);
+  transition: transform var(--cf-duration-focus) var(--cf-easing-spring);
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: pointer;
+}
+
+.cf-key--action {
+  background: var(--cf-color-surface2);
+  color: var(--cf-color-text-secondary);
+  font-size: var(--cf-type-caption-size);
+}
+
+.cf-key.is-active {
+  color: var(--cf-color-text-primary);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.5);
+}
+
+.cf-key[data-focused] {
+  transform: scale(1.1);
+  z-index: 1;
+}
+
+.cf-key__label {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cf-key__word {
+  font-size: var(--cf-type-caption-size);
+}
+
+.cf-key__fill {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: inherit;
+  background: var(--cf-color-fill);
+  color: var(--cf-color-text-inverse);
+  box-shadow: var(--cf-shadow-control);
+  opacity: 0;
+  transition: opacity var(--cf-duration-instant) var(--cf-easing-standard);
+}
+
+.cf-key[data-focused] .cf-key__fill {
+  opacity: 1;
+}
+
+:root[data-cf-motion='reduced'] .cf-key[data-focused] {
+  transform: none;
+}
+
+/* ---- TextField -------------------------------------------------------------- */
+
+.cf-textfield__label {
+  margin-bottom: 12px;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  font-weight: var(--cf-font-weight-medium);
+  color: var(--cf-color-text-secondary);
+}
+
+.cf-textfield__box {
+  box-sizing: border-box;
+  height: 80px;
+  padding: 0 28px;
+  border-radius: var(--cf-radius-l);
+  background: var(--cf-color-surface1);
+  box-shadow: inset 0 0 0 1px var(--cf-color-hairline);
+}
+
+.cf-textfield.is-active .cf-textfield__box {
+  background: var(--cf-color-surface2);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.4);
+}
+
+/* Short text starts left; long text keeps its end (and the caret) in view. */
+.cf-textfield__scroll {
+  display: flex;
+  justify-content: flex-end;
+  height: 100%;
+  overflow: hidden;
+}
+
+.cf-textfield__line {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-width: 100%;
+  white-space: pre;
+  font-size: var(--cf-type-headline-size);
+  line-height: 1;
+  color: var(--cf-color-text-primary);
+}
+
+.cf-textfield__text.is-masked {
+  letter-spacing: 0.12em;
+}
+
+.cf-textfield__placeholder {
+  color: var(--cf-color-text-tertiary);
+}
+
+.cf-textfield__caret {
+  flex: none;
+  width: 3px;
+  height: 40px;
+  margin: 0 2px;
+  border-radius: 2px;
+  background: var(--cf-color-text-primary);
+  opacity: 0;
+}
+
+.cf-textfield.is-active .cf-textfield__caret {
+  animation: cf-caret-blink 1060ms steps(1, end) infinite;
+}
+
+@keyframes cf-caret-blink {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
