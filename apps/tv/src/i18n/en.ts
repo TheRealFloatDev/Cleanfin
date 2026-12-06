@@ -481,4 +481,20 @@ export const en = {
     quickConnectOtherUser: 'This code was approved by {name}, not {expected}.',
     quickConnectOtherUserHint: 'Approve it as {expected}, or sign in with a password.',
   },
+
+  // ---- Texts of the ui package and the app shell ------------------------------------
+  uiText: {
+    watched: 'Watched',
+    loading: 'Loading',
+    previous: 'Previous',
+    next: 'Next',
+    keyboard: {
+      space: 'Space',
+      delete: 'Delete',
+      shift: 'Shift',
+      toSymbols: 'Numbers and Symbols',
+      toLetters: 'Letters',
+      done: 'Done',
+    },
+  },
 } as const;

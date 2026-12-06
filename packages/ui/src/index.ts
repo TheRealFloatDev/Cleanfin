@@ -32,15 +32,26 @@ export {
   IDENTITY,
   computeFlip,
   correctedRadius,
+  defaultClone,
   flip,
   flipKeyframes,
   flipToString,
   lerpFlip,
+  imagesOf,
+  isImageReady,
   measure,
+  parseFlip,
   sharedElementTransition,
   toLocalRect,
+  whenImagesReady,
 } from './motion/flip';
-export type { FlipKeyframeOptions, FlipTransform, Rect, SharedElementOptions } from './motion/flip';
+export type {
+  FlipKeyframeOptions,
+  FlipTransform,
+  Rect,
+  SharedElementHandle,
+  SharedElementOptions,
+} from './motion/flip';
 export { Crossfade } from './motion/crossfade';
 export type { CrossfadeOptions } from './motion/crossfade';
 export { CrossfadeImage } from './motion/CrossfadeImage';
@@ -65,7 +76,12 @@ export {
   imagePreloader,
   isAbortError,
 } from './image/preloader';
-export type { ImagePreloaderOptions, LoadOptions, LoadableImage } from './image/preloader';
+export type {
+  ImagePreloaderOptions,
+  LoadOptions,
+  LoadableImage,
+  PreloadOptions,
+} from './image/preloader';
 export { Artwork, resolveRadius } from './image/Artwork';
 export type { ArtworkProps } from './image/Artwork';
 
@@ -97,8 +113,9 @@ export type { ButtonProps, ButtonRowProps, IconButtonProps, PillProps } from './
 
 // Virtualized collections
 export { RAIL_TITLE_HEIGHT, Rail, railHeight } from './collections/Rail';
-export type { RailKind, RailProps } from './collections/Rail';
+export type { RailKind, RailLabels, RailProps } from './collections/Rail';
 export { RailList, railSectionHeight } from './collections/RailList';
+export type { RailListApi } from './collections/RailList';
 export type { RailListFocus, RailListProps, RailListSection } from './collections/RailList';
 export { Grid } from './collections/Grid';
 export type { GridProps } from './collections/Grid';
@@ -113,7 +130,7 @@ export type { AxisScroller, AxisScrollerOptions } from './collections/scroller';
 export { TopBar } from './navigation/TopBar';
 export type { TopBarItem, TopBarProps } from './navigation/TopBar';
 export { Dialog, Sheet } from './overlays/Sheet';
-export type { DialogAction, DialogProps, SheetProps } from './overlays/Sheet';
+export type { DialogAction, DialogProps, SheetPlacement, SheetProps } from './overlays/Sheet';
 export { MenuItem, MenuList } from './overlays/Menu';
 export type { MenuItemProps, MenuListProps } from './overlays/Menu';
 export { Toast, createToaster } from './overlays/Toast';
@@ -121,9 +138,19 @@ export type { ToastMessage, ToastProps, Toaster } from './overlays/Toast';
 export { EmptyState, ErrorState } from './overlays/States';
 export type { EmptyStateProps, ErrorStateProps, StateAction } from './overlays/States';
 
+// Texts rendered by the ui package (app provides translations)
+export { DEFAULT_UI_LABELS, UiLabelsProvider, useUiLabels } from './labels';
+export type { UiLabels } from './labels';
+
 // Keyboard
-export { KEY_SIZE, OnScreenKeyboard, TextField, physicalKeyEdit } from './keyboard/Keyboard';
-export type { OnScreenKeyboardProps, TextFieldProps } from './keyboard/Keyboard';
+export {
+  DEFAULT_KEYBOARD_LABELS,
+  KEY_SIZE,
+  OnScreenKeyboard,
+  TextField,
+  physicalKeyEdit,
+} from './keyboard/Keyboard';
+export type { KeyboardLabels, OnScreenKeyboardProps, TextFieldProps } from './keyboard/Keyboard';
 export { KEYBOARD_LAYOUTS } from './keyboard/layouts';
 export type {
   KeyAction,

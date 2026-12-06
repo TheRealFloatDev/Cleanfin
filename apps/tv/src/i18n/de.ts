@@ -477,4 +477,20 @@ export const de: Translation = {
     quickConnectOtherUser: 'Dieser Code wurde von {name} bestätigt, nicht von {expected}.',
     quickConnectOtherUserHint: 'Bestätige ihn als {expected} oder melde dich mit Passwort an.',
   },
+
+  // ---- Texts of the ui package and the app shell ------------------------------------
+  uiText: {
+    watched: 'Gesehen',
+    loading: 'Wird geladen',
+    previous: 'Zurück',
+    next: 'Weiter',
+    keyboard: {
+      space: 'Leerzeichen',
+      delete: 'Löschen',
+      shift: 'Umschalt',
+      toSymbols: 'Ziffern und Zeichen',
+      toLetters: 'Buchstaben',
+      done: 'Fertig',
+    },
+  },
 };

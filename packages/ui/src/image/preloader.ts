@@ -13,9 +13,24 @@ export interface LoadableImage {
 export interface ImagePreloaderOptions {
   /** Parallel network loads (default 4: the α7 decodes slowly, the server is often remote). */
   maxConcurrent?: number;
+  /**
+   * Of those, at most this many for `low` priority (default `maxConcurrent - 2`,
+   * at least 1): speculative preloads never take the slots visible artwork needs.
+   */
+  maxLowConcurrent?: number;
+  /**
+   * Longest `low` queue (default 24). Older speculative requests are dropped
+   * (rejected with AbortError) when newer ones arrive.
+   */
+  maxLowQueued?: number;
   /** Number of recently decoded URLs remembered (default 150). */
   cacheSize?: number;
   createImage?: () => LoadableImage;
+}
+
+export interface PreloadOptions {
+  /** Aborting drops the speculative request (from the queue, or the running load). */
+  signal?: AbortSignal;
 }
 
 export interface LoadOptions {
@@ -65,6 +80,9 @@ interface Entry {
  */
 export class ImagePreloader {
   private readonly maxConcurrent: number;
+  private readonly maxLowConcurrent: number;
+  private readonly maxLowQueued: number;
+  private runningLow = 0;
   private readonly createImage: () => LoadableImage;
   private readonly decoded: Lru<string, true>;
   private readonly entries = new Map<string, Entry>();
@@ -73,6 +91,11 @@ export class ImagePreloader {
 
   constructor(options: ImagePreloaderOptions = {}) {
     this.maxConcurrent = Math.max(1, options.maxConcurrent ?? 4);
+    this.maxLowConcurrent = Math.max(
+      1,
+      Math.min(this.maxConcurrent, options.maxLowConcurrent ?? this.maxConcurrent - 2),
+    );
+    this.maxLowQueued = Math.max(1, options.maxLowQueued ?? 24);
     this.decoded = new Lru(options.cacheSize ?? 150);
     this.createImage = options.createImage ?? (() => new Image());
   }
@@ -109,10 +132,15 @@ export class ImagePreloader {
       entry = { src, state: 'queued', priority, consumers: new Set() };
       this.entries.set(src, entry);
       this.queue[priority].push(entry);
-    } else if (entry.state === 'queued' && priority === 'high' && entry.priority === 'low') {
-      removeFrom(this.queue.low, entry);
+    } else if (priority === 'high' && entry.priority === 'low') {
       entry.priority = 'high';
-      this.queue.high.push(entry);
+      if (entry.state === 'queued') {
+        removeFrom(this.queue.low, entry);
+        this.queue.high.push(entry);
+      } else {
+        // Already loading as a preload: it now counts as visible artwork.
+        this.runningLow--;
+      }
     }
     const target = entry;
 
@@ -135,26 +163,45 @@ export class ImagePreloader {
       target.consumers.add(consumer);
       signal?.addEventListener('abort', onAbort);
     });
+    this.trimLowQueue();
     this.pump();
     return promise;
   }
 
-  /** Fire-and-forget low-priority preload (e.g. the next tiles of a row). */
-  preload(src: string): void {
-    this.load(src, { priority: 'low' }).catch(() => undefined);
+  /**
+   * Fire-and-forget low-priority preload (e.g. the next tiles of a row).
+   * Pass a signal to drop it again once it is no longer useful.
+   */
+  preload(src: string, options: PreloadOptions = {}): void {
+    this.load(src, { priority: 'low', signal: options.signal }).catch(() => undefined);
   }
 
   private pump(): void {
     while (this.running < this.maxConcurrent) {
-      const next = this.queue.high.shift() ?? this.queue.low.shift();
+      let next = this.queue.high.shift();
+      if (!next && this.runningLow < this.maxLowConcurrent) next = this.queue.low.shift();
       if (!next) return;
       this.start(next);
+    }
+  }
+
+  /** Drops the oldest speculative requests beyond `maxLowQueued`. */
+  private trimLowQueue(): void {
+    const low = this.queue.low;
+    while (low.length > this.maxLowQueued) {
+      const oldest = low.shift();
+      if (!oldest) return;
+      this.entries.delete(oldest.src);
+      const consumers = Array.from(oldest.consumers);
+      oldest.consumers.clear();
+      for (const consumer of consumers) consumer.reject(new AbortError());
     }
   }
 
   private start(entry: Entry): void {
     entry.state = 'loading';
     this.running++;
+    if (entry.priority === 'low') this.runningLow++;
     const image = this.createImage();
     entry.image = image;
     let settled = false;
@@ -165,6 +212,7 @@ export class ImagePreloader {
       image.onerror = null;
       this.entries.delete(entry.src);
       this.running--;
+      if (entry.priority === 'low') this.runningLow--;
       if (ok) this.decoded.set(entry.src, true);
       const consumers = Array.from(entry.consumers);
       entry.consumers.clear();
@@ -212,6 +260,7 @@ export class ImagePreloader {
       image.removeAttribute('src');
     }
     this.running--;
+    if (entry.priority === 'low') this.runningLow--;
     this.pump();
   }
 }

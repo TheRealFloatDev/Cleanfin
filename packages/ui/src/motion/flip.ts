@@ -1,5 +1,6 @@
 import type { MotionToken } from '../tokens/tokens';
 import { animate, type MotionHandle, type MotionKeyframe, type MotionResult } from './animate';
+import { motionDuration } from './reduced-motion';
 
 /** Axis-aligned box in px. */
 export interface Rect {
@@ -195,6 +196,17 @@ export interface SharedElementOptions {
   signal?: AbortSignal;
 }
 
+/** Handle of a shared-element flight. */
+export type SharedElementHandle = MotionHandle & {
+  /**
+   * Interrupts the flight and flies the same clone back from where it is now
+   * to where it started (e.g. Back during the forward flight). The originals
+   * stay hidden until the way back has landed. After the flight has ended
+   * this resolves at once.
+   */
+  reverse(): MotionHandle;
+};
+
 /**
  * Shared-element transition through a clone in an overlay layer.
  *
@@ -202,8 +214,10 @@ export interface SharedElementOptions {
  * 2. Write: clone laid out at the cloned side's own size, both originals hidden.
  * 3. Animate the clone with transform only (plus counter-scaled radius).
  * 4. Clean up: remove the clone, reveal the originals — also on cancel/abort.
+ *
+ * `reverse()` on the handle flies the clone back from its current position.
  */
-export function sharedElementTransition(options: SharedElementOptions): MotionHandle {
+export function sharedElementTransition(options: SharedElementOptions): SharedElementHandle {
   const back = options.direction === 'back';
   const fromEl = back ? options.target : options.source;
   const toEl = back ? options.source : options.target;
@@ -211,6 +225,7 @@ export function sharedElementTransition(options: SharedElementOptions): MotionHa
   const toRadius = back ? options.sourceRadius : options.targetRadius;
   const cloneSide = options.cloneOf ?? 'from';
   const cloneSource = cloneSide === 'from' ? fromEl : toEl;
+  const token = options.token ?? 'shared';
 
   // ---- read (all measurements before the first style write) ----
   const container = options.layer.offsetParent as HTMLElement | null;
@@ -222,7 +237,8 @@ export function sharedElementTransition(options: SharedElementOptions): MotionHa
   );
   const containerWidth = container ? container.offsetWidth : 0;
   if (!fromClient || !toClient || !layerClient || !containerClient) {
-    return animate(options.layer, [], options.token ?? 'shared');
+    const noop = animate(options.layer, [], token);
+    return Object.assign(noop, { reverse: () => animate(options.layer, [], token) });
   }
   const scale = containerWidth > 0 ? containerClient.width / containerWidth : 1;
   const fromRect = toLocalRect(fromClient, layerClient, scale);
@@ -248,30 +264,159 @@ export function sharedElementTransition(options: SharedElementOptions): MotionHa
   for (const [el] of hidden) el.style.visibility = 'hidden';
   options.layer.appendChild(clone);
 
-  const handle = animate(
-    clone,
-    flipKeyframes(start, end, { fromRadius, toRadius }),
-    options.token ?? 'shared',
-    { signal: options.signal },
-  );
+  let ended = false;
+  let reversed = false;
   const cleanup = (result: MotionResult): MotionResult => {
+    if (ended) return result;
+    ended = true;
     for (const [el, visibility] of hidden) el.style.visibility = visibility;
     clone.remove();
     return result;
   };
-  return Object.assign(handle.then(cleanup), {
+
+  const handle = animate(clone, flipKeyframes(start, end, { fromRadius, toRadius }), token, {
+    signal: options.signal,
+  });
+  const forward = handle.then((result) => (reversed ? result : cleanup(result)));
+
+  const reverse = (): MotionHandle => {
+    if (ended || reversed) return animate(options.layer, [], token);
+    reversed = true;
+    handle.cancel(true);
+    const now = parseFlip(clone.style.transform) ?? start;
+    const span = end.scaleX - start.scaleX;
+    const p = Math.abs(span) > 1e-6 ? clamp01((now.scaleX - start.scaleX) / span) : 0;
+    const withRadius = fromRadius !== undefined || toRadius !== undefined;
+    const radiusNow = withRadius
+      ? lerp(fromRadius ?? toRadius ?? 0, toRadius ?? fromRadius ?? 0, p)
+      : undefined;
+    // The way back takes as long as the way out so far (at least a third).
+    const way = animate(
+      clone,
+      flipKeyframes(now, start, {
+        fromRadius: radiusNow,
+        toRadius: withRadius ? (fromRadius ?? radiusNow) : undefined,
+      }),
+      token,
+      { duration: Math.max(1, Math.round(motionDuration(token) * Math.max(p, 0.35))) },
+    );
+    const landed = way.then(cleanup);
+    return Object.assign(landed, {
+      cancel: (holdCurrent?: boolean) => {
+        way.cancel(holdCurrent);
+      },
+    });
+  };
+
+  return Object.assign(forward, {
     cancel: (holdCurrent?: boolean) => {
       handle.cancel(holdCurrent);
     },
+    reverse,
   });
 }
 
-function defaultClone(el: HTMLElement): HTMLElement {
+const MATRIX = /^matrix\(([^)]+)\)$/;
+const FLIP_STRING =
+  /translate\(\s*(-?[\d.e+-]+)px,\s*(-?[\d.e+-]+)px\)\s*scale\(\s*(-?[\d.e+-]+)(?:,\s*(-?[\d.e+-]+))?\)/;
+
+/**
+ * Parses a transform written by `flipToString`, or a computed
+ * `matrix(a, b, c, d, e, f)` (translate + scale only), into a FlipTransform.
+ */
+export function parseFlip(value: string): FlipTransform | null {
+  const matrix = MATRIX.exec(value.trim());
+  if (matrix?.[1] !== undefined) {
+    const n = matrix[1].split(',').map((v) => Number(v.trim()));
+    if (n.length !== 6 || !n.every((v) => Number.isFinite(v))) return null;
+    return { x: n[4] ?? 0, y: n[5] ?? 0, scaleX: n[0] ?? 1, scaleY: n[3] ?? 1 };
+  }
+  const m = FLIP_STRING.exec(value);
+  if (!m) return null;
+  const n = [m[1], m[2], m[3], m[4] ?? m[3]].map(Number);
+  if (!n.every((v) => Number.isFinite(v))) return null;
+  return { x: n[0] ?? 0, y: n[1] ?? 0, scaleX: n[2] ?? 1, scaleY: n[3] ?? 1 };
+}
+
+/**
+ * Default clone: a deep copy whose loaded pictures show at full opacity right
+ * away. Pictures in the original often fade in by class or animation
+ * (`opacity: 0` until loaded); the copy must not inherit that start state, or
+ * the flight shows an empty (black) frame.
+ */
+export function defaultClone(el: HTMLElement): HTMLElement {
   const clone = el.cloneNode(true) as HTMLElement;
   clone.removeAttribute('id');
   clone.setAttribute('aria-hidden', 'true');
   clone.style.visibility = 'visible';
+  const copies = imagesOf(clone);
+  imagesOf(el).forEach((original, i) => {
+    const copy = copies[i];
+    if (!copy || !isImageReady(original)) return;
+    copy.style.opacity = '1';
+    copy.style.transition = 'none';
+    copy.style.animation = 'none';
+    copy.style.visibility = 'visible';
+  });
   return clone;
+}
+
+/** `el` itself if it is an image, plus all images inside it, in document order. */
+export function imagesOf(el: Element): HTMLImageElement[] {
+  const list = Array.from(el.querySelectorAll('img'));
+  return el.tagName === 'IMG' ? [el as HTMLImageElement, ...list] : list;
+}
+
+/** A loaded (not broken) image that can be painted right away. */
+export function isImageReady(img: HTMLImageElement): boolean {
+  return img.complete && img.naturalWidth > 0;
+}
+
+/**
+ * Resolves `true` once every image inside `el` that has a source can be
+ * painted (loaded and decoded); `false` if that takes longer than
+ * `timeoutMs` or an image fails. Elements without images are ready at once.
+ */
+export function whenImagesReady(el: Element, timeoutMs: number): Promise<boolean> {
+  const pending = imagesOf(el).filter((img) => img.getAttribute('src') && !isImageReady(img));
+  if (pending.length === 0) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    let left = pending.length;
+    let settled = false;
+    const timer = setTimeout(() => {
+      finish(false);
+    }, timeoutMs);
+    function finish(ok: boolean): void {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    }
+    for (const img of pending) {
+      const ready =
+        typeof img.decode === 'function'
+          ? img.decode()
+          : new Promise<void>((res, rej) => {
+              img.addEventListener('load', () => {
+                res();
+              });
+              img.addEventListener('error', rej);
+            });
+      ready.then(
+        () => {
+          left--;
+          if (left === 0) finish(true);
+        },
+        () => {
+          finish(false);
+        },
+      );
+    }
+  });
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 function lerp(a: number, b: number, p: number): number {

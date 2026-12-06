@@ -1,4 +1,4 @@
-import { createFocusGroup, FocusGroup, useInputMode } from '@cleanfin/focus';
+import { createFocusGroup, useInputMode } from '@cleanfin/focus';
 import {
   batch,
   createEffect,
@@ -15,17 +15,21 @@ import { cx } from '../util/cx';
 import { createSettler } from '../util/settle';
 import { createOriginReader, type StageOrigin } from './context';
 import { railHeight, type RailKind } from './Rail';
-import { createAxisScroller } from './scroller';
+import { createAxisScroller, createLag } from './scroller';
 import { SectionContext, type SectionMemory } from './section-context';
 import { clamp, prefixOffsets, sectionWindow } from './virtual';
 import './rail-list.css';
 
 export interface RailListSection {
-  /** Stable key (memory of the scroll position survives re-mounting). */
+  /**
+   * Stable, unique key. A section is mounted once per key: sections may be
+   * inserted, removed or reordered and the others keep their DOM, focus and
+   * scroll position.
+   */
   key: string;
   /** Height in px including the spacing to the next section. */
   height: number;
-  /** Content: a `Rail`, a hero area with buttons, anything focusable. */
+  /** Content: a `Rail`, a hero area with buttons, anything focusable. Called once per mount. */
   render: () => JSX.Element;
 }
 
@@ -37,6 +41,22 @@ export interface RailListFocus {
   item: unknown;
   /** Index of the item in its rail, -1 for other sections. */
   itemIndex: number;
+}
+
+/** Imperative handle of a `RailList` (`apiRef`). */
+export interface RailListApi {
+  /**
+   * Scrolls to the very top and focuses the first section (default `focus:
+   * true`). Returns `false` if there is nothing to focus.
+   */
+  scrollToTop(options?: { focus?: boolean; animate?: boolean }): boolean;
+  /**
+   * Scrolls the section with `key` to the anchor and (default) focuses it.
+   * Returns `false` for an unknown key.
+   */
+  scrollToSection(key: string, options?: { focus?: boolean; animate?: boolean }): boolean;
+  /** Key of the focused (or last focused) section. */
+  focusedKey(): string | undefined;
 }
 
 export interface RailListProps {
@@ -57,6 +77,8 @@ export interface RailListProps {
   settleMs?: number;
   /** The list is scrolled to the very top (show the top bar) – called on change. */
   onAtTopChange?: (atTop: boolean) => void;
+  /** Receives the imperative API (scroll to top / to a section). */
+  apiRef?: (api: RailListApi) => void;
   id?: string;
   class?: string;
   style?: JSX.CSSProperties;
@@ -71,19 +93,26 @@ const WHEEL_THROTTLE_MS = 220;
 
 /**
  * Vertical, virtualized list of sections (rails, a hero area, …). Scrolls with
- * `translate3d`; the focused section is held at a fixed anchor height. Only
- * sections near the viewport are mounted; each section's focused index and
- * horizontal offset are remembered while it is unmounted. Reports the focused
- * item debounced (`onFocusSettled`) and whether the list is at the top.
+ * a translated track; the focused section is held at a fixed anchor height.
+ * Only sections near the viewport are mounted (keyed by `section.key`); each
+ * section's focused index and horizontal offset are remembered while it is
+ * unmounted. Reports the focused item debounced (`onFocusSettled`) and
+ * whether the list is at the top.
  */
 export function RailList(props: RailListProps): JSX.Element {
   const inputMode = useInputMode();
   const count = (): number => props.sections.length;
   const starts = createMemo(() => prefixOffsets(props.sections.map((s) => s.height)));
+  const indexByKey = createMemo(() => {
+    const map = new Map<string, number>();
+    props.sections.forEach((s, i) => map.set(s.key, i));
+    return map;
+  });
+  const indexOf = (key: string): number => indexByKey().get(key) ?? -1;
   const viewport = (): number => props.viewportHeight ?? stage.height;
   const anchor = (): number => props.anchor ?? 480;
   const memory = new Map<string, SectionMemory>();
-  const lastItem = new Map<number, { item: unknown; index: number }>();
+  const lastItem = new Map<string, { item: unknown; index: number }>();
 
   const offsetFor = (i: number): number =>
     i <= 0 ? 0 : Math.max(0, (starts()[i] ?? 0) - anchor());
@@ -91,17 +120,38 @@ export function RailList(props: RailListProps): JSX.Element {
 
   const scroller = createAxisScroller({ axis: 'y', initial: 0 });
   const [target, setTarget] = createSignal(0);
-  const [lag, setLag] = createSignal(0);
-  const [focusedSection, setFocusedSection] = createSignal(0);
+  const [lag, updateLag] = createLag(scroller);
+  const [focusedKey, setFocusedKey] = createSignal<string | undefined>(
+    untrack(() => props.sections[0]?.key),
+  );
+  const focusedSection = (): number => {
+    const key = focusedKey();
+    const i = key === undefined ? -1 : indexOf(key);
+    return i < 0 ? 0 : i;
+  };
 
   const scrollTo = (offset: number, animate: boolean): void => {
     const next = clamp(offset, 0, maxScroll());
     scroller.to(next, animate);
     batch(() => {
-      setLag(clamp(scroller.lag(), -viewport(), viewport()));
+      updateLag(viewport());
       setTarget(next);
     });
   };
+
+  // Sections inserted/removed/resized: keep the focused section where it is.
+  createEffect(
+    on(
+      starts,
+      () => {
+        const key = untrack(focusedKey);
+        const i = key === undefined ? -1 : untrack(() => indexOf(key));
+        const offset = i < 0 ? Math.min(untrack(target), maxScroll()) : offsetFor(i);
+        if (offset !== untrack(target)) scrollTo(offset, false);
+      },
+      { defer: true },
+    ),
+  );
 
   // At-top reporting (on change only).
   const atTop = createMemo(() => target() <= 0);
@@ -114,7 +164,7 @@ export function RailList(props: RailListProps): JSX.Element {
   const settler = createSettler<RailListFocus>(
     untrack(() => props.settleMs ?? timing.settle),
     (focus) => props.onFocusSettled?.(focus),
-    (a, b) => a.sectionIndex === b.sectionIndex && a.item === b.item,
+    (a, b) => a.sectionKey === b.sectionKey && a.item === b.item,
   );
   onCleanup(() => {
     settler.cancel();
@@ -123,7 +173,7 @@ export function RailList(props: RailListProps): JSX.Element {
   const report = (sectionIndex: number): void => {
     const section = props.sections[sectionIndex];
     if (!section) return;
-    const last = lastItem.get(sectionIndex);
+    const last = lastItem.get(section.key);
     const focus: RailListFocus = {
       sectionIndex,
       sectionKey: section.key,
@@ -134,15 +184,22 @@ export function RailList(props: RailListProps): JSX.Element {
     settler.push(focus);
   };
 
-  const mounted = createMemo(() => {
-    const t = target();
-    const l = lag();
-    const over = props.overscan ?? 400;
-    const w = sectionWindow(starts(), Math.min(t, t + l), viewport() + Math.abs(l), over, over);
-    const out: number[] = [];
-    for (let i = w.first; i <= w.last; i++) out.push(i);
-    return out;
-  });
+  const mounted = createMemo(
+    () => {
+      const t = target();
+      const l = lag();
+      const over = props.overscan ?? 400;
+      const w = sectionWindow(starts(), Math.min(t, t + l), viewport() + Math.abs(l), over, over);
+      const out: string[] = [];
+      for (let i = w.first; i <= w.last; i++) {
+        const key = props.sections[i]?.key;
+        if (key !== undefined) out.push(key);
+      }
+      return out;
+    },
+    [],
+    { equals: sameKeys },
+  );
 
   let listEl: HTMLElement | undefined;
   const listOrigin = createOriginReader(() => listEl);
@@ -160,7 +217,7 @@ export function RailList(props: RailListProps): JSX.Element {
     orientation: 'vertical',
     count,
     onChildFocus: (index, _child, reason) => {
-      setFocusedSection(index);
+      setFocusedKey(props.sections[index]?.key);
       report(index);
       if (reason === 'pointer') return;
       if (reason === 'restore') {
@@ -189,6 +246,29 @@ export function RailList(props: RailListProps): JSX.Element {
     },
   });
 
+  const api: RailListApi = {
+    scrollToTop: (options = {}) => {
+      if (options.focus !== false && count() > 0) {
+        for (let i = 0; i < count(); i++) if (group.node.focusIndex(i, 'programmatic')) break;
+      }
+      scrollTo(0, options.animate !== false);
+      return count() > 0;
+    },
+    scrollToSection: (key, options = {}) => {
+      const i = indexOf(key);
+      if (i < 0) return false;
+      if (options.focus !== false) {
+        setFocusedKey(key);
+        group.node.focusIndex(i, 'programmatic');
+      }
+      scrollTo(offsetFor(i), options.animate !== false);
+      return true;
+    },
+    focusedKey: () => focusedKey(),
+  };
+  // eslint-disable-next-line solid/reactivity -- handed out once, like a ref
+  props.apiRef?.(api);
+
   const isAbove = (i: number): boolean =>
     i < focusedSection() && (starts()[i + 1] ?? 0) <= target() + anchor() + 1;
 
@@ -209,37 +289,45 @@ export function RailList(props: RailListProps): JSX.Element {
       >
         <group.Provider>
           <For each={mounted()}>
-            {(i) => {
-              const section = (): RailListSection | undefined => props.sections[i];
+            {(key) => {
+              const index = createMemo(() => indexOf(key));
+              const section = (): RailListSection | undefined => props.sections[index()];
               const ctx: SectionContext = {
-                index: i,
-                origin: () => originOf(i),
-                memory: () => {
-                  const key = section()?.key;
-                  return key === undefined ? undefined : memory.get(key);
+                get index() {
+                  return index();
                 },
+                origin: () => originOf(index()),
+                memory: () => memory.get(key),
                 remember: (state) => {
-                  const key = section()?.key;
-                  if (key !== undefined) memory.set(key, state);
+                  memory.set(key, state);
                 },
                 report: (item, itemIndex) => {
-                  lastItem.set(i, { item, index: itemIndex });
-                  if (focusedSection() === i) report(i);
+                  lastItem.set(key, { item, index: itemIndex });
+                  if (focusedKey() === key) report(index());
                 },
               };
+              // Keyed: when sections are inserted above, focus stays in this section.
+              const sectionGroup = createFocusGroup({
+                index,
+                keyed: true,
+                orientation: 'vertical',
+              });
               return (
                 <div
                   class="cf-list__section"
-                  data-above={isAbove(i) ? '' : undefined}
+                  data-key={key}
+                  data-above={isAbove(index()) ? '' : undefined}
                   style={{
-                    transform: `translate3d(0, ${String(starts()[i] ?? 0)}px, 0)`,
+                    transform: `translate(0, ${String(starts()[index()] ?? 0)}px)`,
                     height: `${String(section()?.height ?? 0)}px`,
                   }}
                 >
                   <SectionContext.Provider value={ctx}>
-                    <FocusGroup index={i} orientation="vertical" class="cf-list__group">
-                      {untrack(() => props.sections[i]?.render())}
-                    </FocusGroup>
+                    <div ref={sectionGroup.ref} class="cf-list__group">
+                      <sectionGroup.Provider>
+                        {untrack(() => section()?.render())}
+                      </sectionGroup.Provider>
+                    </div>
                   </SectionContext.Provider>
                 </div>
               );
@@ -249,4 +337,10 @@ export function RailList(props: RailListProps): JSX.Element {
       </div>
     </div>
   );
+}
+
+function sameKeys(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }

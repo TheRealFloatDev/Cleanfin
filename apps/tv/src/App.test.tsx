@@ -5,12 +5,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { bootstrap, CLIENT_INFO, type AppServices } from './bootstrap';
 import { SETTINGS_STORAGE_KEY } from './settings';
+import type * as Registry from './screens/registry';
 import { makeProfile } from './test-utils';
+
+/** Lets a test make the start screen throw while rendering (the next N renders). */
+const failures = vi.hoisted(() => ({ onboarding: 0 }));
+
+vi.mock('./screens/registry', async (importOriginal) => {
+  const original = await importOriginal<typeof Registry>();
+  const Onboarding = original.screens.onboarding;
+  return {
+    screens: {
+      ...original.screens,
+      onboarding: (props: Parameters<typeof Onboarding>[0]) => {
+        if (failures.onboarding > 0) {
+          failures.onboarding -= 1;
+          throw new Error('screen failed');
+        }
+        return Onboarding(props);
+      },
+    },
+  };
+});
 
 let dispose: (() => void) | undefined;
 
 beforeEach(() => {
   localStorage.clear();
+  failures.onboarding = 0;
 });
 
 afterEach(() => {
@@ -126,5 +148,34 @@ describe('App', () => {
     expect(CLIENT_INFO.name).toBe('Cleanfin');
     expect(s.client.version).toMatch(/^\d+\.\d+\.\d+/);
     expect(s.device.deviceId).toMatch(/^cf-/);
+  });
+
+  it('shows the error state when a screen fails to render, and Try Again renders it again', async () => {
+    failures.onboarding = 1;
+    const { host } = await start();
+    const error = host.querySelector('[data-testid="error-screen"]');
+    expect(error).not.toBeNull();
+    // The retry button is focused: OK triggers it.
+    expect(host.querySelector('[data-testid="error-retry"]')?.hasAttribute('data-focused')).toBe(
+      true,
+    );
+    press('Enter');
+    await tick();
+    expect(host.querySelector('[data-testid="error-screen"]')).toBeNull();
+    expect(topScreen(host)).toBe('onboarding');
+    expect(host.querySelector('[data-focused]')?.closest('.cf-keyboard')).not.toBeNull();
+  });
+
+  it('passes its translations to the ui components', async () => {
+    localStorage.setItem(
+      `cleanfin:${SETTINGS_STORAGE_KEY}`,
+      JSON.stringify({ version: 1, settings: { language: 'de' } }),
+    );
+    const { host } = await start();
+    const labels = Array.from(host.querySelectorAll('.cf-keyboard [aria-label]')).map((el) =>
+      el.getAttribute('aria-label'),
+    );
+    expect(labels).toContain('Löschen');
+    expect(labels).not.toContain('Delete');
   });
 });

@@ -149,9 +149,17 @@ interface Harness {
 }
 
 function mount(
-  options: { maxDepth?: number; manualFrames?: boolean; instant?: boolean } = {},
+  options: {
+    maxDepth?: number;
+    manualFrames?: boolean;
+    instant?: boolean;
+    driver?: TransitionDriver;
+    watchdogMs?: number;
+  } = {},
 ): Harness {
-  const { driver, runs } = manualDriver();
+  const manual = manualDriver();
+  const runs = manual.runs;
+  const driver = options.driver ?? manual.driver;
   const frames: (() => void)[] = [];
   const onExit = vi.fn();
   const router = createRouter<TestParams>({
@@ -166,6 +174,7 @@ function mount(
           cb();
         },
     onExitRequest: onExit,
+    watchdogMs: options.watchdogMs,
   });
   const manager = createFocusManager({ compareOrder: compareDomOrder });
   const host = document.createElement('div');
@@ -512,5 +521,73 @@ describe('shared elements', () => {
     const detached = document.createElement('div');
     router.push('b', { n: 1 }, { sharedElement: { name: 'hero', source: detached } });
     expect(runs[0]?.ctx.shared).toBeNull();
+  });
+});
+
+describe('robustness', () => {
+  it('recovers when the transition driver throws', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let calls = 0;
+    const driver: TransitionDriver = () => {
+      calls++;
+      if (calls === 1) throw new Error('animate() rejected a keyframe');
+      return { done: Promise.resolve(), cancel: () => undefined };
+    };
+    const { router, host } = mount({ driver });
+    expect(router.push('b', { n: 1 })).toBe(true);
+    // The failed run is finished: the new screen is visible and settled.
+    expect(router.transitioning()).toBeNull();
+    expect(host.querySelector<HTMLElement>('[data-screen="b"]')?.style.opacity).toBe('');
+    expect(router.push('c')).toBe(true);
+    await tick();
+    expect(names(router)).toEqual(['a', 'b', 'c']);
+    expect(router.transitioning()).toBeNull();
+  });
+
+  it('completes a transition whose animation never settles (watchdog)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let cancelled: boolean | null = null;
+    const driver: TransitionDriver = () => ({
+      done: new Promise(() => undefined),
+      cancel: (hold) => {
+        cancelled = hold;
+      },
+    });
+    const { router } = mount({ driver, watchdogMs: 20 });
+    router.push('b', { n: 1 });
+    expect(router.push('c')).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(cancelled).toBe(false);
+    expect(router.transitioning()).toBeNull();
+    expect(router.push('c')).toBe(true);
+  });
+
+  it('lets the driver reverse an interrupted push (shared flight flies back)', async () => {
+    const reversed: TransitionContext[] = [];
+    let finishBack: () => void = () => undefined;
+    const driver: TransitionDriver = (ctx) => ({
+      done: new Promise(() => undefined),
+      cancel: () => undefined,
+      reverse: () => {
+        reversed.push(ctx);
+        return {
+          done: new Promise<void>((resolve) => {
+            finishBack = resolve;
+          }),
+          cancel: () => undefined,
+        };
+      },
+    });
+    const { router, host } = mount({ driver });
+    router.push('b', { n: 1 });
+    expect(router.pop()).toBe(true);
+    expect(reversed).toHaveLength(1);
+    expect(reversed[0]?.direction).toBe('forward');
+    expect(router.transitioning()).toBe('pop');
+    expect(screensInDom(host)).toEqual(['a', 'b']);
+    finishBack();
+    await tick();
+    expect(router.transitioning()).toBeNull();
+    expect(screensInDom(host)).toEqual(['a']);
   });
 });

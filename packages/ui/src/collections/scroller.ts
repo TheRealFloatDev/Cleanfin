@@ -1,5 +1,6 @@
+import { createSignal, getOwner, onCleanup, type Accessor } from 'solid-js';
 import { easing as easings } from '../tokens/tokens';
-import { motionDuration } from '../motion/reduced-motion';
+import { isReducedMotion, motionDuration } from '../motion/reduced-motion';
 
 /**
  * Drives one `translate3d` scroll axis of a track element with CSS
@@ -15,6 +16,8 @@ import { motionDuration } from '../motion/reduced-motion';
  * It also keeps an estimate of the on-screen position (`lag()`), so the
  * virtualized window can cover the area the content is still travelling
  * through without measuring anything.
+ *
+ * "Reduce motion": the track jumps (no sliding at all).
  */
 export interface AxisScroller {
   /** Move to `offset` (px). `animate: false` jumps. */
@@ -23,6 +26,8 @@ export interface AxisScroller {
   target(): number;
   /** Estimated `visual - target` right now (0 when idle). */
   lag(now?: number): number;
+  /** ms until the running scroll animation has arrived (0 when idle). */
+  settleIn(now?: number): number;
   /** Attach/replace the track element; applies the current target without animation. */
   attach(el: HTMLElement | undefined): void;
 }
@@ -74,7 +79,7 @@ export function createAxisScroller(options: AxisScrollerOptions): AxisScroller {
       const t = now();
       if (offset === target) return;
       const base = motionDuration(token);
-      if (!animate || base <= 0) {
+      if (!animate || base <= 0 || isReducedMotion()) {
         target = offset;
         from = offset;
         length = 0;
@@ -96,6 +101,9 @@ export function createAxisScroller(options: AxisScrollerOptions): AxisScroller {
     lag(t = now()) {
       return visual(t) - target;
     },
+    settleIn(t = now()) {
+      return length <= 0 ? 0 : Math.max(0, start + length - t);
+    },
     attach(next) {
       el = next;
       from = target;
@@ -103,4 +111,35 @@ export function createAxisScroller(options: AxisScrollerOptions): AxisScroller {
       apply(false, 0, '');
     },
   };
+}
+
+/**
+ * The scroller's lag as a signal that returns to 0 once the scroll animation
+ * has arrived, so the extra items/sections the virtualized window keeps for
+ * the travelled area are released afterwards.
+ */
+export function createLag(
+  scroller: AxisScroller,
+): [lag: Accessor<number>, update: (limit: number) => void] {
+  const [lag, setLag] = createSignal(0);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (getOwner()) {
+    onCleanup(() => {
+      clearTimeout(timer);
+    });
+  }
+  const update = (limit: number): void => {
+    const value = scroller.lag();
+    setLag(Math.max(-limit, Math.min(limit, value)));
+    clearTimeout(timer);
+    timer = undefined;
+    const ms = scroller.settleIn();
+    if (ms > 0 && value !== 0) {
+      timer = setTimeout(() => {
+        timer = undefined;
+        setLag(0);
+      }, ms + 16);
+    }
+  };
+  return [lag, update];
 }

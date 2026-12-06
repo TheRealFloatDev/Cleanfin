@@ -16,6 +16,8 @@ import {
   untrack,
   type JSX,
 } from 'solid-js';
+import { createOriginReader } from '../collections/context';
+import { useUiLabels, type KeyboardLabels } from '../labels';
 import { IconCheck, IconChevronLeft, IconChevronUp } from '../icons/icons';
 import { timing } from '../tokens/tokens';
 import { cx } from '../util/cx';
@@ -34,6 +36,8 @@ import './keyboard.css';
 /** Key geometry in stage px. */
 export const KEY_SIZE = { width: 76, height: 68, gap: 8 } as const;
 
+export { DEFAULT_KEYBOARD_LABELS, type KeyboardLabels } from '../labels';
+
 export interface OnScreenKeyboardProps {
   value: string;
   onInput: (value: string) => void;
@@ -51,6 +55,8 @@ export interface OnScreenKeyboardProps {
   physicalKeyboard?: boolean;
   /** Start in upper case. */
   initialShift?: boolean;
+  /** Texts of the action keys (default: `UiLabelsProvider`, else English). */
+  labels?: Partial<KeyboardLabels>;
   id?: string;
   class?: string;
 }
@@ -135,23 +141,9 @@ export function OnScreenKeyboard(props: OnScreenKeyboardProps): JSX.Element {
 
   // ---- logical rects -----------------------------------------------------------
   let root: HTMLElement | undefined;
-  let origin: { left: number; top: number; scale: number } | null = null;
-  const readOrigin = (): { left: number; top: number; scale: number } | null => {
-    if (origin || !root) return origin;
-    const r = root.getBoundingClientRect();
-    const scale = root.offsetWidth > 0 && r.width > 0 ? r.width / root.offsetWidth : 1;
-    origin = { left: r.left, top: r.top, scale };
-    return origin;
-  };
-  onMount(() => {
-    const reset = (): void => {
-      origin = null;
-    };
-    window.addEventListener('resize', reset);
-    onCleanup(() => {
-      window.removeEventListener('resize', reset);
-    });
-  });
+  // Measured once per task (one geometric decision), never cached beyond it:
+  // the keyboard may still be moving in with its screen or sheet.
+  const readOrigin = createOriginReader(() => root);
   const keyRect = (row: number, col: number, w: number): Rect | null => {
     const o = readOrigin();
     if (!o) return null;
@@ -224,6 +216,10 @@ export function OnScreenKeyboard(props: OnScreenKeyboardProps): JSX.Element {
     });
   });
 
+  const uiLabels = useUiLabels();
+  const text = (key: keyof KeyboardLabels): string =>
+    props.labels?.[key] ?? uiLabels().keyboard[key];
+
   const label = (spec: KeySpec): JSX.Element => {
     switch (spec.type) {
       case 'char':
@@ -231,7 +227,7 @@ export function OnScreenKeyboard(props: OnScreenKeyboardProps): JSX.Element {
       case 'text':
         return spec.label ?? spec.text;
       case 'space':
-        return <span class="cf-key__word">Leerzeichen</span>;
+        return <span class="cf-key__word">{text('space')}</span>;
       case 'delete':
         return <IconChevronLeft size={30} />;
       case 'shift':
@@ -245,15 +241,15 @@ export function OnScreenKeyboard(props: OnScreenKeyboardProps): JSX.Element {
   const ariaLabel = (spec: KeySpec): string | undefined => {
     switch (spec.type) {
       case 'space':
-        return 'Leerzeichen';
+        return text('space');
       case 'delete':
-        return 'Löschen';
+        return text('delete');
       case 'shift':
-        return 'Umschalt';
+        return text('shift');
       case 'mode':
-        return mode() === 'letters' ? 'Ziffern und Zeichen' : 'Buchstaben';
+        return mode() === 'letters' ? text('toSymbols') : text('toLetters');
       case 'done':
-        return 'Fertig';
+        return text('done');
       default:
         return undefined;
     }

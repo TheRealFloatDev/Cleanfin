@@ -21,7 +21,7 @@ import {
 import { stage, safeArea, tile } from '../tokens/tokens';
 import { cx } from '../util/cx';
 import { CollectionItemContext, createOriginReader } from './context';
-import { createAxisScroller } from './scroller';
+import { createAxisScroller, createLag } from './scroller';
 import {
   anchoredOffset,
   clamp,
@@ -89,7 +89,7 @@ const WHEEL_THROTTLE_MS = 160;
 
 /**
  * Row-virtualized grid for libraries with thousands of items: a fixed pool of
- * recycled cells (whole rows), vertical `translate3d` scrolling with the
+ * recycled cells (whole rows), vertical translated-track scrolling with the
  * focused row held at an anchor, skeletons for unloaded indices, and
  * `onEndReached` for paging. Logical rects (row/column × pitch).
  */
@@ -130,15 +130,14 @@ export function Grid<T>(props: GridProps<T>): JSX.Element {
   const initial = untrack(() => rowOffset(Math.floor(focusedIndex / columns())));
   const scroller = createAxisScroller({ axis: 'y', initial });
   const [target, setTarget] = createSignal(initial);
-  const [lag, setLag] = createSignal(0);
+  const [lag, updateLag] = createLag(scroller);
 
   const scrollTo = (offset: number, animate: boolean): void => {
     const m = rowMetrics();
     const next = clamp(offset, 0, maxOffset(m));
     scroller.to(next, animate);
-    const limit = buffer() * m.pitch;
     batch(() => {
-      setLag(clamp(scroller.lag(), -limit, limit));
+      updateLag(buffer() * m.pitch);
       setTarget(next);
     });
   };
@@ -292,7 +291,7 @@ export function Grid<T>(props: GridProps<T>): JSX.Element {
                   <Show when={index() < count()}>
                     <div
                       class="cf-grid__cell"
-                      style={{ transform: `translate3d(${String(x())}px, ${String(y())}px, 0)` }}
+                      style={{ transform: `translate(${String(x())}px, ${String(y())}px)` }}
                     >
                       {props.renderItem(item, index)}
                     </div>

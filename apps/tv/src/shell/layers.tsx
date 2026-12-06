@@ -1,8 +1,10 @@
 import { FocusScope, useFocusManager } from '@cleanfin/focus';
+import { timing, Toast, type IconComponent, type ToastMessage } from '@cleanfin/ui';
 import {
   createContext,
   createSignal,
   For,
+  onCleanup,
   Show,
   useContext,
   type Accessor,
@@ -50,6 +52,40 @@ export interface LayersApi {
   close(id: number): void;
   closeAll(): void;
   readonly layers: Accessor<readonly LayerEntry[]>;
+  /** The app-wide toast (one at a time, never takes focus). See `useToast()`. */
+  readonly toast: ToastApi;
+}
+
+export interface ToastOptions {
+  readonly icon?: IconComponent;
+  /** ms on screen. Default `timing.toast`. */
+  readonly duration?: number;
+}
+
+export interface ToastApi {
+  /** Shows a short hint at the bottom; replaces the current one and restarts its timer. */
+  show(text: string, options?: ToastOptions): void;
+  hide(): void;
+  readonly current: Accessor<ToastMessage | null>;
+}
+
+function createToastState(): ToastApi {
+  const [current, setCurrent] = createSignal<ToastMessage | null>(null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const hide = (): void => {
+    clearTimeout(timer);
+    timer = undefined;
+    setCurrent(null);
+  };
+  return {
+    show: (text, options = {}) => {
+      clearTimeout(timer);
+      setCurrent({ text, icon: options.icon });
+      timer = setTimeout(hide, options.duration ?? timing.toast);
+    },
+    hide,
+    current,
+  };
 }
 
 const LayersContext = createContext<LayersApi>();
@@ -57,6 +93,7 @@ const LayersContext = createContext<LayersApi>();
 export function createLayers(): LayersApi {
   let nextId = 1;
   const [layers, setLayers] = createSignal<readonly LayerEntry[]>([]);
+  const toast = createToastState();
   const close = (id: number): void => {
     const entry = layers().find((l) => l.id === id);
     if (!entry) return;
@@ -83,6 +120,7 @@ export function createLayers(): LayersApi {
       for (const entry of layers()) close(entry.id);
     },
     layers,
+    toast,
   };
 }
 
@@ -100,6 +138,14 @@ export function useLayers(): LayersApi {
   return layers;
 }
 
+/**
+ * The app-wide toast: `useToast().show(t('detail.addedToList'), { icon: IconCheck })`.
+ * Works from any screen; rendered by `<LayerHost>` above screens and layers.
+ */
+export function useToast(): ToastApi {
+  return useLayers().toast;
+}
+
 const Z: Record<LayerKind, string> = {
   sheet: 'var(--cf-z-sheet)',
   modal: 'var(--cf-z-modal)',
@@ -114,33 +160,41 @@ const Z: Record<LayerKind, string> = {
 export function LayerHost(): JSX.Element {
   const layers = useLayers();
   const manager = useFocusManager();
+  onCleanup(() => {
+    layers.toast.hide();
+  });
   return (
-    <For each={layers.layers()}>
-      {(layer) => (
-        <Show
-          when={layer.kind !== 'toast'}
-          fallback={
-            <div class="cf-layer cf-layer--toast" style={{ 'z-index': Z.toast }}>
-              {layer.render(layer.close)}
-            </div>
-          }
-        >
-          <FocusScope
-            parent={manager.root}
-            class={`cf-layer cf-layer--${layer.kind}`}
-            style={{ 'z-index': Z[layer.kind] }}
-            data-layer-id={String(layer.id)}
-            onBack={() => {
-              const custom = layer.options.onBack;
-              if (custom) return custom(layer.close);
-              layer.close();
-              return true;
-            }}
+    <>
+      <For each={layers.layers()}>
+        {(layer) => (
+          <Show
+            when={layer.kind !== 'toast'}
+            fallback={
+              <div class="cf-layer cf-layer--toast" style={{ 'z-index': Z.toast }}>
+                {layer.render(layer.close)}
+              </div>
+            }
           >
-            {layer.render(layer.close)}
-          </FocusScope>
-        </Show>
-      )}
-    </For>
+            <FocusScope
+              parent={manager.root}
+              class={`cf-layer cf-layer--${layer.kind}`}
+              style={{ 'z-index': Z[layer.kind] }}
+              data-layer-id={String(layer.id)}
+              onBack={() => {
+                const custom = layer.options.onBack;
+                if (custom) return custom(layer.close);
+                layer.close();
+                return true;
+              }}
+            >
+              {layer.render(layer.close)}
+            </FocusScope>
+          </Show>
+        )}
+      </For>
+      <div class="cf-layer cf-layer--toast" style={{ 'z-index': Z.toast }}>
+        <Toast message={layers.toast.current()} />
+      </div>
+    </>
   );
 }

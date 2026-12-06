@@ -42,6 +42,19 @@
     0 40px 80px rgba(0, 0, 0, 0.6);
 }
 
+/* Bottom panel: full width inside the safe margins, rising from below. */
+.cf-sheet--bottom {
+  align-items: flex-end;
+  padding: 0 48px 40px;
+  box-sizing: border-box;
+}
+
+.cf-sheet--bottom .cf-sheet__panel {
+  width: 100%;
+  max-height: 720px;
+  border-radius: 32px;
+}
+
 .cf-sheet--right .cf-sheet__panel {
   max-height: none;
   margin: 24px 24px 24px 0;

@@ -11,6 +11,7 @@ import { LandscapeCardView, PosterCardView } from './cards';
 import { ButtonView, PillView } from './controls';
 import { Badge, GlassSurface, Skeleton, Spinner } from './misc';
 import { ProgressBar } from './ProgressBar';
+import { DEFAULT_UI_LABELS, UiLabelsProvider } from '../labels';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -217,5 +218,89 @@ describe('controls and misc', () => {
       expect(svg?.getAttribute('viewBox')).toBe('0 0 24 24');
       expect(svg?.getAttribute('aria-hidden')).toBe('true');
     }
+  });
+});
+
+describe('Artwork layers and recycling', () => {
+  it('removes the placeholder once the faded-in image covers it', async () => {
+    const { preloader, decodes } = controllablePreloader();
+    const { host } = mount(() => (
+      <Artwork
+        src="poster.jpg"
+        blurhash="LEHV6nWB2yk8pyo0adR*.7kCMdnj"
+        width={248}
+        height={372}
+        preloader={preloader}
+      />
+    ));
+    decodes.get('poster.jpg')?.resolve();
+    await flushPromises();
+    const img = host.querySelector('img');
+    expect(host.querySelector('canvas')).not.toBeNull(); // still fading in over it
+    img?.dispatchEvent(new Event('animationend'));
+    expect(host.querySelector('canvas')).toBeNull();
+  });
+
+  it('shows no placeholder under an image that appears without a fade', async () => {
+    const { preloader, decodes } = controllablePreloader();
+    const p = preloader.load('cached.jpg');
+    decodes.get('cached.jpg')?.resolve();
+    await p;
+    const { host } = mount(() => (
+      <Artwork
+        src="cached.jpg"
+        blurhash="LEHV6nWB2yk8pyo0adR*.7kCMdnj"
+        width={10}
+        height={10}
+        preloader={preloader}
+      />
+    ));
+    expect(host.querySelector('img')).not.toBeNull();
+    expect(host.querySelector('canvas')).toBeNull();
+  });
+
+  it('clears the previous item’s placeholder synchronously when a slot is recycled', () => {
+    const { preloader } = controllablePreloader();
+    const [item, setItem] = createSignal({ src: 'a.jpg', hash: 'LEHV6nWB2yk8pyo0adR*.7kCMdnj' });
+    const { host } = mount(() => (
+      <Artwork
+        src={item().src}
+        blurhash={item().hash}
+        width={248}
+        height={372}
+        preloader={preloader}
+      />
+    ));
+    const canvas = host.querySelector('canvas');
+    canvas?.classList.add('is-painted'); // painted in idle time
+    setItem({ src: 'b.jpg', hash: 'L6PZfSi_.AyE_3t7t7R**0o#DgR4' });
+    const now = host.querySelector('canvas');
+    expect(now?.classList.contains('is-painted')).toBe(false);
+  });
+});
+
+describe('ui labels', () => {
+  it('uses English defaults and the provided translations', () => {
+    const { host } = mount(() => (
+      <>
+        <PosterCardView title="A" watched />
+        <Spinner />
+        <UiLabelsProvider
+          labels={() => ({ ...DEFAULT_UI_LABELS, watched: 'Gesehen', loading: 'Lädt' })}
+        >
+          <PosterCardView title="B" watched />
+          <Spinner />
+          <Spinner label="Eigenes Label" />
+        </UiLabelsProvider>
+      </>
+    ));
+    const watched = Array.from(host.querySelectorAll('.cf-card__watched')).map((el) =>
+      el.getAttribute('aria-label'),
+    );
+    expect(watched).toEqual(['Watched', 'Gesehen']);
+    const spinners = Array.from(host.querySelectorAll('.cf-spinner')).map((el) =>
+      el.getAttribute('aria-label'),
+    );
+    expect(spinners).toEqual(['Loading', 'Lädt', 'Eigenes Label']);
   });
 });

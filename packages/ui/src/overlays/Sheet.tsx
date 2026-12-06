@@ -17,9 +17,13 @@ export interface SheetProps {
   title?: string;
   /** Small supporting line under the title. */
   subtitle?: string;
-  /** `center`: dialog/context menu; `right`: side panel (settings, track selection). */
-  placement?: 'center' | 'right';
-  /** Panel width in px (default 640 centre, 720 right). */
+  /**
+   * `center`: dialog/context menu; `right`: side panel (settings, track
+   * selection); `bottom`: a panel rising from the bottom edge, full width
+   * minus the safe margins (player panel).
+   */
+  placement?: SheetPlacement;
+  /** Panel width in px (default 640 centre, 720 right, full width bottom). */
   width?: number;
   /**
    * Render into this element (e.g. the stage) via a portal. Without it the
@@ -34,7 +38,9 @@ export interface SheetProps {
   children?: JSX.Element;
 }
 
-const PANEL_IN: Record<'center' | 'right', MotionKeyframe[]> = {
+export type SheetPlacement = 'center' | 'right' | 'bottom';
+
+const PANEL_IN: Record<SheetPlacement, MotionKeyframe[]> = {
   center: [
     { opacity: 0, transform: 'translate3d(0, 24px, 0) scale(0.96)' },
     { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
@@ -43,7 +49,21 @@ const PANEL_IN: Record<'center' | 'right', MotionKeyframe[]> = {
     { opacity: 0, transform: 'translate3d(64px, 0, 0)' },
     { opacity: 1, transform: 'translate3d(0, 0, 0)' },
   ],
+  bottom: [
+    { opacity: 0, transform: 'translate3d(0, 64px, 0)' },
+    { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+  ],
 };
+
+const DEFAULT_WIDTH: Record<SheetPlacement, number | undefined> = {
+  center: 640,
+  right: 720,
+  bottom: undefined,
+};
+
+function widthOf(px: number | undefined): string | undefined {
+  return px === undefined ? undefined : `${String(px)}px`;
+}
 
 function reverse(frames: MotionKeyframe[]): MotionKeyframe[] {
   return [...frames].reverse();
@@ -55,7 +75,7 @@ function reverse(frames: MotionKeyframe[]): MotionKeyframe[] {
  * exactly to where it was when the sheet opened. Enter/exit via `Presence`.
  */
 export function Sheet(props: SheetProps): JSX.Element {
-  const placement = (): 'center' | 'right' => props.placement ?? 'center';
+  const placement = (): SheetPlacement => props.placement ?? 'center';
   const parts = (el: HTMLElement): [HTMLElement | null, HTMLElement | null] => [
     el.querySelector<HTMLElement>('.cf-sheet__scrim'),
     el.querySelector<HTMLElement>('.cf-sheet__panel'),
@@ -92,7 +112,7 @@ export function Sheet(props: SheetProps): JSX.Element {
           aria-modal="true"
           aria-label={props.title}
           style={{
-            width: `${String(props.width ?? (placement() === 'right' ? 720 : 640))}px`,
+            width: widthOf(props.width ?? DEFAULT_WIDTH[placement()]),
           }}
           onBack={() => {
             props.onClose();
