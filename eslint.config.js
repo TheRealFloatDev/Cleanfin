@@ -9,7 +9,7 @@ import { defineConfig } from 'eslint/config';
 
 export default defineConfig(
   {
-    ignores: ['**/dist/**', '**/build/**', '**/coverage/**', '**/node_modules/**'],
+    ignores: ['.claude/**', '**/dist/**', '**/build/**', '**/coverage/**', '**/node_modules/**'],
   },
 
   js.configs.recommended,
