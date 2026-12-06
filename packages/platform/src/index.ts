@@ -1,7 +1,9 @@
 /** @cleanfin/platform – platform interface and adapters (browser, webOS, Tizen). */
 export type {
+  AppVisibility,
   AudioCodec,
   ContainerFormat,
+  DolbyVisionSupport,
   HdrFormat,
   InputAction,
   MediaCapabilities,
@@ -14,3 +16,40 @@ export type {
   VideoCodecSupport,
 } from './types';
 export { detectPlatform } from './detect';
+export { createPlatform, type CreatePlatformOptions } from './create';
+export {
+  createBrowserPlatform,
+  probeBrowserCapabilities,
+  type BrowserPlatform,
+  type BrowserPlatformOptions,
+} from './browser';
+export {
+  createWebosPlatform,
+  type WebosPlatform,
+  type WebosPlatformOptions,
+  type WebosSystemInfo,
+} from './webos';
+export { createTizenPlatform, TIZEN_NOT_IMPLEMENTED } from './tizen';
+export { createWebStorage, type WebStorage } from './storage';
+export { createValue, type WritableValue } from './value';
+export {
+  bridgeFactoryFromWindow,
+  createLunaClient,
+  LunaError,
+  type LunaBridge,
+  type LunaClient,
+  type LunaErrorKind,
+  type LunaResponse,
+} from './luna';
+export { editableKind, mapKeyEvent, TIZEN_KEY_CODES, WEBOS_KEY_CODES } from './keys';
+export {
+  capabilityEntryFor,
+  resolveWebosCapabilities,
+  WEBOS_CAPABILITY_TABLE,
+  webosVersionFromChromium,
+  webosVersionFromPlatformMajor,
+  type Claim,
+  type Evidence,
+  type WebosCapabilityEntry,
+} from './webos-capabilities';
+export { createMediaProbe, type MediaProbe } from './probe';
