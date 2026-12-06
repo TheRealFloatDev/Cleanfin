@@ -33,14 +33,11 @@ export interface ScreenParams {
    * from: the page renders it at once while the details load.
    */
   detail: { readonly itemId: string; readonly item?: MediaItem; readonly title?: string };
-  /** Placeholder until the player exists. */
+  /** Full-screen player. `startFromBeginning` ignores the resume position. */
   player: {
     readonly itemId: string;
-    readonly title?: string;
-    /** Resume position; `0` = from the beginning, absent = server default. */
-    readonly startSeconds?: number;
-    /** Play the item's local trailer instead. */
-    readonly trailer?: boolean;
+    readonly startFromBeginning?: boolean;
+    readonly mediaSourceId?: string;
   };
   /** Movies / TV shows grid (placeholder). */
   library: { readonly kind: 'movies' | 'shows' };

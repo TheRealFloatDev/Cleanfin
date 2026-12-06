@@ -1,6 +1,5 @@
 import type { MediaItem } from '@cleanfin/core';
 import { radius } from '@cleanfin/ui';
-import { resumePosition } from '../../data/media';
 import { useRouter, type ClientRect } from '../../router';
 
 /** Name of the shared element between a tile and the detail backdrop. */
@@ -59,14 +58,11 @@ export function useMediaNavigation(): MediaNavigation {
       router.push('detail', { itemId: seriesId, title }, flightFrom(art));
     },
     play: (item, options = {}) => {
+      // Local trailers are separate items; the player gets them in milestone 3.
+      if (options.trailer) return;
       router.push('player', {
         itemId: item.id,
-        title:
-          item.kind === 'Episode' && item.seriesName
-            ? `${item.seriesName} · ${item.name}`
-            : item.name,
-        startSeconds: options.fromStart ? 0 : resumePosition(item),
-        trailer: options.trailer,
+        startFromBeginning: options.fromStart === true ? true : undefined,
       });
     },
   };

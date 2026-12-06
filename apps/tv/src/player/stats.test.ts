@@ -1,0 +1,200 @@
+import type { MediaStream, PlaybackPlan, TrackOption } from '@cleanfin/core';
+import { describe, expect, it } from 'vitest';
+import { createTranslator } from '../i18n';
+import { buildStats, codecLevel, rangeLabel, type StatsInput, type StatsSection } from './stats';
+
+const i18n = createTranslator('en');
+
+const video = {
+  type: 'video',
+  index: 0,
+  codec: 'hevc',
+  profile: 'Main 10',
+  level: 153,
+  bitDepth: 10,
+  width: 3840,
+  height: 2160,
+  videoRange: 'HDR',
+  videoRangeType: 'DOVIWithHDR10',
+  dolbyVisionProfile: 8,
+  frameRate: 23.976,
+  bitRate: 58_000_000,
+} as unknown as MediaStream;
+
+const truehd = {
+  type: 'audio',
+  index: 1,
+  codec: 'truehd',
+  channels: 8,
+  channelLayout: '7.1',
+  language: 'eng',
+  spatialFormat: 'DolbyAtmos',
+  bitRate: 4_000_000,
+} as unknown as MediaStream;
+
+function plan(overrides: Partial<PlaybackPlan>): PlaybackPlan {
+  return {
+    itemId: 'i',
+    method: 'directPlay',
+    url: 'http://srv/Videos/i/stream.mkv?static=true',
+    protocol: 'file',
+    container: 'mkv',
+    transcodeReasons: [],
+    mediaSource: { container: 'mkv', bitrate: 62_000_000, streams: [video, truehd] },
+    audioStream: truehd,
+    ...overrides,
+  } as unknown as PlaybackPlan;
+}
+
+function input(overrides: Partial<StatsInput> = {}): StatsInput {
+  return {
+    snapshot: {
+      plan: plan({}),
+      stage: 'direct',
+      attempts: [{ stage: 'direct', method: 'directPlay' }],
+      positionSeconds: 600,
+      bufferedSeconds: 630,
+      subtitle: { index: -1, status: 'off' },
+      audioStreamIndex: 1,
+      subtitleTracks: [],
+      rate: 1,
+    },
+    capabilities: { audioPassthrough: ['truehd', 'eac3', 'ac3'] },
+    engine: 'file',
+    video: { width: 3840, height: 2160, droppedFrames: 3, totalFrames: 14_400 },
+    device: {
+      platformId: 'webos',
+      webosVersion: 6,
+      chromium: 79,
+      model: 'OLED55A16LA',
+      firmware: '03.33.85',
+    },
+    appVersion: '1.2.3',
+    serverVersion: '10.11.2',
+    maxBitrate: null,
+    ...overrides,
+  };
+}
+
+/** `{ "Section › Label": value }` for easy assertions. */
+function flat(sections: StatsSection[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const section of sections) {
+    for (const row of section.rows) out[`${section.title} › ${row.label}`] = row.value;
+  }
+  return out;
+}
+
+describe('stats overlay data', () => {
+  it('describes a Dolby Vision direct play with Atmos passthrough on webOS', () => {
+    const rows = flat(buildStats(input(), i18n));
+    expect(rows['Playback › Method']).toBe('Direct Play');
+    expect(rows['Playback › Engine']).toBe('HTML5 video (progressive)');
+    expect(rows['Playback › Container']).toBe('mkv');
+    expect(rows['Playback › Bitrate limit']).toBe('Automatic');
+    expect(rows['Video › Codec']).toBe('HEVC · Main 10 · L5.1 · 10-bit');
+    expect(rows['Video › Resolution']).toBe('3840×2160');
+    expect(rows['Video › Dynamic range']).toBe('Dolby Vision P8 · HDR10');
+    expect(rows['Video › Frame rate']).toBe('23.976 fps');
+    expect(rows['Audio › Codec']).toBe('TRUEHD · Atmos');
+    expect(rows['Audio › Channels']).toBe('7.1 (8)');
+    expect(rows['Audio › Handling']).toBe('Bitstream (passthrough)');
+    expect(rows['Buffer › Buffer']).toBe('30 s ahead');
+    expect(rows['Buffer › Dropped frames']).toBe('3 of 14,400');
+    expect(rows['Device › Platform']).toBe('webOS 6 · Chromium 79');
+    expect(rows['Device › Model']).toBe('OLED55A16LA');
+    expect(rows['Device › Server']).toBe('Jellyfin 10.11.2');
+  });
+
+  it('explains a transcode: reasons, target codecs, fallback attempts', () => {
+    const transcode = plan({
+      method: 'transcode',
+      protocol: 'hls',
+      container: 'ts',
+      url: 'http://srv/Videos/i/master.m3u8?VideoCodec=h264&AudioCodec=aac&TranscodingMaxAudioChannels=6',
+      transcodeReasons: ['VideoRangeTypeNotSupported', 'AudioCodecNotSupported'],
+      isVideoDirect: false,
+      isAudioDirect: false,
+    });
+    const sections = buildStats(
+      input({
+        engine: 'native-hls',
+        maxBitrate: 20_000_000,
+        snapshot: {
+          ...input().snapshot,
+          plan: transcode,
+          stage: 'transcode',
+          attempts: [
+            {
+              stage: 'direct',
+              method: 'directPlay',
+              error: { code: 'decode', detail: 'MediaError 3' },
+            },
+            { stage: 'remux', method: 'directStream', error: { code: 'startTimeout' } },
+            { stage: 'transcode', method: 'transcode' },
+          ],
+        },
+      }),
+      i18n,
+    );
+    const rows = flat(sections);
+    expect(rows['Playback › Method']).toBe('Transcode');
+    expect(rows['Playback › Reasons']).toBe('VideoRangeTypeNotSupported, AudioCodecNotSupported');
+    expect(rows['Playback › Engine']).toBe('Native HLS');
+    expect(rows['Playback › Container']).toBe('mkv → ts');
+    expect(rows['Playback › Bitrate limit']).toBe('20 Mbit/s');
+    expect(rows['Playback › Attempts']?.split('\n')).toEqual([
+      'Direct: Direct Play ✕ decode (MediaError 3)',
+      'Remux: Remux (Direct Stream) ✕ startTimeout',
+      'Transcode: Transcode',
+    ]);
+    expect(rows['Video › Handling']).toBe('Re-encoded → H264');
+    expect(rows['Audio › Handling']).toBe('Re-encoded → AAC (6 ch)');
+    const method = sections[0]?.rows.find((r) => r.label === 'Method');
+    expect(method?.warn).toBe(true);
+  });
+
+  it('shows the subtitle method and track', () => {
+    const track = { index: 4, codec: 'SRT', language: 'deu' } as unknown as TrackOption;
+    const rows = flat(
+      buildStats(
+        input({
+          snapshot: {
+            ...input().snapshot,
+            subtitle: { index: 4, status: 'burnedIn' },
+            subtitleTracks: [track],
+          },
+        }),
+        i18n,
+      ),
+    );
+    expect(rows['Subtitles › Method']).toBe('Burned in by the server · SRT German');
+  });
+
+  it('works before the stream is known and in the browser', () => {
+    const rows = flat(
+      buildStats(
+        input({
+          snapshot: { ...input().snapshot, plan: undefined, attempts: [] },
+          device: { platformId: 'browser', userAgent: 'Mozilla/5.0 Chrome/120.0 Safari/537.36' },
+        }),
+        i18n,
+      ),
+    );
+    expect(rows['Playback › Bitrate limit']).toBe('Automatic');
+    expect(rows['Device › Platform']).toBe('Browser');
+    expect(rows['Device › Browser']).toBe('Chromium 120');
+  });
+
+  it('formats codec levels and dynamic range', () => {
+    expect(codecLevel('hevc', 153)).toBe('5.1');
+    expect(codecLevel('h264', 41)).toBe('4.1');
+    expect(codecLevel('h264', 40)).toBe('4.0');
+    expect(codecLevel('h264', undefined)).toBeUndefined();
+    expect(rangeLabel({ videoRangeType: 'HDR10' } as MediaStream)).toBe('HDR10');
+    expect(rangeLabel({ videoRangeType: 'DOVI', dolbyVisionProfile: 5 } as MediaStream)).toBe(
+      'Dolby Vision P5',
+    );
+    expect(rangeLabel(undefined)).toBeUndefined();
+  });
+});

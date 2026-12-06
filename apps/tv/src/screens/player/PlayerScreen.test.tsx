@@ -1,0 +1,472 @@
+/* eslint-disable @typescript-eslint/unbound-method -- asserting vi.fn() mocks, never calling them unbound */
+import type {
+  MediaItem,
+  NextUpOffer,
+  PlayerController,
+  PlayerControllerDeps,
+  PlayerSnapshot,
+  SkipOffer,
+  StartOptions,
+  VideoBackend,
+} from '@cleanfin/core';
+import { compareDomOrder, createFocusManager, FocusProvider } from '@cleanfin/focus';
+import { render } from 'solid-js/web';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bootstrap, type AppServices } from '../../bootstrap';
+import { I18nProvider } from '../../i18n';
+import { PlatformProvider } from '../../platform/context';
+import { defaultPlayerServices, playerServices } from '../../player/services';
+import { createRouter, RouterProvider, RouterView, type RouterInternals } from '../../router';
+import { SessionProvider } from '../../session';
+import { SettingsProvider } from '../../settings';
+import { makeProfile } from '../../test-utils';
+import type { ScreenParams } from '../params';
+import { screens } from '../registry';
+
+const images = { tags: {}, backdropTags: [], blurHashes: {}, parentBackdropTags: [] };
+
+const episode = {
+  id: 'ep1',
+  kind: 'Episode',
+  name: 'Pilot',
+  seriesName: 'The Show',
+  parentIndexNumber: 1,
+  indexNumber: 1,
+  images,
+  chapters: [],
+  mediaSources: [],
+} as unknown as MediaItem;
+
+const nextEpisode = { ...episode, id: 'ep2', name: 'Second', indexNumber: 2 } as MediaItem;
+
+const baseSnapshot: PlayerSnapshot = {
+  status: 'idle',
+  item: undefined,
+  plan: undefined,
+  stage: 'direct',
+  attempts: [],
+  seekMode: 'native',
+  streamOffsetSeconds: 0,
+  positionSeconds: 0,
+  durationSeconds: undefined,
+  bufferedSeconds: 0,
+  playWhenReady: true,
+  rate: 1,
+  seekTargetSeconds: undefined,
+  scrub: undefined,
+  audioTracks: [],
+  subtitleTracks: [],
+  audioStreamIndex: undefined,
+  subtitle: { index: -1, status: 'off' },
+  activeCues: [],
+  segments: [],
+  activeSegment: undefined,
+  skipOffer: undefined,
+  nextUp: undefined,
+  stillWatchingPrompt: false,
+  trickplay: undefined,
+  error: undefined,
+};
+
+/** A controller whose snapshot the test drives; every command is a spy. */
+function fakeController() {
+  let snapshot = baseSnapshot;
+  const listeners = new Set<(s: PlayerSnapshot) => void>();
+  const set = (patch: Partial<PlayerSnapshot>): void => {
+    snapshot = { ...snapshot, ...patch };
+    for (const l of [...listeners]) l(snapshot);
+  };
+  const controller = {
+    get: () => snapshot,
+    subscribe: (l: (s: PlayerSnapshot) => void) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    start: vi.fn<(item: MediaItem | string, options?: StartOptions) => Promise<void>>(() =>
+      Promise.resolve(),
+    ),
+    play: vi.fn(() => {
+      set({ playWhenReady: true, status: 'playing' });
+    }),
+    pause: vi.fn(() => {
+      set({ playWhenReady: false, status: 'paused' });
+    }),
+    togglePlay: vi.fn(() => {
+      if (snapshot.playWhenReady) controller.pause();
+      else controller.play();
+    }),
+    seek: vi.fn(),
+    seekBy: vi.fn(),
+    setRate: vi.fn(),
+    scrubStep: vi.fn(),
+    scrubRelease: vi.fn(),
+    scrubCommit: vi.fn(() => false),
+    scrubCancel: vi.fn(() => false),
+    selectAudioTrack: vi.fn(),
+    selectSubtitleTrack: vi.fn(),
+    skipSegment: vi.fn(),
+    dismissSkip: vi.fn(),
+    playNext: vi.fn(),
+    dismissNextUp: vi.fn(() => {
+      set({ nextUp: undefined });
+    }),
+    confirmStillWatching: vi.fn(),
+    notifyUserActivity: vi.fn(),
+    retry: vi.fn(),
+    suspend: vi.fn(),
+    resume: vi.fn(),
+    stop: vi.fn(() => Promise.resolve()),
+  };
+  return { controller: controller as typeof controller & PlayerController, set };
+}
+
+const fakeBackend = (): VideoBackend => ({
+  load: vi.fn(),
+  unload: vi.fn(),
+  play: vi.fn(),
+  pause: vi.fn(),
+  seek: vi.fn(),
+  setRate: vi.fn(),
+  currentTime: 0,
+  duration: NaN,
+  subscribe: () => () => undefined,
+  destroy: vi.fn(),
+});
+
+const tick = (ms = 0): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+/** Presses a key; waits a frame (D-pad moves run once per animation frame). */
+async function press(key: string): Promise<void> {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  document.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
+  await tick(20);
+}
+
+let dispose: (() => void) | undefined;
+let services: AppServices | undefined;
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  document.body.innerHTML = '';
+  (services?.platform as { dispose?: () => void } | undefined)?.dispose?.();
+  services = undefined;
+  Object.assign(playerServices, defaultPlayerServices);
+});
+
+async function mount(params: ScreenParams['player'] = { itemId: 'ep1' }) {
+  const fake = fakeController();
+  let deps: PlayerControllerDeps | undefined;
+  playerServices.createBackend = fakeBackend;
+  playerServices.createController = (d) => {
+    deps = d;
+    return fake.controller;
+  };
+  const s = await bootstrap({ window });
+  services = s;
+  s.profileStore.saveProfile(makeProfile('anna'));
+  s.profileStore.setActiveProfile('srv1:anna');
+  const screensaver = vi.spyOn(s.platform, 'setScreensaverEnabled');
+  const invalidate = vi.spyOn(s.queryClient, 'invalidateQueries');
+  const manager = createFocusManager({ compareOrder: compareDomOrder });
+  const router: RouterInternals<ScreenParams> = createRouter<ScreenParams>({
+    initial: { screen: 'home' },
+    schedule: (cb) => {
+      cb();
+    },
+  });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  dispose = render(
+    () => (
+      <PlatformProvider
+        services={{
+          platform: s.platform,
+          device: s.device,
+          capabilityOverrides: s.capabilityOverrides,
+        }}
+      >
+        <SettingsProvider store={s.settings}>
+          <I18nProvider locale={() => 'en'}>
+            <FocusProvider manager={manager} mapKey={(e) => s.platform.mapKey(e)}>
+              <SessionProvider
+                store={s.profileStore}
+                device={s.device}
+                client={s.client}
+                queryClient={s.queryClient}
+              >
+                <RouterProvider router={router}>
+                  <RouterView router={router} screens={screens} />
+                </RouterProvider>
+              </SessionProvider>
+            </FocusProvider>
+          </I18nProvider>
+        </SettingsProvider>
+      </PlatformProvider>
+    ),
+    host,
+  );
+  await tick();
+  router.push('player', params);
+  await tick();
+  const q = (id: string): HTMLElement | null => host.querySelector(`[data-testid="${id}"]`);
+  const focused = (): string | null | undefined =>
+    host.querySelector('[data-focused]')?.getAttribute('data-testid');
+  const top = (): string | null => {
+    const list = host.querySelectorAll('.cf-screen:not(.cf-screen--inactive)');
+    return list[list.length - 1]?.getAttribute('data-screen') ?? null;
+  };
+  const playing = async (): Promise<void> => {
+    fake.set({
+      status: 'playing',
+      item: episode,
+      durationSeconds: 1800,
+      positionSeconds: 60,
+      playWhenReady: true,
+    });
+    await tick();
+  };
+  return {
+    ...fake,
+    deps: () => deps,
+    host,
+    router,
+    q,
+    focused,
+    top,
+    playing,
+    screensaver,
+    invalidate,
+    manager,
+  };
+}
+
+const osdVisible = (host: HTMLElement): boolean =>
+  host.querySelector('.osd')?.classList.contains('is-visible') ?? false;
+
+describe('PlayerScreen', () => {
+  it('starts the item (with resume) and binds the controller to the screen', async () => {
+    const t = await mount();
+    expect(t.top()).toBe('player');
+    expect(t.controller.start).toHaveBeenCalledWith('ep1', {
+      resume: true,
+      startSeconds: undefined,
+      mediaSourceId: undefined,
+    });
+    expect(t.deps()?.settings).toBeTypeOf('function');
+    await t.playing();
+    expect(t.q('player-title')?.textContent).toBe('S1 · E1 – Pilot');
+    expect(t.focused()).toBe('player-surface');
+  });
+
+  it('starts from the beginning when asked', async () => {
+    const t = await mount({ itemId: 'ep1', startFromBeginning: true, mediaSourceId: 'ms' });
+    expect(t.controller.start).toHaveBeenCalledWith('ep1', {
+      resume: false,
+      startSeconds: 0,
+      mediaSourceId: 'ms',
+    });
+  });
+
+  it('maps keys: OK toggles, Left/Right scrub, Down opens the panel, Back closes it', async () => {
+    const t = await mount();
+    await t.playing();
+    await press('Enter');
+    expect(t.controller.togglePlay).toHaveBeenCalledTimes(1);
+    expect(t.q('player-feedback')?.getAttribute('data-kind')).toBe('pause');
+    await press('Enter');
+    await press('ArrowRight');
+    expect(t.controller.scrubStep).toHaveBeenCalledWith(1);
+    await press('ArrowDown');
+    await tick();
+    expect(t.q('player-panel')).not.toBeNull();
+    // The panel owns the keys now: Left/Right move between tabs, not scrubbing.
+    await press('ArrowRight');
+    expect(t.controller.scrubStep).toHaveBeenCalledTimes(1);
+    await press('Escape');
+    await tick(400);
+    expect(t.q('player-panel')).toBeNull();
+    expect(t.top()).toBe('player');
+  });
+
+  it('panel: a speed change applies at once and the panel stays open', async () => {
+    const t = await mount();
+    await t.playing();
+    await press('ArrowDown');
+    await tick();
+    for (let i = 0; i < 4; i++) await press('ArrowRight'); // → Speed tab
+    await tick();
+    expect(t.q('player-speed-menu')).not.toBeNull();
+    await press('ArrowDown'); // into the list (on "Normal")
+    await press('ArrowDown'); // 1.25×
+    await press('Enter');
+    expect(t.controller.setRate).toHaveBeenCalledWith(1.25);
+    expect(t.q('player-panel')).not.toBeNull();
+  });
+
+  it('Back: hides the OSD while playing, then leaves and cleans up', async () => {
+    const t = await mount();
+    await t.playing();
+    await press('ArrowUp');
+    expect(osdVisible(t.host)).toBe(true);
+    await press('Escape');
+    expect(osdVisible(t.host)).toBe(false);
+    expect(t.top()).toBe('player');
+    await press('Escape');
+    await tick();
+    expect(t.top()).toBe('home');
+    expect(t.controller.stop).toHaveBeenCalledTimes(1);
+    expect(t.screensaver).toHaveBeenLastCalledWith(true);
+    await tick();
+    expect(t.invalidate).toHaveBeenCalledWith({ queryKey: ['profile', 'srv1:anna'] });
+  });
+
+  it('keeps the OSD while paused and leaves on Back', async () => {
+    const t = await mount();
+    await t.playing();
+    await press('Enter'); // pause
+    await tick();
+    expect(osdVisible(t.host)).toBe(true);
+    await press('Escape');
+    await tick();
+    expect(t.top()).toBe('home');
+  });
+
+  it('turns the screensaver off while playing', async () => {
+    const t = await mount();
+    await t.playing();
+    expect(t.screensaver).toHaveBeenLastCalledWith(false);
+    t.set({ status: 'paused', playWhenReady: false });
+    await tick();
+    expect(t.screensaver).toHaveBeenLastCalledWith(true);
+  });
+
+  it('skip button: appears focused, OK skips', async () => {
+    const t = await mount();
+    await t.playing();
+    const offer: SkipOffer = {
+      segment: { id: 's', itemId: 'ep1', type: 'Intro', startSeconds: 10, endSeconds: 70 },
+      targetSeconds: 70,
+      shownAtSeconds: 12,
+      hideAtSeconds: 20,
+    };
+    t.set({ skipOffer: offer });
+    await tick();
+    expect(t.q('player-skip')?.textContent).toContain('Skip Intro');
+    expect(t.focused()).toBe('player-skip');
+    await press('Enter');
+    expect(t.controller.skipSegment).toHaveBeenCalledTimes(1);
+    expect(t.controller.togglePlay).not.toHaveBeenCalled();
+    // Left/Right still scrub while it has focus.
+    await press('ArrowLeft');
+    expect(t.controller.scrubStep).toHaveBeenCalledWith(-1);
+    // Once it is gone the D-pad belongs to the surface again (not the bar).
+    t.set({ skipOffer: undefined });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(t.q('player-skip')).toBeNull();
+    expect(t.focused()).toBe('player-surface');
+  });
+
+  it('next up: countdown card, "Play Now" focused, Cancel dismisses', async () => {
+    const t = await mount();
+    await t.playing();
+    const offer: NextUpOffer = { episode: nextEpisode, visible: true, countdownSeconds: 8 };
+    t.set({ nextUp: offer });
+    await tick();
+    expect(t.q('player-nextup')?.textContent).toContain('S1 · E2 – Second');
+    expect(t.q('player-nextup-countdown')).not.toBeNull();
+    expect(t.focused()).toBe('player-nextup-play');
+    await press('Enter');
+    expect(t.controller.playNext).toHaveBeenCalledTimes(1);
+    await press('ArrowRight');
+    expect(t.focused()).toBe('player-nextup-cancel');
+    await press('Enter');
+    expect(t.controller.dismissNextUp).toHaveBeenCalledTimes(1);
+  });
+
+  it('next up without autoplay shows no countdown; Back on the card cancels', async () => {
+    const t = await mount();
+    await t.playing();
+    t.set({ nextUp: { episode: nextEpisode, visible: true, countdownSeconds: undefined } });
+    await tick();
+    expect(t.q('player-nextup')).not.toBeNull();
+    expect(t.q('player-nextup-countdown')).toBeNull();
+    await press('Escape');
+    expect(t.controller.dismissNextUp).toHaveBeenCalledTimes(1);
+    expect(t.top()).toBe('player');
+  });
+
+  it('leaves when the item ended and nothing follows', async () => {
+    const t = await mount();
+    await t.playing();
+    t.set({ status: 'ended', playWhenReady: true });
+    await tick();
+    expect(t.top()).toBe('home');
+    expect(t.controller.stop).toHaveBeenCalled();
+  });
+
+  it('asks "Are you still watching?"', async () => {
+    const t = await mount();
+    await t.playing();
+    t.set({
+      status: 'ended',
+      stillWatchingPrompt: true,
+      nextUp: { episode: nextEpisode, visible: false, countdownSeconds: undefined },
+    });
+    await tick();
+    expect(t.host.textContent).toContain('Are you still watching?');
+    await press('Enter');
+    expect(t.controller.confirmStillWatching).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the final error with retry (restart when the item never loaded) and back', async () => {
+    const t = await mount();
+    t.set({
+      status: 'error',
+      error: { code: 'requestFailed', message: 'Network request failed' },
+    });
+    await tick();
+    expect(t.q('player-error')?.textContent).toContain('Can’t Play This Title');
+    await press('Enter'); // "Try Again" is focused
+    expect(t.controller.start).toHaveBeenCalledTimes(2);
+    t.set({ item: episode });
+    await press('Enter');
+    expect(t.controller.retry).toHaveBeenCalledTimes(1);
+    await press('Escape');
+    await tick();
+    expect(t.top()).toBe('home');
+  });
+
+  it('suspends in the background and resumes on return', async () => {
+    const t = await mount();
+    await t.playing();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(t.controller.suspend).toHaveBeenCalledTimes(1);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(t.controller.resume).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not re-render the OSD texts on position updates while it is hidden', async () => {
+    const t = await mount();
+    await t.playing();
+    await press('ArrowUp');
+    await press('Escape'); // hide
+    const elapsed = t.q('player-elapsed');
+    const before = elapsed?.textContent;
+    t.set({ positionSeconds: 300 });
+    await tick();
+    expect(t.q('player-elapsed')?.textContent).toBe(before);
+    await press('ArrowUp');
+    await tick();
+    expect(t.q('player-elapsed')?.textContent).toBe('5:00');
+  });
+});

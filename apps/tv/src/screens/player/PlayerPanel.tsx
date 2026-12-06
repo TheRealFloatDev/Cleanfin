@@ -1,0 +1,361 @@
+import { getChapterImageUrl, type Chapter, type MediaItem, type TrackOption } from '@cleanfin/core';
+import { FocusGroup, FocusScope, type FocusReason } from '@cleanfin/focus';
+import {
+  Badge,
+  Button,
+  IconInfo,
+  LandscapeCard,
+  MenuItem,
+  MenuList,
+  Pill,
+  Presence,
+  Rail,
+  type MotionKeyframe,
+} from '@cleanfin/ui';
+import { createMemo, createSignal, For, Match, Show, Switch, type JSX } from 'solid-js';
+import { useI18n } from '../../i18n';
+import { itemTitles, PLAYBACK_RATES, rateLabel, trackLabel } from '../../player/format';
+import type { PlayerState } from '../../player/state';
+
+export type PanelTab = 'info' | 'chapters' | 'audio' | 'subtitles' | 'speed';
+export const PANEL_TABS: readonly PanelTab[] = ['info', 'chapters', 'audio', 'subtitles', 'speed'];
+
+export interface PlayerPanelProps {
+  open: boolean;
+  tab: PanelTab;
+  onTab: (tab: PanelTab) => void;
+  onClose: () => void;
+  state: PlayerState;
+  /** Image host (`session.api`). */
+  api: { readonly address: string };
+  statsVisible: boolean;
+  onToggleStats: () => void;
+  onSeek: (seconds: number) => void;
+  onAudio: (index: number) => void;
+  onSubtitle: (index: number) => void;
+  onRate: (rate: number) => void;
+}
+
+const ENTER: MotionKeyframe[] = [
+  { opacity: 0, transform: 'translate3d(0, 48px, 0)' },
+  { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+];
+const EXIT: MotionKeyframe[] = [
+  { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+  { opacity: 0, transform: 'translate3d(0, 32px, 0)' },
+];
+
+/** Height of one menu row incl. gap (MenuItem 72 + 4). */
+const ROW = 76;
+const VISIBLE_ROWS = 4;
+
+/**
+ * Panel from below (Down in the player): tabs Info · Chapters · Audio ·
+ * Subtitles · Speed. Tabs switch on focus; a choice applies at once and the
+ * panel stays open. Up on the tab row or Back closes it. A glass look from
+ * alpha and a gradient only – no backdrop blur over running video.
+ */
+export function PlayerPanel(props: PlayerPanelProps): JSX.Element {
+  const i18n = useI18n();
+  // eslint-disable-next-line solid/reactivity -- the state object never changes; its accessors are reactive
+  const s = props.state;
+  const tabLabel = (tab: PanelTab): string => i18n.t(`player.tabs.${tab}`);
+
+  return (
+    <Presence when={props.open} enter={ENTER} exit={EXIT} token="screen" exitToken="fade">
+      <div class="panel" data-testid="player-panel">
+        <FocusScope
+          class="panel__sheet"
+          active={props.open}
+          onBack={() => {
+            props.onClose();
+            return true;
+          }}
+        >
+          <FocusGroup
+            orientation="horizontal"
+            class="panel__tabs"
+            preferredChild={PANEL_TABS.indexOf(props.tab)}
+            onDirection={(dir) => {
+              if (dir !== 'up') return false;
+              props.onClose();
+              return true;
+            }}
+          >
+            <For each={PANEL_TABS}>
+              {(tab) => (
+                <Pill
+                  class="panel__tab"
+                  label={tabLabel(tab)}
+                  selected={props.tab === tab}
+                  onFocus={() => {
+                    props.onTab(tab);
+                  }}
+                />
+              )}
+            </For>
+          </FocusGroup>
+          <div class="panel__content" data-tab={props.tab}>
+            <Switch>
+              <Match when={props.tab === 'info'}>
+                <InfoTab
+                  item={s.item()}
+                  statsVisible={props.statsVisible}
+                  onToggleStats={props.onToggleStats}
+                />
+              </Match>
+              <Match when={props.tab === 'chapters'}>
+                <ChaptersTab
+                  item={s.item()}
+                  api={props.api}
+                  position={s.positionSeconds}
+                  onSeek={props.onSeek}
+                />
+              </Match>
+              <Match when={props.tab === 'audio'}>
+                <TrackMenu
+                  tracks={s.audioTracks()}
+                  selected={s.audioStreamIndex()}
+                  label={(track) => trackLabel(track, i18n)}
+                  onSelect={props.onAudio}
+                  testId="player-audio-menu"
+                />
+              </Match>
+              <Match when={props.tab === 'subtitles'}>
+                <TrackMenu
+                  tracks={s.subtitleTracks()}
+                  selected={s.subtitle().index}
+                  offLabel={i18n.t('player.subtitlesOff')}
+                  label={(track) => trackLabel(track, i18n)}
+                  onSelect={props.onSubtitle}
+                  testId="player-subtitle-menu"
+                />
+              </Match>
+              <Match when={props.tab === 'speed'}>
+                <ScrollMenu
+                  count={PLAYBACK_RATES.length}
+                  preferred={Math.max(0, PLAYBACK_RATES.indexOf(s.rate() as 1))}
+                  testId="player-speed-menu"
+                >
+                  {(onFocus) => (
+                    <For each={PLAYBACK_RATES}>
+                      {(rate, i) => (
+                        <MenuItem
+                          label={rateLabel(rate, i18n)}
+                          checked={s.rate() === rate}
+                          onFocus={() => {
+                            onFocus(i());
+                          }}
+                          onSelect={() => {
+                            props.onRate(rate);
+                          }}
+                        />
+                      )}
+                    </For>
+                  )}
+                </ScrollMenu>
+              </Match>
+            </Switch>
+          </div>
+        </FocusScope>
+      </div>
+    </Presence>
+  );
+}
+
+function InfoTab(props: {
+  item: MediaItem | undefined;
+  statsVisible: boolean;
+  onToggleStats: () => void;
+}): JSX.Element {
+  const i18n = useI18n();
+  const titles = createMemo(() => (props.item ? itemTitles(props.item, i18n) : undefined));
+  const meta = (): string[] => {
+    const item = props.item;
+    if (!item) return [];
+    const parts: string[] = [];
+    if (item.productionYear) parts.push(String(item.productionYear));
+    if (item.durationSeconds) parts.push(i18n.formatDuration(item.durationSeconds));
+    return parts;
+  };
+  const badges = (): string[] => {
+    const stream = props.item?.mediaSources[0]?.streams.find((st) => st.type === 'video');
+    const result: string[] = [];
+    if (stream?.width && stream.width >= 3200) result.push('4K');
+    const range = stream?.videoRangeType;
+    if (range?.startsWith('DOVI')) result.push('Dolby Vision');
+    else if (range === 'HDR10' || range === 'HDR10Plus')
+      result.push(range === 'HDR10' ? 'HDR10' : 'HDR10+');
+    else if (range === 'HLG') result.push('HLG');
+    if (props.item?.officialRating) result.push(props.item.officialRating);
+    return result;
+  };
+  return (
+    <div class="panel-info">
+      <div class="panel-info__text">
+        <Show when={titles()?.eyebrow}>
+          <div class="panel-info__eyebrow">{titles()?.eyebrow}</div>
+        </Show>
+        <div class="panel-info__title cf-truncate">{titles()?.title}</div>
+        <div class="panel-info__meta">
+          <span>{meta().join(' · ')}</span>
+          <For each={badges()}>{(badge) => <Badge class="panel-info__badge">{badge}</Badge>}</For>
+        </div>
+        <Show when={props.item?.overview}>
+          <p class="panel-info__overview cf-clamp-3">{props.item?.overview}</p>
+        </Show>
+      </div>
+      <FocusGroup orientation="vertical" class="panel-info__actions">
+        <Button
+          label={props.statsVisible ? i18n.t('player.hideStats') : i18n.t('player.showStats')}
+          icon={IconInfo}
+          variant="secondary"
+          onSelect={() => {
+            props.onToggleStats();
+          }}
+          onLongSelect={() => {
+            props.onToggleStats();
+          }}
+        />
+      </FocusGroup>
+    </div>
+  );
+}
+
+function ChaptersTab(props: {
+  item: MediaItem | undefined;
+  api: { readonly address: string };
+  position: () => number;
+  onSeek: (seconds: number) => void;
+}): JSX.Element {
+  const i18n = useI18n();
+  const chapters = (): readonly Chapter[] => props.item?.chapters ?? [];
+  // Start on the chapter that is playing.
+  const current = (): number => {
+    const list = chapters();
+    const position = props.position();
+    let index = 0;
+    for (let i = 0; i < list.length; i++) if ((list[i]?.startSeconds ?? 0) <= position) index = i;
+    return index;
+  };
+  return (
+    <Show
+      when={chapters().length > 0}
+      fallback={<p class="panel__empty">{i18n.t('player.noChapters')}</p>}
+    >
+      <Rail
+        items={chapters()}
+        kind="landscape"
+        itemWidth={320}
+        itemHeight={180}
+        inset={48}
+        viewportWidth={1824}
+        initialIndex={current()}
+        id="player-chapters"
+        imageUrl={(chapter) => chapterImage(props, chapter)}
+        onSelect={(chapter) => {
+          props.onSeek(chapter.startSeconds);
+        }}
+        renderItem={(chapter, index) => (
+          <LandscapeCard
+            index={index()}
+            width={320}
+            title={chapter().name ?? i18n.t('player.chapterNumber', { number: index() + 1 })}
+            subtitle={i18n.formatClock(chapter().startSeconds)}
+            image={chapterImage(props, chapter())}
+            meta="always"
+          />
+        )}
+      />
+    </Show>
+  );
+}
+
+function chapterImage(
+  props: { item: MediaItem | undefined; api: { readonly address: string } },
+  chapter: Chapter,
+): string | undefined {
+  const item = props.item;
+  return item ? getChapterImageUrl(props.api, item.id, chapter, { maxWidth: 480 }) : undefined;
+}
+
+function TrackMenu(props: {
+  tracks: readonly TrackOption[];
+  selected: number | undefined;
+  offLabel?: string;
+  label: (track: TrackOption) => string;
+  onSelect: (index: number) => void;
+  testId: string;
+}): JSX.Element {
+  const i18n = useI18n();
+  const hasOff = (): boolean => props.offLabel !== undefined;
+  const count = (): number => props.tracks.length + (hasOff() ? 1 : 0);
+  const preferred = (): number => {
+    const at = props.tracks.findIndex((t) => t.index === props.selected);
+    if (at >= 0) return at + (hasOff() ? 1 : 0);
+    return 0;
+  };
+  return (
+    <Show when={count() > 0} fallback={<p class="panel__empty">{i18n.t('player.noTracks')}</p>}>
+      <ScrollMenu count={count()} preferred={preferred()} testId={props.testId}>
+        {(onFocus) => (
+          <>
+            <Show when={props.offLabel}>
+              {(label) => (
+                <MenuItem
+                  label={label()}
+                  checked={props.selected === undefined || props.selected < 0}
+                  onFocus={() => {
+                    onFocus(0);
+                  }}
+                  onSelect={() => {
+                    props.onSelect(-1);
+                  }}
+                />
+              )}
+            </Show>
+            <For each={props.tracks}>
+              {(track, i) => (
+                <MenuItem
+                  label={props.label(track)}
+                  checked={track.index === props.selected}
+                  detail={track.isDefault ? i18n.t('player.stats.automatic') : undefined}
+                  onFocus={() => {
+                    onFocus(i() + (hasOff() ? 1 : 0));
+                  }}
+                  onSelect={() => {
+                    props.onSelect(track.index);
+                  }}
+                />
+              )}
+            </For>
+          </>
+        )}
+      </ScrollMenu>
+    </Show>
+  );
+}
+
+/** A `MenuList` that scrolls (translateY) to keep the focused row in view. */
+function ScrollMenu(props: {
+  count: number;
+  preferred: number;
+  testId: string;
+  children: (onFocus: (index: number, reason?: FocusReason) => void) => JSX.Element;
+}): JSX.Element {
+  const [focused, setFocused] = createSignal(0);
+  const offset = (): number => {
+    const max = Math.max(0, props.count - VISIBLE_ROWS);
+    return Math.min(Math.max(focused() - 1, 0), max) * ROW;
+  };
+  return (
+    <div class="panel-menu" data-testid={props.testId}>
+      <div
+        class="panel-menu__track"
+        style={{ transform: `translate3d(0, ${String(-offset())}px, 0)` }}
+      >
+        <MenuList preferred={props.preferred}>{props.children(setFocused)}</MenuList>
+      </div>
+    </div>
+  );
+}
