@@ -8,6 +8,8 @@ export interface SubtitleRendererProps {
   style: SubtitleStyle;
   /** Lift above the OSD while it is visible. */
   raised: boolean;
+  /** Keep bottom cues left of the next-up card while it is shown. */
+  narrow?: boolean;
 }
 
 function Span(props: { span: CueSpan }): JSX.Element {
@@ -64,7 +66,7 @@ export function SubtitleRenderer(props: SubtitleRendererProps): JSX.Element {
   return (
     <div
       class={`subs subs--${props.style.size} subs--${props.style.background}`}
-      classList={{ 'subs--raised': props.raised }}
+      classList={{ 'subs--raised': props.raised, 'subs--narrow': props.narrow === true }}
       data-testid="player-subtitles"
       aria-live="off"
     >

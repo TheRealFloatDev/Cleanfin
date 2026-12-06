@@ -111,6 +111,22 @@
   transition: opacity var(--cf-duration-screen) var(--cf-easing-standard);
 }
 
+.player__notice {
+  position: absolute;
+  top: var(--cf-safe-area-y);
+  left: 50%;
+  width: 1100px;
+  margin-left: -550px;
+  padding: var(--cf-space-4) var(--cf-space-6);
+  border-radius: var(--cf-radius-l);
+  background: rgba(20, 20, 22, 0.88);
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-body-line);
+  color: var(--cf-color-text-secondary);
+  text-align: center;
+  pointer-events: none;
+}
+
 .player__adjusting {
   margin-top: var(--cf-space-6);
   font-size: var(--cf-type-callout-size);
@@ -162,6 +178,11 @@
 
 .subs--raised .subs__block--bottom {
   transform: translate3d(0, -200px, 0);
+}
+
+/* Next-up card bottom right: bottom cues move into the space left of it. */
+.subs--narrow .subs__block--bottom {
+  right: 600px;
 }
 
 .subs__cue + .subs__cue {
@@ -287,14 +308,18 @@
   font-variant-numeric: tabular-nums;
 }
 
-.osd__time--right {
+.osd__headline {
   display: flex;
-  align-items: baseline;
+  align-items: center;
 }
 
-.osd__ends {
-  margin-left: var(--cf-space-4);
-  color: var(--cf-color-text-tertiary);
+/* Small pause glyph beside the title while paused (no big symbol over the picture). */
+.osd__paused {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  margin-right: var(--cf-space-3);
+  color: var(--cf-color-text-secondary);
 }
 
 /* ---- scrub bar ------------------------------------------------------------- */
@@ -336,12 +361,13 @@
   background: #fff;
 }
 
+/* Intro / credits ranges: a subtle tint inside the track, under buffer and fill. */
 .scrub__segment {
   position: absolute;
-  top: 14px;
-  height: 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.42);
+  top: 0;
+  height: 100%;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.3);
 }
 
 .scrub__chapter {
@@ -428,12 +454,22 @@
   transform: translate3d(0, -230px, 0);
 }
 
-/* ---- next up --------------------------------------------------------------- */
-
-.nextup {
+/* The card's slot moves (the card itself animates in and out with Presence). */
+.nextup-slot {
   position: absolute;
   right: var(--cf-safe-area-x);
   bottom: 120px;
+  transition: transform var(--cf-duration-screen) var(--cf-easing-standard);
+}
+
+.nextup-slot.is-raised {
+  transform: translate3d(0, -230px, 0);
+}
+
+/* ---- next up --------------------------------------------------------------- */
+
+.nextup {
+  position: relative;
   width: 384px;
   padding: var(--cf-space-6);
   border-radius: var(--cf-radius-xl);
@@ -505,8 +541,7 @@
 
 .panel__sheet {
   position: relative;
-  height: 500px;
-  padding-top: var(--cf-space-6);
+  padding: var(--cf-space-6) 0 var(--cf-space-6);
   border-radius: 32px;
   background: linear-gradient(to bottom, rgba(42, 42, 46, 0.93), rgba(18, 18, 20, 0.96));
   box-shadow: 0 -12px 60px rgba(0, 0, 0, 0.5);
@@ -525,8 +560,7 @@
 
 .panel__content {
   position: relative;
-  margin-top: var(--cf-space-6);
-  height: 360px;
+  margin-top: var(--cf-space-5);
 }
 
 .panel__empty {
@@ -566,6 +600,11 @@
   color: var(--cf-color-text-secondary);
 }
 
+.panel-info__ends {
+  margin-left: var(--cf-space-4);
+  color: var(--cf-color-text-primary);
+}
+
 .panel-info__badge {
   margin-left: var(--cf-space-3);
 }
@@ -585,10 +624,35 @@
 .panel-menu {
   position: relative;
   width: 760px;
-  height: 320px;
   margin-left: 40px;
   padding: 8px;
   overflow: hidden;
+}
+
+/* More rows above / below: the edge fades into the sheet. */
+.panel-menu__fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 56px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--cf-duration-fade) var(--cf-easing-standard);
+}
+
+.panel-menu__fade--top {
+  top: 0;
+  background: linear-gradient(to bottom, rgba(30, 30, 33, 0.96), rgba(30, 30, 33, 0));
+}
+
+.panel-menu__fade--bottom {
+  bottom: 0;
+  background: linear-gradient(to top, rgba(22, 22, 24, 0.96), rgba(22, 22, 24, 0));
+}
+
+.panel-menu.has-above .panel-menu__fade--top,
+.panel-menu.has-below .panel-menu__fade--bottom {
+  opacity: 1;
 }
 
 .panel-menu__track {

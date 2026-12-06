@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import solid from 'vite-plugin-solid';
 
@@ -36,11 +37,32 @@ function classicScript(): Plugin {
   };
 }
 
-export default defineConfig({
+/**
+ * `vite build --mode webos`: the bundle the webOS package ships, in
+ * `build/webos/`. TVs play HLS in their native pipeline (`hlsFactory` is
+ * `null` there), so hls.js is replaced by a stub whose `isSupported()` is
+ * false: much less script to parse on a weak SoC. The default build
+ * (`dist/`, browser/dev hosting) keeps hls.js.
+ */
+const WEBOS_MODE = 'webos';
+
+export default defineConfig(({ mode }) => ({
   base: './',
   define: appDefines,
   plugins: [solid(), classicScript()],
+  resolve: {
+    alias:
+      mode === WEBOS_MODE
+        ? [
+            {
+              find: /^hls\.js\/dist\/hls\.light\.mjs$/,
+              replacement: fileURLToPath(new URL('./src/player/hls-stub.ts', import.meta.url)),
+            },
+          ]
+        : [],
+  },
   build: {
+    outDir: mode === WEBOS_MODE ? 'build/webos' : 'dist',
     target: 'chrome79',
     cssTarget: 'chrome79',
     modulePreload: false,
@@ -59,4 +81,4 @@ export default defineConfig({
   server: {
     host: true,
   },
-});
+}));

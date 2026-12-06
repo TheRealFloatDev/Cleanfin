@@ -12,7 +12,17 @@ import {
   Rail,
   type MotionKeyframe,
 } from '@cleanfin/ui';
-import { createMemo, createSignal, For, Match, Show, Switch, type JSX } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  onCleanup,
+  Show,
+  Switch,
+  type JSX,
+} from 'solid-js';
 import { useI18n } from '../../i18n';
 import { itemTitles, PLAYBACK_RATES, rateLabel, trackLabel } from '../../player/format';
 import type { PlayerState } from '../../player/state';
@@ -48,6 +58,8 @@ const EXIT: MotionKeyframe[] = [
 /** Height of one menu row incl. gap (MenuItem 72 + 4). */
 const ROW = 76;
 const VISIBLE_ROWS = 4;
+/** Vertical padding of the menu box (top + bottom). */
+const MENU_PADDING = 16;
 
 /**
  * Panel from below (Down in the player): tabs Info · Chapters · Audio ·
@@ -60,6 +72,25 @@ export function PlayerPanel(props: PlayerPanelProps): JSX.Element {
   // eslint-disable-next-line solid/reactivity -- the state object never changes; its accessors are reactive
   const s = props.state;
   const tabLabel = (tab: PanelTab): string => i18n.t(`player.tabs.${tab}`);
+
+  // Wall clock for "Ends at" (Info tab): ticks only while that tab is open.
+  const [now, setNow] = createSignal(Date.now());
+  createEffect(() => {
+    if (!props.open || props.tab !== 'info') return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 15_000);
+    onCleanup(() => {
+      window.clearInterval(id);
+    });
+  });
+  const endsAt = (): string | undefined => {
+    const duration = s.durationSeconds();
+    if (duration === undefined || !Number.isFinite(duration) || !(duration > 0)) return undefined;
+    const left = Math.max(0, duration - s.positionSeconds());
+    return i18n.t('player.endsAt', {
+      time: i18n.formatTime(now() + (left / (s.rate() || 1)) * 1000),
+    });
+  };
 
   return (
     <Presence when={props.open} enter={ENTER} exit={EXIT} token="screen" exitToken="fade">
@@ -100,6 +131,7 @@ export function PlayerPanel(props: PlayerPanelProps): JSX.Element {
               <Match when={props.tab === 'info'}>
                 <InfoTab
                   item={s.item()}
+                  endsAt={endsAt}
                   statsVisible={props.statsVisible}
                   onToggleStats={props.onToggleStats}
                 />
@@ -116,7 +148,7 @@ export function PlayerPanel(props: PlayerPanelProps): JSX.Element {
                 <TrackMenu
                   tracks={s.audioTracks()}
                   selected={s.audioStreamIndex()}
-                  label={(track) => trackLabel(track, i18n)}
+                  label={(track, position) => trackLabel(track, i18n, position)}
                   onSelect={props.onAudio}
                   testId="player-audio-menu"
                 />
@@ -126,7 +158,7 @@ export function PlayerPanel(props: PlayerPanelProps): JSX.Element {
                   tracks={s.subtitleTracks()}
                   selected={s.subtitle().index}
                   offLabel={i18n.t('player.subtitlesOff')}
-                  label={(track) => trackLabel(track, i18n)}
+                  label={(track, position) => trackLabel(track, i18n, position)}
                   onSelect={props.onSubtitle}
                   testId="player-subtitle-menu"
                 />
@@ -165,6 +197,7 @@ export function PlayerPanel(props: PlayerPanelProps): JSX.Element {
 
 function InfoTab(props: {
   item: MediaItem | undefined;
+  endsAt: () => string | undefined;
   statsVisible: boolean;
   onToggleStats: () => void;
 }): JSX.Element {
@@ -199,6 +232,13 @@ function InfoTab(props: {
         <div class="panel-info__title cf-truncate">{titles()?.title}</div>
         <div class="panel-info__meta">
           <span>{meta().join(' · ')}</span>
+          <Show when={props.endsAt()}>
+            {(text) => (
+              <span class="panel-info__ends" data-testid="player-ends-at">
+                {text()}
+              </span>
+            )}
+          </Show>
           <For each={badges()}>{(badge) => <Badge class="panel-info__badge">{badge}</Badge>}</For>
         </div>
         <Show when={props.item?.overview}>
@@ -283,7 +323,8 @@ function TrackMenu(props: {
   tracks: readonly TrackOption[];
   selected: number | undefined;
   offLabel?: string;
-  label: (track: TrackOption) => string;
+  /** `position`: 1-based number of the track in the menu (for "Track N"). */
+  label: (track: TrackOption, position: number) => string;
   onSelect: (index: number) => void;
   testId: string;
 }): JSX.Element {
@@ -317,9 +358,9 @@ function TrackMenu(props: {
             <For each={props.tracks}>
               {(track, i) => (
                 <MenuItem
-                  label={props.label(track)}
+                  label={props.label(track, i() + 1)}
                   checked={track.index === props.selected}
-                  detail={track.isDefault ? i18n.t('player.stats.automatic') : undefined}
+                  detail={track.isDefault ? i18n.t('player.defaultTrack') : undefined}
                   onFocus={() => {
                     onFocus(i() + (hasOff() ? 1 : 0));
                   }}
@@ -336,7 +377,11 @@ function TrackMenu(props: {
   );
 }
 
-/** A `MenuList` that scrolls (translateY) to keep the focused row in view. */
+/**
+ * A `MenuList` as high as its rows (at most `VISIBLE_ROWS`) that scrolls
+ * (translateY) to keep the focused row in view; fades at the top/bottom edge
+ * show that more rows follow.
+ */
 function ScrollMenu(props: {
   count: number;
   preferred: number;
@@ -344,18 +389,23 @@ function ScrollMenu(props: {
   children: (onFocus: (index: number, reason?: FocusReason) => void) => JSX.Element;
 }): JSX.Element {
   const [focused, setFocused] = createSignal(0);
-  const offset = (): number => {
-    const max = Math.max(0, props.count - VISIBLE_ROWS);
-    return Math.min(Math.max(focused() - 1, 0), max) * ROW;
-  };
+  const max = (): number => Math.max(0, props.count - VISIBLE_ROWS);
+  const first = (): number => Math.min(Math.max(focused() - 1, 0), max());
   return (
-    <div class="panel-menu" data-testid={props.testId}>
+    <div
+      class="panel-menu"
+      classList={{ 'has-above': first() > 0, 'has-below': first() < max() }}
+      style={{ height: `${String(Math.min(props.count, VISIBLE_ROWS) * ROW + MENU_PADDING)}px` }}
+      data-testid={props.testId}
+    >
       <div
         class="panel-menu__track"
-        style={{ transform: `translate3d(0, ${String(-offset())}px, 0)` }}
+        style={{ transform: `translate3d(0, ${String(-first() * ROW)}px, 0)` }}
       >
         <MenuList preferred={props.preferred}>{props.children(setFocused)}</MenuList>
       </div>
+      <div class="panel-menu__fade panel-menu__fade--top" />
+      <div class="panel-menu__fade panel-menu__fade--bottom" />
     </div>
   );
 }

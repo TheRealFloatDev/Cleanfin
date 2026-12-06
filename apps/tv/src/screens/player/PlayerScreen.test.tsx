@@ -110,6 +110,8 @@ function fakeController() {
     dismissNextUp: vi.fn(() => {
       set({ nextUp: undefined });
     }),
+    holdNextUp: vi.fn(),
+    flushReports: vi.fn(() => Promise.resolve()),
     confirmStillWatching: vi.fn(),
     notifyUserActivity: vi.fn(),
     retry: vi.fn(),
@@ -275,24 +277,29 @@ describe('PlayerScreen', () => {
     });
   });
 
-  it('maps keys: OK toggles, Left/Right scrub, Down opens the panel, Back closes it', async () => {
+  it('maps keys: OK toggles, Left/Right seek, Down opens the panel, Back closes it', async () => {
     const t = await mount();
     await t.playing();
     await press('Enter');
     expect(t.controller.togglePlay).toHaveBeenCalledTimes(1);
     expect(t.q('player-feedback')?.getAttribute('data-kind')).toBe('pause');
     await press('Enter');
-    await press('ArrowRight');
-    expect(t.controller.scrubStep).toHaveBeenCalledWith(1);
+    await press('ArrowRight'); // a tap seeks +10 s at once
+    expect(t.controller.seek).toHaveBeenCalledWith(70);
+    expect(t.controller.scrubStep).not.toHaveBeenCalled();
+    await tick(600);
     await press('ArrowDown');
     await tick();
     expect(t.q('player-panel')).not.toBeNull();
-    // The panel owns the keys now: Left/Right move between tabs, not scrubbing.
+    // The panel covers the next-up card: its countdown is held meanwhile.
+    expect(t.controller.holdNextUp).toHaveBeenLastCalledWith(true);
+    // The panel owns the keys now: Left/Right move between tabs, not seeking.
     await press('ArrowRight');
-    expect(t.controller.scrubStep).toHaveBeenCalledTimes(1);
+    expect(t.controller.seek).toHaveBeenCalledTimes(1);
     await press('Escape');
     await tick(400);
     expect(t.q('player-panel')).toBeNull();
+    expect(t.controller.holdNextUp).toHaveBeenLastCalledWith(false);
     expect(t.top()).toBe('player');
   });
 
@@ -354,23 +361,41 @@ describe('PlayerScreen', () => {
     const offer: SkipOffer = {
       segment: { id: 's', itemId: 'ep1', type: 'Intro', startSeconds: 10, endSeconds: 70 },
       targetSeconds: 70,
-      shownAtSeconds: 12,
-      hideAtSeconds: 20,
+      shownAtSeconds: 10.2,
+      hideAtSeconds: 18,
     };
-    t.set({ skipOffer: offer });
+    // Playback ran into the intro from its start.
+    t.set({ positionSeconds: 10.4, skipOffer: offer });
     await tick();
     expect(t.q('player-skip')?.textContent).toContain('Skip Intro');
     expect(t.focused()).toBe('player-skip');
     await press('Enter');
     expect(t.controller.skipSegment).toHaveBeenCalledTimes(1);
     expect(t.controller.togglePlay).not.toHaveBeenCalled();
-    // Left/Right still scrub while it has focus.
+    // Left/Right still seek while it has focus.
     await press('ArrowLeft');
-    expect(t.controller.scrubStep).toHaveBeenCalledWith(-1);
+    expect(t.controller.seek.mock.calls[0]?.[0]).toBeCloseTo(0.4);
     // Once it is gone the D-pad belongs to the surface again (not the bar).
     t.set({ skipOffer: undefined });
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(t.q('player-skip')).toBeNull();
+    expect(t.focused()).toBe('player-surface');
+  });
+
+  it('skip button: a seek into the middle of the intro does not take focus', async () => {
+    const t = await mount();
+    await t.playing();
+    t.set({
+      positionSeconds: 40,
+      skipOffer: {
+        segment: { id: 's', itemId: 'ep1', type: 'Intro', startSeconds: 10, endSeconds: 70 },
+        targetSeconds: 70,
+        shownAtSeconds: 40,
+        hideAtSeconds: 48,
+      },
+    });
+    await tick();
+    expect(t.q('player-skip')).not.toBeNull();
     expect(t.focused()).toBe('player-surface');
   });
 
@@ -385,10 +410,30 @@ describe('PlayerScreen', () => {
     expect(t.focused()).toBe('player-nextup-play');
     await press('Enter');
     expect(t.controller.playNext).toHaveBeenCalledTimes(1);
-    await press('ArrowRight');
+    await press('ArrowDown');
     expect(t.focused()).toBe('player-nextup-cancel');
     await press('Enter');
     expect(t.controller.dismissNextUp).toHaveBeenCalledTimes(1);
+  });
+
+  it('next up: keys at the card edges fall through to the player; the card moves above the OSD', async () => {
+    const t = await mount();
+    await t.playing();
+    t.set({ nextUp: { episode: nextEpisode, visible: true, countdownSeconds: 8 } });
+    await tick();
+    expect(t.focused()).toBe('player-nextup-play');
+    expect(t.host.querySelector('.subs')?.classList.contains('subs--narrow')).toBe(true);
+    await press('ArrowLeft'); // seeks back
+    expect(t.controller.seek).toHaveBeenCalledWith(50);
+    expect(t.focused()).toBe('player-nextup-play');
+    await press('ArrowUp'); // shows the OSD, the card moves up
+    expect(osdVisible(t.host)).toBe(true);
+    expect(t.host.querySelector('.nextup-slot')?.classList.contains('is-raised')).toBe(true);
+    await press('ArrowDown');
+    expect(t.focused()).toBe('player-nextup-cancel');
+    await press('ArrowDown'); // Down on the last button opens the panel
+    await tick();
+    expect(t.q('player-panel')).not.toBeNull();
   });
 
   it('next up without autoplay shows no countdown; Back on the card cancels', async () => {
@@ -401,6 +446,8 @@ describe('PlayerScreen', () => {
     await press('Escape');
     expect(t.controller.dismissNextUp).toHaveBeenCalledTimes(1);
     expect(t.top()).toBe('player');
+    // Focus goes back to the surface, not to another button.
+    expect(t.focused()).toBe('player-surface');
   });
 
   it('leaves when the item ended and nothing follows', async () => {
@@ -434,14 +481,103 @@ describe('PlayerScreen', () => {
     });
     await tick();
     expect(t.q('player-error')?.textContent).toContain('Can’t Play This Title');
+    // The controller restarts from the original arguments itself.
     await press('Enter'); // "Try Again" is focused
-    expect(t.controller.start).toHaveBeenCalledTimes(2);
-    t.set({ item: episode });
-    await press('Enter');
     expect(t.controller.retry).toHaveBeenCalledTimes(1);
+    expect(t.controller.start).toHaveBeenCalledTimes(1);
     await press('Escape');
     await tick();
     expect(t.top()).toBe('home');
+  });
+
+  it('error message follows the cause (HTTP status of the attempts)', async () => {
+    const t = await mount();
+    t.set({
+      status: 'error',
+      error: { code: 'playbackFailed', message: 'x', reason: 'network' },
+      attempts: [
+        { stage: 'direct', method: 'directPlay', error: { code: 'network', httpStatus: 404 } },
+      ],
+    });
+    await tick();
+    expect(t.q('player-error')?.textContent).toContain('could not find the stream (HTTP 404)');
+  });
+
+  it('shows "Reconnecting… (2 of 3)" at once while the controller reconnects', async () => {
+    const t = await mount();
+    await t.playing();
+    t.set({
+      status: 'buffering',
+      recovery: { attempt: 2, maxAttempts: 3, reason: 'network', retryAtMs: undefined },
+    });
+    await tick();
+    expect(t.host.querySelector('.player__spinner')?.classList.contains('is-visible')).toBe(true);
+    expect(t.q('player-adjusting')?.textContent).toBe('Reconnecting… (2 of 3)');
+    t.set({
+      status: 'loading',
+      recovery: undefined,
+      fallback: { from: 'direct', to: 'remux', reason: 'decode' },
+    });
+    await tick();
+    expect(t.q('player-adjusting')?.textContent).toBe('Adjusting playback…');
+  });
+
+  it('points to subtitles left off to avoid burning them in', async () => {
+    const t = await mount();
+    await t.playing();
+    t.set({ skippedSubtitle: { index: 3, forced: true, reason: 'burnIn' } });
+    await tick();
+    expect(t.q('player-notice')?.textContent).toContain('Forced subtitles stay off');
+  });
+
+  it('screensaver: back on when playback stopped or suspended', async () => {
+    const t = await mount();
+    await t.playing();
+    expect(t.screensaver).toHaveBeenLastCalledWith(false);
+    t.set({ status: 'suspended' });
+    await tick();
+    expect(t.screensaver).toHaveBeenLastCalledWith(true);
+    t.set({ status: 'playing' });
+    await tick();
+    t.set({ status: 'stopped' });
+    await tick();
+    expect(t.screensaver).toHaveBeenLastCalledWith(true);
+  });
+
+  it('wires the persisted stop outbox and calls onPlaybackClosed for every played item', async () => {
+    const closed = vi.fn();
+    const t = await mount();
+    playerServices.onPlaybackClosed = closed;
+    expect(t.deps()?.stopOutbox).toBeDefined();
+    await t.playing();
+    t.set({ item: nextEpisode, status: 'loading' });
+    await tick();
+    t.set({ status: 'playing' });
+    await tick();
+    await press('Escape'); // OSD may be hidden already: leaves or hides
+    await press('Escape');
+    await tick();
+    expect(t.top()).toBe('home');
+    await tick();
+    expect(closed.mock.calls).toEqual([
+      ['ep1', undefined],
+      ['ep2', undefined],
+    ]);
+  });
+
+  it('app closed (pagehide): reports the stop right away and tears down', async () => {
+    const t = await mount();
+    await t.playing();
+    window.dispatchEvent(new Event('pagehide'));
+    expect(t.controller.suspend).toHaveBeenCalledTimes(1);
+    expect(t.controller.flushReports).toHaveBeenCalledTimes(1);
+    expect(t.controller.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-sends pending stop reports when the network comes back', async () => {
+    const t = await mount();
+    window.dispatchEvent(new Event('online'));
+    expect(t.controller.flushReports).toHaveBeenCalledTimes(1);
   });
 
   it('suspends in the background and resumes on return', async () => {

@@ -1,8 +1,15 @@
 import type { PlayerSnapshot, Subscribable } from '@cleanfin/core';
 import { batch, createSignal, onCleanup, type Accessor } from 'solid-js';
 
-/** One accessor per snapshot field. */
-export type PlayerState = { readonly [K in keyof PlayerSnapshot]: Accessor<PlayerSnapshot[K]> };
+/** One accessor per snapshot field (optional fields included). */
+export type PlayerState = { readonly [K in keyof PlayerSnapshot]-?: Accessor<PlayerSnapshot[K]> };
+
+/** Optional snapshot fields a controller may leave out of its first snapshot. */
+const OPTIONAL_KEYS: readonly (keyof PlayerSnapshot)[] = [
+  'recovery',
+  'fallback',
+  'skippedSubtitle',
+];
 
 /**
  * Connects the controller's immutable snapshots to Solid, field by field.
@@ -13,6 +20,7 @@ export type PlayerState = { readonly [K in keyof PlayerSnapshot]: Accessor<Playe
 export function createPlayerState(source: Subscribable<PlayerSnapshot>): PlayerState {
   const initial = source.get();
   const keys = Object.keys(initial) as (keyof PlayerSnapshot)[];
+  for (const key of OPTIONAL_KEYS) if (!keys.includes(key)) keys.push(key);
   const accessors = {} as Record<keyof PlayerSnapshot, Accessor<unknown>>;
   const setters = {} as Record<keyof PlayerSnapshot, (value: unknown) => void>;
   for (const key of keys) {

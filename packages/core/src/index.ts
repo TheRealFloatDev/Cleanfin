@@ -275,6 +275,14 @@ export {
 } from './player/controller';
 export { createPlayerApi, type PlayerApi } from './player/api';
 export {
+  createStopReportOutbox,
+  isRetryableReportError,
+  type PendingStop,
+  type StopReportOutbox,
+  type StopReportOutboxOptions,
+  type StopReportState,
+} from './player/stop-outbox';
+export {
   systemClock,
   type AudioTrackHint,
   type BackendAudioTrack,
@@ -293,6 +301,7 @@ export {
 } from './player/scrubber';
 export type {
   FailureReason,
+  FallbackState,
   RecoveryState,
   SkippedSubtitleNotice,
   FallbackStage,

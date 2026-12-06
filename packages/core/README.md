@@ -317,7 +317,8 @@ selectTrickplayResolution(resolutions, targetWidth)   // smallest ≥ target, el
 trickplayFrame(info, positionSeconds): TrickplayFrame
 //   { url, tileIndex, thumbnailIndex, x, y, w, h, spriteWidth, spriteHeight }
 //   Show as a w×h box with background-image url, background-position -x -y,
-//   background-size spriteWidth×spriteHeight (the last sprite may have fewer rows).
+//   background-size spriteWidth×spriteHeight (every sprite, the last one too, is padded
+//   by Jellyfin to the full tileWidth×tileHeight grid).
 trickplayPreloadUrls(info, positionSeconds, radius? = 1): string[]  // current sprite first, then neighbours
 trickplayTileUrl(info, index); trickplayThumbnailIndex(info, positionSeconds)  // clamped
 ```
@@ -482,7 +483,9 @@ change, including every position update). Commands – all safe in every state
 | `scrubStep(±1)`, `scrubRelease()`, `scrubCommit()`, `scrubCancel()`                                                    | Remote scrubbing (below). `scrubCommit`/`scrubCancel` return whether a scrub was active (to consume OK/Back).                                                                                                |
 | `selectAudioTrack(index)`, `selectSubtitleTrack(index \| -1)`                                                          | Stream indexes as in `MediaStream.index`.                                                                                                                                                                    |
 | `skipSegment()`, `dismissSkip()`                                                                                       | Skip button. Skipping an outro that runs to the end with a next episode starts it.                                                                                                                           |
-| `playNext()`, `dismissNextUp()`, `confirmStillWatching()`                                                              | Next-up card / "still watching?".                                                                                                                                                                            |
+| `playNext()`, `dismissNextUp()`, `confirmStillWatching()`                                                              | Next-up card / "still watching?". After `dismissNextUp()` the card does not come back at the end and skipping the outro only seeks.                                                                          |
+| `holdNextUp(held)`                                                                                                     | The UI covers the card (panel open): the countdown is held and `ended` does not autoplay; releasing restarts the countdown in full.                                                                          |
+| `flushReports(): Promise<void>`                                                                                        | Sends pending stop reports now (keepalive), bypassing the report queue. For `pagehide` / app close after `suspend()`, or when the network is back. Never rejects.                                            |
 | `notifyUserActivity()`                                                                                                 | Counts as input for "still watching?" (all commands above do too).                                                                                                                                           |
 | `retry()`                                                                                                              | In `error`: restarts at the last position from the first fallback stage; if the item details never arrived (`getItem` failed), repeats the original `start()`.                                               |
 | `suspend()`, `resume()`                                                                                                | App hidden / visible (platform visibility signal). `suspend()` works in every active state, also while the item details are still loading; no-op in `idle`/`error`/`ended`/`suspended`/`stopped`.            |
@@ -535,6 +538,10 @@ Optional fields (additive; may be absent on hand-made snapshots):
 'decode' | 'notSupported' | 'unknown'`. `retryAtMs` (clock ms) while
   waiting for the backoff. Cleared once playback progresses again, on
   escalation or a final error.
+- `fallback?: FallbackState` – `{ from, to, reason }` while the next stage
+  loads after the current one failed for good ("Adjusting playback…").
+  Distinct from `recovery` (same stage reloaded). Cleared once playback
+  progresses, on a final error and at the end.
 - `skippedSubtitle?: SkippedSubtitleNotice` – `{ index, forced, reason:
 'burnIn' }`: the preferences would have switched on this subtitle, but it
   would be burned in (video transcode) and has no text equivalent. The UI can
@@ -600,7 +607,12 @@ with `code: 'startTimeout'`, so the existing `code` values stay the same).
   steps 10 s, 30 s after 1.5 s of holding, 60 s after 4 s, 120 s after 8 s
   (key repeats within 600 ms form one hold; a direction change or pause
   restarts it). `scrubRelease()` seeks after 800 ms unless another step comes;
-  `scrubCommit()` (OK) seeks now; `scrubCancel()` (Back) drops it.
+  `scrubCommit()` (OK) seeks now; `scrubCancel()` (Back) drops it. Forward
+  steps stop at `duration − ScrubPolicy.endMarginSeconds` (default 5 s), so a
+  scrub never ends the item by accident.
+- **Waiting during a seek / start**: a `waiting` while `seeking` / `loading`
+  is remembered; if `seeked` arrives without data the status becomes
+  `buffering` and the stall watchdog runs (also for `seeking` itself).
 - **Audio change**: in the backend (`setAudioTrack(position, hint)`) when the
   plan is direct play, `capabilities.canSwitchAudioTracks`, the target codec
   is in `capabilities.audio`/`audioPassthrough` (otherwise silence/no
@@ -656,7 +668,18 @@ error (`failed: true`) – only if `start` was reported. The stop names the
 last _reported_ play session. `stopTranscoding(playSessionId)` is sent for
 every server-encoded stream (remux/transcode, not static files) that was
 handed to the backend, when it is replaced or the item ends. Reports are
-serialised in order on a queue; failures are logged, never thrown. Every
+serialised in order on a queue; failures are logged, never thrown.
+
+**Stop reports survive the app**: every `stopped` goes through a
+`StopReportOutbox` (`deps.stopOutbox`, default: in memory;
+`createStopReportOutbox({ send, storage?, key?, maxEntries? = 20, maxAgeMs? =
+3 d, maxAttempts? = 8 })` persists it in a `KeyValueStorage`). It is sent as a
+`keepalive` fetch (`reportPlaybackStopped(session, state, { keepalive: true })`,
+also the default `PlayerApi.reportStopped`), so it survives `pagehide`.
+Entries that fail with a retryable error (network, 408/429/5xx –
+`isRetryableReportError`) stay and are re-sent after the next successful
+report, by `flushReports()`, or by the next controller using the same storage.
+Every
 asynchronous answer (item, PlaybackInfo, segments, next episode, subtitles) is
 checked against the current item/stream session and dropped when stale;
 in-flight requests are aborted via `AbortSignal` on stop/switch.
@@ -764,8 +787,15 @@ What an adapter should do to get the full benefit:
    `destroy`, the existing events and `VideoSource` are as before.
 
 UI-side additions in the snapshot (all optional): `recovery` (reconnect
-indicator), `skippedSubtitle` (hint that a forced/burn-in subtitle exists),
-`error.reason`, `attempts[].error.reason`/`httpStatus`.
+indicator), `fallback` (next stage loading), `skippedSubtitle` (hint that a
+forced/burn-in subtitle exists), `error.reason`,
+`attempts[].error.reason`/`httpStatus`. `nextUp` keeps its object identity
+while nothing in it changes (no re-render per position update).
+
+The adapter should **not** run its own stall timer: the controller's
+watchdogs (load / start / stall, restarted by `progress`) are the only ones.
+A decode error is recovered at most once by the adapter (hls.js
+`recoverMediaError`, shared budget) before it is reported.
 
 ### Errors
 

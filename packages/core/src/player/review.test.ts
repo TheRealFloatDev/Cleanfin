@@ -128,15 +128,30 @@ describe('reporting', () => {
     await t.startPlaying();
     t.controller.seek(1198);
     t.backend.emit({ type: 'seeked', positionSeconds: 1198 });
-    t.playTo(1198, 1201);
+    t.playTo(1198, 1202);
     await flush();
-    t.controller.dismissNextUp(); // the card covered the skip button
-    t.playTo(1202, 1202);
-    expect(t.controller.get().skipOffer?.segment.type).toBe('Outro');
+    // The card covers the skip button in the snapshot; the command still works.
     t.controller.skipSegment();
     await flush();
     expect(t.fake.reports.find((r) => r.kind === 'stopped')?.positionSeconds).toBe(1400);
     expect(t.fake.calls).toContain('getItem ep2');
+  });
+
+  it('after cancelling the card, skipping the outro only seeks (no next episode)', async () => {
+    const t = setup({ segments: { ep1: [outro(1200, 1300)] }, next: { ep1: 'ep2' } });
+    await t.startPlaying();
+    t.controller.seek(1198);
+    t.backend.emit({ type: 'seeked', positionSeconds: 1198 });
+    t.playTo(1198, 1201);
+    await flush();
+    t.controller.dismissNextUp();
+    t.playTo(1202, 1202);
+    expect(t.controller.get().skipOffer?.segment.type).toBe('Outro');
+    t.controller.skipSegment();
+    await flush();
+    expect(t.controller.get().status).toBe('seeking');
+    expect(t.controller.get().seekTargetSeconds).toBe(1300);
+    expect(t.fake.calls).not.toContain('getItem ep2');
   });
 
   it('next-up countdown autoplay reports the item as watched to the end', async () => {

@@ -64,4 +64,39 @@ describe('createPlayerApi', () => {
     expect(mock.last('/Sessions/Playing')?.body).toMatchObject({ ItemId: 'i', PositionTicks: 1e7 });
     expect(mock.last('/Videos/ActiveEncodings')?.url.searchParams.get('playSessionId')).toBe('ps1');
   });
+
+  it('sends the stop report as a keepalive request with the session authorization', async () => {
+    const calls: { url: string; init: RequestInit | undefined }[] = [];
+    const session = createUserSession(PROFILE, { device: TEST_DEVICE, client: TEST_CLIENT });
+    const api = createPlayerApi(session, {
+      fetch: (url, init) => {
+        calls.push({ url, init });
+        return Promise.resolve(new Response(null, { status: 204 }));
+      },
+    });
+    await api.reportStopped({ itemId: 'i', method: 'directPlay', positionSeconds: 2 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('http://jf/Sessions/Playing/Stopped');
+    expect(calls[0]?.init?.keepalive).toBe(true);
+    expect(calls[0]?.init?.method).toBe('POST');
+    const headers = calls[0]?.init?.headers as Record<string, string>;
+    expect(headers.Authorization).toContain('Token="tok"');
+    expect(JSON.parse(calls[0]?.init?.body as string)).toMatchObject({
+      ItemId: 'i',
+      PositionTicks: 2e7,
+      Failed: false,
+    });
+    const offline = createPlayerApi(session, {
+      fetch: () => Promise.reject(new TypeError('offline')),
+    });
+    await expect(
+      offline.reportStopped({ itemId: 'i', method: 'directPlay', positionSeconds: 2 }),
+    ).rejects.toBeInstanceOf(NetworkError);
+    const busy = createPlayerApi(session, {
+      fetch: () => Promise.resolve(new Response('', { status: 503 })),
+    });
+    await expect(
+      busy.reportStopped({ itemId: 'i', method: 'directPlay', positionSeconds: 2 }),
+    ).rejects.toBeInstanceOf(HttpError);
+  });
 });

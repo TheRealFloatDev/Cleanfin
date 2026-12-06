@@ -41,11 +41,25 @@ export function languageName(code: string, i18n: T): string {
   return i18n.has(key) ? i18n.t(key as MessageKey as 'player.languages.deu') : code.toUpperCase();
 }
 
-/** Menu label of an audio/subtitle track in the UI language. */
-export function trackLabel(track: TrackOption, i18n: T): string {
-  return formatTrackLabel(track, {
+/** ISO 639-2 "undetermined" / "no linguistic content" / missing. */
+function isUnknownLanguage(code: string | undefined): boolean {
+  const lower = code?.toLowerCase() ?? '';
+  return lower === '' || lower === 'und' || lower === 'zxx';
+}
+
+/**
+ * Menu label of an audio/subtitle track in the UI language. A track without
+ * a known language shows its title, else "Track N" (`position`: 1-based
+ * number in the menu) instead of a row of identical "Unknown" entries.
+ */
+export function trackLabel(track: TrackOption, i18n: T, position?: number): string {
+  const unknown = isUnknownLanguage(track.language);
+  return formatTrackLabel(unknown ? { ...track, language: undefined } : track, {
     languageName: (code) => languageName(code, i18n),
-    unknownLanguage: i18n.t('player.unknownLanguage'),
+    unknownLanguage:
+      unknown && position !== undefined
+        ? i18n.t('player.trackNumber', { number: position })
+        : i18n.t('player.unknownLanguage'),
     forced: i18n.t('player.forced'),
     sdh: i18n.t('player.sdh'),
     transcode: i18n.t('player.transcode'),

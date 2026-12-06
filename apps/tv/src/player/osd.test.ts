@@ -48,7 +48,7 @@ describe('OSD auto-hide', () => {
     setPinned(true);
     vi.advanceTimersByTime(10_000);
     expect(osd.visible()).toBe(true);
-    osd.hide(); // Back is ignored while pinned
+    expect(osd.hide()).toBe(false); // Back cannot hide it while pinned (→ the player leaves)
     expect(osd.visible()).toBe(true);
     setPinned(false);
     vi.advanceTimersByTime(2900);
@@ -69,7 +69,7 @@ describe('OSD auto-hide', () => {
   it('hide() hides at once and leaves no timer behind', () => {
     const { osd, dispose } = setup();
     osd.show();
-    osd.hide();
+    expect(osd.hide()).toBe(true);
     expect(osd.visible()).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
     dispose();

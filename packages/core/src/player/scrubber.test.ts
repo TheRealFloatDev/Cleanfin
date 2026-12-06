@@ -33,14 +33,38 @@ describe('scrubStep', () => {
     expect(later.originSeconds).toBe(0);
   });
 
-  it('clamps to the duration and to 0, honours a custom policy', () => {
+  it('clamps to the duration minus the end margin and to 0, honours a custom policy', () => {
     const end = scrubStep(undefined, {
+      direction: 1,
+      now: 0,
+      currentSeconds: 90,
+      durationSeconds: 100,
+    });
+    // Never onto the end (would mark the item played / start the next episode).
+    expect(end.positionSeconds).toBe(95);
+    // Already past the limit: forward does not move (and never backwards).
+    const past = scrubStep(undefined, {
+      direction: 1,
+      now: 0,
+      currentSeconds: 98,
+      durationSeconds: 100,
+    });
+    expect(past.positionSeconds).toBe(98);
+    const back = scrubStep(past, {
+      direction: -1,
+      now: 1000,
+      currentSeconds: 98,
+      durationSeconds: 100,
+    });
+    expect(back.positionSeconds).toBe(88);
+    const noMargin = scrubStep(undefined, {
       direction: 1,
       now: 0,
       currentSeconds: 95,
       durationSeconds: 100,
+      policy: { endMarginSeconds: 0 },
     });
-    expect(end.positionSeconds).toBe(100);
+    expect(noMargin.positionSeconds).toBe(100);
     const start = scrubStep(undefined, { direction: -1, now: 0, currentSeconds: 4 });
     expect(start.positionSeconds).toBe(0);
     const custom = scrubStep(undefined, {

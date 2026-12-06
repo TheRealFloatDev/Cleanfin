@@ -83,9 +83,10 @@ export function TrickplayPreview(props: TrickplayPreviewProps): JSX.Element {
                 class="trick__image"
                 style={{
                   'background-image': `url("${frame().url}")`,
-                  // Height `auto`: Jellyfin pads the last sprite to the full grid,
-                  // so core's `spriteHeight` (used rows only) would squash it.
-                  'background-size': `${String(frame().spriteWidth * scale())}px auto`,
+                  // `spriteHeight` is the full grid (Jellyfin pads the last sprite).
+                  'background-size': `${String(frame().spriteWidth * scale())}px ${String(
+                    frame().spriteHeight * scale(),
+                  )}px`,
                   'background-position': `${String(-frame().x * scale())}px ${String(
                     -frame().y * scale(),
                   )}px`,

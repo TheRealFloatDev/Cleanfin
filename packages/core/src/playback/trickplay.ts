@@ -31,7 +31,7 @@ export interface TrickplayFrame {
   /** Size of the thumbnail, in px. */
   readonly w: number;
   readonly h: number;
-  /** Full sprite size in px (for CSS `background-size`; the last sprite may be shorter). */
+  /** Full sprite size in px (for CSS `background-size`; Jellyfin pads every sprite to the full grid). */
   readonly spriteWidth: number;
   readonly spriteHeight: number;
 }
@@ -104,11 +104,6 @@ export function trickplayFrame(info: TrickplayInfo, positionSeconds: number): Tr
   const thumbnailIndex = trickplayThumbnailIndex(info, positionSeconds);
   const tileIndex = Math.floor(thumbnailIndex / info.thumbnailsPerTile);
   const local = thumbnailIndex % info.thumbnailsPerTile;
-  const inTile = Math.min(
-    info.thumbnailsPerTile,
-    info.thumbnailCount - tileIndex * info.thumbnailsPerTile,
-  );
-  const rows = Math.ceil(inTile / info.tileWidth);
   return {
     url: trickplayTileUrl(info, tileIndex),
     tileIndex,
@@ -118,7 +113,9 @@ export function trickplayFrame(info: TrickplayInfo, positionSeconds: number): Tr
     w: info.width,
     h: info.height,
     spriteWidth: info.tileWidth * info.width,
-    spriteHeight: rows * info.height,
+    // Jellyfin pads every sprite, the last one included, to the full grid
+    // (e.g. 3200×1800 for 90 of 100 tiles): never fewer rows.
+    spriteHeight: info.tileHeight * info.height,
   };
 }
 

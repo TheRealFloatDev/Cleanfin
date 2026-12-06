@@ -1,5 +1,15 @@
-import type { VideoBackend, VideoBackendEvent, VideoErrorCode, VideoSource } from '@cleanfin/core';
+import {
+  sameLanguage,
+  type AudioTrackHint,
+  type BackendAudioTrack,
+  type VideoBackend,
+  type VideoBackendEvent,
+  type VideoErrorCode,
+  type VideoErrorEvent,
+  type VideoSource,
+} from '@cleanfin/core';
 import type { HlsEngine, HlsEngineFactory } from './hls-engine';
+import { classifyProbedFailure, createUrlProbe, type UrlProbe } from './media-errors';
 
 /** How the current source is played. */
 export type PlaybackEngine = 'file' | 'native-hls' | 'hls.js';
@@ -22,10 +32,15 @@ export interface HtmlVideoBackendOptions {
    * verifies the position after `loadedmetadata`. Default: on for webOS.
    */
   readonly webosMediaOption?: boolean;
-  /** Interval of the stall check while playing (ms). Default 2000. */
-  readonly stallCheckMs?: number;
-  /** No progress for this long while it should play → fatal `network` error. Default 30000. */
-  readonly stallErrorMs?: number;
+  /**
+   * Asks the server why a load failed (HTTP status). Default: `HEAD` with a
+   * 4 s timeout (see `createUrlProbe`).
+   */
+  readonly probe?: UrlProbe;
+  /** At most one `progress` event per this many ms. Default 500. */
+  readonly progressThrottleMs?: number;
+  /** How long to wait for the platform to confirm an audio track switch (ms). Default 2000. */
+  readonly audioSwitchTimeoutMs?: number;
   /** Timers and clock (tests). */
   readonly timers?: {
     setTimeout(callback: () => void, ms: number): unknown;
@@ -47,19 +62,28 @@ const HAVE_FUTURE_DATA = 3;
 
 const HLS_MIME = 'application/vnd.apple.mpegurl';
 
+/** `AudioTrack` (webOS / Safari; Chromium only behind a flag). */
 interface AudioTrackLike {
   enabled: boolean;
+  readonly id?: string;
+  readonly language?: string;
+  readonly label?: string;
 }
 interface AudioTrackListLike {
   readonly length: number;
   readonly [index: number]: AudioTrackLike | undefined;
+  addEventListener?(type: 'change', listener: () => void): void;
+  removeEventListener?(type: 'change', listener: () => void): void;
 }
 
 interface Current {
   readonly gen: number;
   readonly engine: PlaybackEngine;
+  readonly source: VideoSource;
   readonly startSeconds: number;
   hls: HlsEngine | undefined;
+  /** The `<source>` child (webOS mediaOption path) and its error listener. */
+  sourceElement: { el: EventTarget & { remove(): void }; onError: () => void } | undefined;
   /** At `startSeconds` (or no start position needed). */
   positioned: boolean;
   /** The backend's own seek to `startSeconds` is in flight. */
@@ -68,13 +92,15 @@ interface Current {
   loaded: boolean;
   /** A `seek()` from the controller is in flight. */
   userSeek: boolean;
-  /** A synthetic `waiting` was emitted by the stall check. */
-  stalled: boolean;
-  lastTime: number;
-  lastProgressAt: number;
-  mediaRecoveries: number;
   /** `play()` was refused (autoplay policy) before `loaded`: report `paused` after it. */
   autoplayBlocked: boolean;
+  /** A failure is being examined (probe in flight): further errors are ignored. */
+  failing: boolean;
+  /** Silent reloads of the same source after a hiccup the probe could not confirm. */
+  reloads: number;
+  lastProgressAt: number;
+  /** Pending confirmation of an audio track switch. */
+  audioSwitch: { position: number; timer: unknown; onChange: () => void } | undefined;
 }
 
 const MEDIA_ERROR_CODES: Readonly<Record<number, VideoErrorCode>> = {
@@ -126,32 +152,39 @@ const MEDIA_EVENTS = [
   'stalled',
   'seeked',
   'timeupdate',
+  'progress',
   'ended',
   'error',
 ] as const;
 
 /**
  * `VideoBackend` on an HTML5 `<video>` element (see the contract in
- * `@cleanfin/core`, "VideoBackend"). Direct files via `src`, HLS natively
- * (webOS) or with hls.js. Events of a replaced source are never emitted: the
- * per-load state is dropped in `load()`/`unload()` (and the media element
- * load algorithm discards its queued events), asynchronous callbacks check a
- * load counter.
+ * `@cleanfin/core`, "VideoBackend"). Direct files via `src` (webOS: a
+ * `<source>` with the start position), HLS natively (webOS) or with hls.js.
+ *
+ * - Events of a replaced source are never emitted: the per-load state is
+ *   dropped in `load()`/`unload()`, asynchronous callbacks check a load counter.
+ * - No timers of its own while playing: stalls are the controller's job
+ *   (`waiting`/`playing` are forwarded); `progress` is throttled by time
+ *   stamps. Timers only run for a pending audio switch confirmation and the
+ *   error probe.
+ * - Load failures are examined before they are reported: a `HEAD` probe
+ *   tells HTTP errors (status, fatal/transient) from real format problems.
  */
 export function createHtmlVideoBackend(
   video: HTMLVideoElement,
   options: HtmlVideoBackendOptions = {},
 ): HtmlVideoBackend {
   const timers = options.timers ?? defaultTimers;
-  const stallCheckMs = options.stallCheckMs ?? 2000;
-  const stallErrorMs = options.stallErrorMs ?? 30_000;
   const platformId = options.platformId ?? 'browser';
   const useMediaOption = options.webosMediaOption ?? platformId === 'webos';
+  const probe = options.probe ?? createUrlProbe();
+  const progressThrottle = options.progressThrottleMs ?? 500;
+  const audioSwitchTimeout = options.audioSwitchTimeoutMs ?? 2000;
   const listeners = new Set<(event: VideoBackendEvent) => void>();
   let current: Current | undefined;
   let gen = 0;
   let destroyed = false;
-  let stallTimer: unknown;
 
   const emit = (event: VideoBackendEvent): void => {
     for (const listener of [...listeners]) listener(event);
@@ -164,55 +197,14 @@ export function createHtmlVideoBackend(
     });
   };
 
-  // ---------------------------------------------------------------- stall check
-
-  const stopStallCheck = (): void => {
-    if (stallTimer !== undefined) timers.clearTimeout(stallTimer);
-    stallTimer = undefined;
-  };
-
-  const checkStall = (): void => {
-    stallTimer = undefined;
-    const cur = current;
-    if (!cur?.loaded || video.paused || video.ended) return;
-    const now = timers.now();
-    const time = video.currentTime;
-    if (video.seeking) {
-      cur.lastProgressAt = now;
-    } else if (time !== cur.lastTime) {
-      cur.lastTime = time;
-      cur.lastProgressAt = now;
-      if (cur.stalled) {
-        cur.stalled = false;
-        emit({ type: 'playing' });
-      }
-    } else {
-      const idle = now - cur.lastProgressAt;
-      if (idle >= stallErrorMs) {
-        fail(cur, 'network', `No playback progress for ${String(Math.round(idle / 1000))} s`);
-        return;
-      }
-      if (idle >= stallCheckMs && !cur.stalled) {
-        cur.stalled = true;
-        emit({ type: 'waiting' });
-      }
-    }
-    stallTimer = timers.setTimeout(checkStall, stallCheckMs);
-  };
-
-  const startStallCheck = (cur: Current): void => {
-    cur.lastTime = video.currentTime;
-    cur.lastProgressAt = timers.now();
-    cur.stalled = false;
-    if (stallTimer === undefined) stallTimer = timers.setTimeout(checkStall, stallCheckMs);
-  };
+  const audioTrackList = (): AudioTrackListLike | undefined =>
+    (video as unknown as { audioTracks?: AudioTrackListLike }).audioTracks;
 
   // ---------------------------------------------------------------- helpers
 
-  const fail = (cur: Current, code: VideoErrorCode, detail: string): void => {
+  const fail = (cur: Current, event: VideoErrorEvent): void => {
     if (current !== cur) return;
-    stopStallCheck();
-    emit({ type: 'error', code, detail });
+    emit(event);
   };
 
   const tryLoaded = (cur: Current): void => {
@@ -220,6 +212,20 @@ export function createHtmlVideoBackend(
     cur.loaded = true;
     emit({ type: 'loaded', durationSeconds: video.duration });
     if (cur.autoplayBlocked && video.paused) emit({ type: 'paused' });
+  };
+
+  /** Data is arriving: at most one `progress` per `progressThrottle` ms. */
+  const progressed = (cur: Current, loadedBytes?: number): void => {
+    if (current !== cur) return;
+    const now = timers.now();
+    if (now - cur.lastProgressAt < progressThrottle) return;
+    cur.lastProgressAt = now;
+    const position = video.currentTime;
+    emit({
+      type: 'progress',
+      bufferedSeconds: bufferedEnd(video.buffered, position),
+      ...(loadedBytes !== undefined ? { loadedBytes } : {}),
+    });
   };
 
   const chooseHlsEngine = (): PlaybackEngine | undefined => {
@@ -240,13 +246,25 @@ export function createHtmlVideoBackend(
     for (const source of sources) source.remove();
   };
 
+  const endAudioSwitch = (cur: Current): void => {
+    const pending = cur.audioSwitch;
+    if (!pending) return;
+    cur.audioSwitch = undefined;
+    timers.clearTimeout(pending.timer);
+    audioTrackList()?.removeEventListener?.('change', pending.onChange);
+  };
+
   /** Stops the current source and releases decoder and network. */
   const detach = (): void => {
-    stopStallCheck();
     const cur = current;
     current = undefined;
     if (!cur) return;
+    endAudioSwitch(cur);
     cur.hls?.destroy();
+    if (cur.sourceElement) {
+      cur.sourceElement.el.removeEventListener('error', cur.sourceElement.onError);
+      cur.sourceElement = undefined;
+    }
     try {
       video.pause();
     } catch {
@@ -261,6 +279,74 @@ export function createHtmlVideoBackend(
     } catch {
       // jsdom / exotic platforms.
     }
+  };
+
+  /** Points the element at the source (src, or webOS `<source>` with the start position). */
+  const attachFile = (cur: Current): void => {
+    const { url, mimeType } = cur.source;
+    if (
+      cur.engine === 'file' &&
+      useMediaOption &&
+      cur.startSeconds > 0 &&
+      mimeType !== undefined &&
+      video.canPlayType(mimeType) !== ''
+    ) {
+      const element = video.ownerDocument.createElement('source');
+      element.setAttribute('src', url);
+      element.setAttribute('type', webosMediaOptionType(mimeType, cur.startSeconds));
+      // A failing <source> fires `error` on itself, not on the video (and
+      // `video.error` stays null): without this the load would hang silently.
+      const onError = (): void => {
+        examineFailure(cur, 'notSupported', 'Source failed to load');
+      };
+      element.addEventListener('error', onError);
+      cur.sourceElement = { el: element, onError };
+      video.appendChild(element);
+      video.load();
+      return;
+    }
+    video.src = url;
+  };
+
+  /** Restarts loading the same source in place (after a hiccup); events continue for `cur`. */
+  const reloadInPlace = (cur: Current): void => {
+    if (cur.sourceElement) {
+      cur.sourceElement.el.removeEventListener('error', cur.sourceElement.onError);
+      cur.sourceElement = undefined;
+    }
+    video.removeAttribute('src');
+    removeSources();
+    cur.positioned = cur.startSeconds <= 0;
+    cur.initialSeek = false;
+    attachFile(cur);
+  };
+
+  /**
+   * A load of a file / native HLS failed: ask the server why (HTTP status)
+   * before reporting, so a 503 is retried and a 401 is not mistaken for an
+   * unsupported format.
+   */
+  const examineFailure = (cur: Current, code: VideoErrorCode, detail: string): void => {
+    if (cur.failing || current !== cur) return;
+    cur.failing = true;
+    void probe(cur.source.url).then(
+      (result) => {
+        if (current !== cur || destroyed) return;
+        cur.failing = false;
+        const { event, retryable } = classifyProbedFailure(code, detail, result);
+        if (retryable && cur.engine === 'file' && !cur.loaded && cur.reloads < 1) {
+          cur.reloads++;
+          reloadInPlace(cur);
+          return;
+        }
+        fail(cur, event);
+      },
+      () => {
+        if (current !== cur || destroyed) return;
+        cur.failing = false;
+        fail(cur, { type: 'error', code, detail });
+      },
+    );
   };
 
   // ---------------------------------------------------------------- DOM events
@@ -284,15 +370,11 @@ export function createHtmlVideoBackend(
       if (current) tryLoaded(current);
     },
     playing: () => {
-      const cur = current;
-      if (!cur?.loaded) return;
+      if (!current?.loaded) return;
       emit({ type: 'playing' });
-      startStallCheck(cur);
     },
     pause: () => {
-      const cur = current;
-      if (!cur?.loaded || video.ended) return;
-      stopStallCheck();
+      if (!current?.loaded || video.ended) return;
       emit({ type: 'paused' });
     },
     waiting: () => {
@@ -315,7 +397,6 @@ export function createHtmlVideoBackend(
       }
       if (!cur.userSeek) return;
       cur.userSeek = false;
-      cur.lastProgressAt = timers.now();
       emit({ type: 'seeked', positionSeconds: video.currentTime });
     },
     timeupdate: () => {
@@ -328,9 +409,12 @@ export function createHtmlVideoBackend(
         bufferedSeconds: bufferedEnd(video.buffered, position),
       });
     },
+    progress: () => {
+      // hls.js reports fragments itself (FRAG_LOADED).
+      if (current && current.engine !== 'hls.js') progressed(current);
+    },
     ended: () => {
       if (!current?.loaded) return;
-      stopStallCheck();
       emit({ type: 'ended' });
     },
     error: () => {
@@ -338,18 +422,48 @@ export function createHtmlVideoBackend(
       const error = video.error;
       if (!cur || !error) return;
       const code = classifyMediaError(error);
-      // hls.js can rebuild its MediaSource after a decode error (jellyfin-web does the same).
-      if (code === 'decode' && cur.hls?.recoverMediaError && cur.mediaRecoveries < 2) {
-        cur.mediaRecoveries++;
-        cur.hls.recoverMediaError();
+      // hls.js owns decode recovery (one budget with its own media errors).
+      if (code === 'decode' && cur.hls?.recoverMediaError?.() === true) return;
+      const detail = `MediaError ${String(error.code)}${error.message ? `: ${error.message}` : ''}`;
+      if ((code === 'network' || code === 'notSupported') && cur.engine !== 'hls.js') {
+        examineFailure(cur, code, detail);
         return;
       }
-      const message = error.message ? `: ${error.message}` : '';
-      fail(cur, code, `MediaError ${String(error.code)}${message}`);
+      fail(cur, { type: 'error', code, detail });
     },
   };
 
   for (const name of MEDIA_EVENTS) video.addEventListener(name, handlers[name]);
+
+  // ---------------------------------------------------------------- audio
+
+  const readAudioTracks = (): BackendAudioTrack[] => {
+    const list = audioTrackList();
+    if (!list) return [];
+    const tracks: BackendAudioTrack[] = [];
+    // `AudioTrackList` is array-like only (no iterator on Chromium 79).
+    // eslint-disable-next-line @typescript-eslint/prefer-for-of
+    for (let i = 0; i < list.length; i++) {
+      const track = list[i];
+      if (!track) continue;
+      tracks.push({
+        id: track.id ?? '',
+        // Empty strings mean "none" on the platform.
+        language: track.language === '' ? undefined : track.language,
+        label: track.label === '' ? undefined : track.label,
+        enabled: track.enabled,
+      });
+    }
+    return tracks;
+  };
+
+  /** Whether exactly `position` is enabled. */
+  const switchedTo = (list: AudioTrackListLike, position: number): boolean => {
+    for (let i = 0; i < list.length; i++) {
+      if ((list[i]?.enabled === true) !== (i === position)) return false;
+    }
+    return true;
+  };
 
   // ---------------------------------------------------------------- commands
 
@@ -366,17 +480,19 @@ export function createHtmlVideoBackend(
       const cur: Current = {
         gen: loadGen,
         engine: engine ?? 'native-hls',
+        source,
         startSeconds,
         hls: undefined,
+        sourceElement: undefined,
         positioned: startSeconds <= 0,
         initialSeek: false,
         loaded: false,
         userSeek: false,
-        stalled: false,
-        lastTime: 0,
-        lastProgressAt: 0,
-        mediaRecoveries: 0,
         autoplayBlocked: false,
+        failing: false,
+        reloads: 0,
+        lastProgressAt: -Infinity,
+        audioSwitch: undefined,
       };
       current = cur;
       video.autoplay = false;
@@ -386,36 +502,25 @@ export function createHtmlVideoBackend(
           type: 'error',
           code: 'notSupported',
           detail: 'HLS is not supported (no native HLS, no Media Source Extensions)',
+          fatal: true,
         });
         return;
       }
       if (engine === 'hls.js' && options.hlsFactory) {
         cur.hls = options.hlsFactory.attach(video, source.url, startSeconds, {
-          onFatal: (code, detail) => {
+          onFatal: (error) => {
             if (current !== cur) return;
             void Promise.resolve().then(() => {
-              fail(cur, code, detail);
+              fail(cur, { type: 'error', ...error });
             });
+          },
+          onProgress: (loadedBytes) => {
+            progressed(cur, loadedBytes);
           },
         });
         return;
       }
-      const mime = source.mimeType;
-      if (
-        engine === 'file' &&
-        useMediaOption &&
-        startSeconds > 0 &&
-        mime !== undefined &&
-        video.canPlayType(mime) !== ''
-      ) {
-        const element = video.ownerDocument.createElement('source');
-        element.setAttribute('src', source.url);
-        element.setAttribute('type', webosMediaOptionType(mime, startSeconds));
-        video.appendChild(element);
-        video.load();
-        return;
-      }
-      video.src = source.url;
+      attachFile(cur);
     },
 
     unload() {
@@ -460,15 +565,57 @@ export function createHtmlVideoBackend(
       video.playbackRate = rate;
     },
 
-    setAudioTrack(position: number) {
+    getAudioTracks() {
+      return current ? readAudioTracks() : [];
+    },
+
+    setAudioTrack(position: number, hint?: AudioTrackHint) {
       const cur = current;
       if (cur?.engine !== 'file') return false;
-      const tracks = (video as unknown as { audioTracks?: AudioTrackListLike }).audioTracks;
-      if (!tracks || position < 0 || position >= tracks.length) return false;
-      for (let i = 0; i < tracks.length; i++) {
-        const track = tracks[i];
+      const list = audioTrackList();
+      if (!list || position < 0 || position >= list.length) return false;
+      const target = list[position];
+      if (!target) return false;
+      // Double-check the controller's mapping: a different track at that position
+      // means the platform's list differs from the server's – let the server pick.
+      if (hint?.id && target.id && target.id !== hint.id) return false;
+      if (hint?.language && target.language && !sameLanguage(target.language, hint.language)) {
+        return false;
+      }
+      endAudioSwitch(cur);
+      for (let i = 0; i < list.length; i++) {
+        const track = list[i];
         if (track) track.enabled = i === position;
       }
+      if (switchedTo(list, position)) {
+        emitLater(cur.gen, { type: 'audioTrackChanged', position });
+        return true;
+      }
+      // Applied asynchronously on some platforms: wait for `change`, then verify.
+      const settle = (): void => {
+        if (current !== cur || cur.audioSwitch === undefined) return;
+        endAudioSwitch(cur);
+        const now = audioTrackList();
+        emit(
+          now && switchedTo(now, position)
+            ? { type: 'audioTrackChanged', position }
+            : {
+                type: 'audioTrackFailed',
+                position,
+                detail: 'The platform did not switch the track',
+              },
+        );
+      };
+      const onChange = (): void => {
+        const now = audioTrackList();
+        if (now && switchedTo(now, position)) settle();
+      };
+      cur.audioSwitch = {
+        position,
+        onChange,
+        timer: timers.setTimeout(settle, audioSwitchTimeout),
+      };
+      list.addEventListener?.('change', onChange);
       return true;
     },
 

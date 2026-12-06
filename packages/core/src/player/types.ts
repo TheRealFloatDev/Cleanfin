@@ -13,6 +13,7 @@ import type { Subscribable } from '../util/subscribable';
 import type { PlayerApi } from './api';
 import type { PlayerClock, VideoBackend, VideoErrorCode } from './backend';
 import type { ScrubPolicy, ScrubState } from './scrubber';
+import type { StopReportOutbox } from './stop-outbox';
 
 /**
  * - `idle`: nothing loaded yet.
@@ -85,6 +86,17 @@ export interface RecoveryState {
   readonly reason: FailureReason;
   /** Clock time (`PlayerClock.now()`, ms) of the reload while waiting for the backoff; `undefined` once loading. */
   readonly retryAtMs: number | undefined;
+}
+
+/**
+ * A fallback in progress ("Wiedergabe wird angepasst"): the stream at `from`
+ * failed for good and the next stage `to` is loading (`status: 'loading'`).
+ * Distinct from {@link RecoveryState} (same stage reloaded).
+ */
+export interface FallbackState {
+  readonly from: FallbackStage;
+  readonly to: FallbackStage;
+  readonly reason: FailureReason;
 }
 
 /**
@@ -191,6 +203,11 @@ export interface PlayerSnapshot {
    * progresses again or when it escalates / gives up.
    */
   readonly recovery?: RecoveryState | undefined;
+  /**
+   * Additive (optional): set while the next fallback stage loads after a
+   * failed one; cleared once playback progresses, on a final error or a new item.
+   */
+  readonly fallback?: FallbackState | undefined;
   /** Additive (optional): a subtitle left off because it would need burn-in (see {@link SkippedSubtitleNotice}). */
   readonly skippedSubtitle?: SkippedSubtitleNotice | undefined;
 }
@@ -267,6 +284,13 @@ export interface PlayerControllerDeps {
   readonly api?: Partial<PlayerApi> | undefined;
   /** `fetch` for subtitle files (default global). */
   readonly fetch?: FetchFn | undefined;
+  /**
+   * Where stop reports are recorded before they are sent (see
+   * {@link StopReportOutbox}); share one per profile, with storage, so stops
+   * lost to a closed app or a dead connection are sent later. Default: one
+   * in memory per controller.
+   */
+  readonly stopOutbox?: StopReportOutbox | undefined;
   /** Diagnostics (failed reports, fallbacks). Default: `console.warn`. */
   readonly log?: ((message: string, detail?: unknown) => void) | undefined;
 }
@@ -317,8 +341,24 @@ export interface PlayerController extends Subscribable<PlayerSnapshot> {
   dismissSkip(): void;
   /** Starts the next episode now. */
   playNext(): void;
-  /** Hides the next-up card and cancels autoplay for this item. */
+  /**
+   * Hides the next-up card and cancels autoplay for this item: the card does
+   * not come back at the end (`ended` then has `nextUp.visible: false`), and
+   * skipping the outro only seeks.
+   */
   dismissNextUp(): void;
+  /**
+   * The UI covers the next-up card (e.g. a panel is open): while held the
+   * countdown does not run and `ended` does not start the next episode (the
+   * card stays visible for a choice). Releasing restarts the countdown in
+   * full. Holding counts as user activity.
+   */
+  holdNextUp(held: boolean): void;
+  /**
+   * Sends pending stop reports right away (keepalive requests, bypassing the
+   * report queue). Call on `pagehide` / app close after `suspend()`. Never rejects.
+   */
+  flushReports(): Promise<void>;
   /** Answers "still watching?" with yes: continues with the next episode. */
   confirmStillWatching(): void;
   /** Counts as user input for "still watching?" (OSD opened, other keys). */

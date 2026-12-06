@@ -1,3 +1,11 @@
+/** A child element (`<source>`) appended to the fake video; `target` receives its events. */
+export interface FakeChild {
+  tag: string;
+  attrs: Record<string, string>;
+  removed: boolean;
+  target: EventTarget;
+}
+
 /**
  * A scriptable stand-in for `HTMLVideoElement` (tests only): the test sets
  * the media state and fires the element events itself.
@@ -21,12 +29,17 @@ export class FakeVideo extends EventTarget {
     start: () => 0,
     end: () => 0,
   };
-  audioTracks: { enabled: boolean }[] | undefined;
+  audioTracks:
+    | (({ enabled: boolean; id?: string; language?: string; label?: string } | undefined)[] & {
+        addEventListener?(type: 'change', listener: () => void): void;
+        removeEventListener?(type: 'change', listener: () => void): void;
+      })
+    | undefined;
   /** MIME types `canPlayType` answers with `maybe`. */
   playable = new Set<string>(['video/mp4']);
   /** What `play()` does; default: resolves. */
   playResult: () => Promise<void> | undefined = () => Promise.resolve();
-  readonly children: { tag: string; attrs: Record<string, string>; removed: boolean }[] = [];
+  readonly children: FakeChild[] = [];
   readonly calls: string[] = [];
   readonly listenerCount = new Map<string, number>();
   private time = 0;
@@ -49,8 +62,9 @@ export class FakeVideo extends EventTarget {
   readonly ownerDocument = {
     createElement: (tag: string) => {
       const attrs: Record<string, string> = {};
-      const entry = { tag, attrs, removed: false };
-      return {
+      const target = new EventTarget();
+      const entry: FakeChild = { tag, attrs, removed: false, target };
+      return Object.assign(target, {
         setAttribute: (name: string, value: string) => {
           attrs[name] = value;
         },
@@ -58,13 +72,11 @@ export class FakeVideo extends EventTarget {
           entry.removed = true;
         },
         entry,
-      };
+      });
     },
   };
 
-  appendChild(child: {
-    entry: { tag: string; attrs: Record<string, string>; removed: boolean };
-  }): void {
+  appendChild(child: { entry: FakeChild }): void {
     this.children.push(child.entry);
   }
 

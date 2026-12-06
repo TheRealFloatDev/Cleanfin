@@ -42,9 +42,11 @@ import {
   type VideoSource,
 } from './backend';
 import { scrubStep } from './scrubber';
+import { createStopReportOutbox } from './stop-outbox';
 import type {
   FailureReason,
   FallbackStage,
+  NextUpOffer,
   PlayerController,
   PlayerControllerDeps,
   PlayerError,
@@ -194,6 +196,11 @@ interface StreamState {
   reportOnPlay: boolean;
   /** The backend reported `playing` for this stream (possibly while a seek was in flight). */
   playingSeen: boolean;
+  /**
+   * The backend reported `waiting` while loading/starting/seeking and has not
+   * played since: a settled seek continues as `buffering`, not `playing`.
+   */
+  waitingForData: boolean;
 }
 
 interface LoadRequest {
@@ -240,6 +247,23 @@ function classifyError(event: VideoErrorEvent): Failure {
   };
 }
 
+/** The previous offer when nothing changed (stable identity: no UI update per position tick). */
+function sameNextUp(
+  previous: NextUpOffer | undefined,
+  episode: MediaItem,
+  visible: boolean,
+  countdownSeconds: number | undefined,
+): NextUpOffer {
+  if (
+    previous?.episode === episode &&
+    previous.visible === visible &&
+    previous.countdownSeconds === countdownSeconds
+  ) {
+    return previous;
+  }
+  return { episode, visible, countdownSeconds };
+}
+
 const INITIAL: PlayerSnapshot = {
   status: 'idle',
   item: undefined,
@@ -268,6 +292,7 @@ const INITIAL: PlayerSnapshot = {
   trickplay: undefined,
   error: undefined,
   recovery: undefined,
+  fallback: undefined,
   skippedSubtitle: undefined,
 };
 
@@ -304,6 +329,8 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
   let nextUpTracker: NextUpCardTracker | undefined;
   let nextUpStart: number | undefined;
   let nextUpCancelled = false;
+  /** The UI covers the next-up card (e.g. a panel): no countdown, no autoplay. */
+  let nextUpHeld = false;
   let autoStartedInARow = 0;
   /** Track choices made before the item details arrived. */
   let selectionOverride: { audio?: number; subtitle?: number } = {};
@@ -346,6 +373,22 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
   };
   /** Transcode sessions handed to the backend and not yet stopped. */
   const encodingSessions = new Set<string>();
+  /** Stop reports are recorded here first, so a closing app or a lost connection does not lose them. */
+  const stopOutbox =
+    deps.stopOutbox ??
+    createStopReportOutbox({
+      send: (state) => api.reportStopped(state),
+      log,
+      now: () => clock.now(),
+    });
+  /** Stop reports waiting in this controller's report queue (sent in order by it). */
+  const queuedStops = new Set<string>();
+  /** A report went through: the server is reachable again, send stops kept from before. */
+  const sendPendingStops = (): void => {
+    for (const entry of stopOutbox.pending()) {
+      if (!queuedStops.has(entry.id)) void stopOutbox.send(entry.id);
+    }
+  };
   let progressTimer: unknown;
 
   // ---------------------------------------------------------------- helpers
@@ -387,7 +430,10 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     if (!reporting.started || isDisposed()) return;
     const state = reportState();
     reporting.lastPaused = state.isPaused ?? false;
-    enqueue('progress report', () => api.reportProgress(state));
+    enqueue('progress report', async () => {
+      await api.reportProgress(state);
+      sendPendingStops();
+    });
   };
 
   const scheduleProgress = (): void => {
@@ -436,7 +482,10 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     current.reportOnPlay = false;
     cancelPing();
     const state = reportState();
-    enqueue('start report', () => api.reportStart(state));
+    enqueue('start report', async () => {
+      await api.reportStart(state);
+      sendPendingStops();
+    });
     scheduleProgress();
   };
 
@@ -457,7 +506,12 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         positionSeconds: options.positionSeconds ?? snapshot.positionSeconds,
         failed: options.failed ?? false,
       };
-      enqueue('stopped report', () => api.reportStopped(state));
+      const id = stopOutbox.add(state);
+      queuedStops.add(id);
+      enqueue('stopped report', () => {
+        queuedStops.delete(id);
+        return stopOutbox.send(id);
+      });
     }
     reporting = { started: false, plan: undefined, lastPaused: false };
     for (const id of [...encodingSessions]) {
@@ -551,7 +605,11 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     if (!(ms > 0)) return;
     stallTimer = clock.setTimeout(() => {
       stallTimer = undefined;
-      if (stream === current && snapshot.status === 'buffering' && snapshot.playWhenReady) {
+      if (
+        stream === current &&
+        (snapshot.status === 'buffering' || snapshot.status === 'seeking') &&
+        snapshot.playWhenReady
+      ) {
         streamFailed(current, {
           code: 'network',
           reason: 'stall',
@@ -595,7 +653,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     shouldAskStillWatching(autoStartedInARow, settings().stillWatchingAfterEpisodes ?? 3);
 
   const countdownEnabled = (): boolean =>
-    settings().autoplayNextEpisode && !nextUpCancelled && !askStillWatching();
+    settings().autoplayNextEpisode && !nextUpCancelled && !nextUpHeld && !askStillWatching();
 
   /** Recomputes everything that depends on the position and emits. */
   const applyPosition = (position: number, patch: Partial<PlayerSnapshot> = {}): void => {
@@ -607,11 +665,12 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       nextUpTracker?.setCountdown(countdownEnabled());
       const card = nextUpTracker?.update(position);
       due = card?.due ?? false;
-      nextUp = {
-        episode: nextEpisode,
-        visible: card?.visible ?? false,
-        countdownSeconds: card?.remainingSeconds,
-      };
+      nextUp = sameNextUp(
+        snapshot.nextUp,
+        nextEpisode,
+        card?.visible ?? false,
+        card?.remainingSeconds,
+      );
     }
     set({
       ...patch,
@@ -770,6 +829,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       seekTargetSeconds: undefined,
       scrub: undefined,
       recovery: undefined,
+      fallback: undefined,
     });
   };
 
@@ -934,6 +994,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       seeking: undefined,
       reportOnPlay: reporting.started,
       playingSeen: false,
+      waitingForData: false,
     };
     stream = current;
     if (usesServerEncoding(plan) && plan.playSessionId) encodingSessions.add(plan.playSessionId);
@@ -1061,7 +1122,10 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       });
       return;
     }
-    set({ recovery: undefined });
+    set({
+      recovery: undefined,
+      fallback: { from: context.stage, to: next, reason: failure.reason },
+    });
     void loadStream({
       stage: next,
       positionSeconds: context.position,
@@ -1153,6 +1217,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
 
   const onPlaying = (current: StreamState): void => {
     current.playingSeen = true;
+    current.waitingForData = false;
     cancelStall();
     cancelTimer(endPauseTimer);
     endPauseTimer = undefined;
@@ -1210,10 +1275,12 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     if (current.seeking === undefined) return;
     current.seeking = undefined;
     const position = current.offset + backendPosition;
+    const stillWaiting = snapshot.playWhenReady && current.waitingForData;
     applyPosition(position, {
-      status: snapshot.playWhenReady ? 'playing' : 'paused',
+      status: !snapshot.playWhenReady ? 'paused' : stillWaiting ? 'buffering' : 'playing',
       seekTargetSeconds: undefined,
     });
+    if (stillWaiting && current.progressed) armStallWatchdog(current);
     if (snapshot.playWhenReady && !reporting.started && current.playingSeen) {
       // `playing` arrived while the seek was in flight.
       startReporting(current);
@@ -1235,12 +1302,12 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         current.progressed = true;
         cancelTimer(watchdog);
         watchdog = undefined;
-        recovered = snapshot.recovery !== undefined;
+        recovered = snapshot.recovery !== undefined || snapshot.fallback !== undefined;
       }
     }
     const patch: Partial<PlayerSnapshot> = {
       bufferedSeconds: Math.max(position, current.offset + buffered),
-      ...(recovered ? { recovery: undefined } : {}),
+      ...(recovered ? { recovery: undefined, fallback: undefined } : {}),
     };
     if (stallTimer !== undefined && position !== snapshot.positionSeconds) {
       armStallWatchdog(current);
@@ -1267,8 +1334,9 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     finishReporting({ positionSeconds: end });
     dropStream();
     recoveryBudget = undefined;
-    const autoplay =
-      nextEpisode !== undefined && settings().autoplayNextEpisode && !nextUpCancelled;
+    // Cancelled by the user: the card does not come back at the end.
+    const offer = nextEpisode !== undefined && !nextUpCancelled;
+    const autoplay = offer && settings().autoplayNextEpisode;
     const ask = autoplay && askStillWatching();
     set({
       status: 'ended',
@@ -1276,12 +1344,12 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       skipOffer: undefined,
       scrub: undefined,
       recovery: undefined,
+      fallback: undefined,
       stillWatchingPrompt: ask,
-      nextUp: nextEpisode
-        ? { episode: nextEpisode, visible: true, countdownSeconds: undefined }
-        : undefined,
+      nextUp: nextEpisode ? sameNextUp(snapshot.nextUp, nextEpisode, offer, undefined) : undefined,
     });
-    if (autoplay && !ask) startNextEpisode(true, true);
+    // Held (the UI covers the card): no surprise start; the card waits for a choice.
+    if (autoplay && !ask && !nextUpHeld) startNextEpisode(true, true);
   };
 
   const onBackendEvent = (event: VideoBackendEvent): void => {
@@ -1301,6 +1369,15 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         if (snapshot.status === 'playing') {
           set({ status: 'buffering' });
           if (current.progressed) armStallWatchdog(current);
+        } else if (
+          snapshot.status === 'seeking' ||
+          snapshot.status === 'ready' ||
+          snapshot.status === 'loading'
+        ) {
+          // Remembered: once the seek settles it continues as buffering.
+          current.waitingForData = true;
+          // A seek that never gets its data is a stall as well.
+          if (snapshot.status === 'seeking' && current.progressed) armStallWatchdog(current);
         }
         return;
       case 'seeked':
@@ -1734,6 +1811,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       if (
         offer.segment.type === 'Outro' &&
         nextEpisode &&
+        !nextUpCancelled &&
         (end === undefined || target >= end - 1)
       ) {
         startNextEpisode(false, true);
@@ -1766,6 +1844,24 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
           stillWatchingPrompt: false,
         });
       }
+    },
+
+    holdNextUp(held) {
+      if (disposed || held === nextUpHeld) return;
+      if (held) userInput();
+      nextUpHeld = held;
+      // Re-evaluate the card: the countdown stops while held and restarts in full afterwards.
+      if (nextEpisode && snapshot.status !== 'ended' && nextUpTracker) {
+        nextUpTracker.setCountdown(countdownEnabled());
+        const card = nextUpTracker.state;
+        set({
+          nextUp: sameNextUp(snapshot.nextUp, nextEpisode, card.visible, card.remainingSeconds),
+        });
+      }
+    },
+
+    flushReports() {
+      return stopOutbox.flush();
     },
 
     confirmStillWatching() {
