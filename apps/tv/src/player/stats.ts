@@ -44,7 +44,7 @@ export interface StatsInput {
     | 'subtitleTracks'
     | 'rate'
   > &
-    Partial<Pick<PlayerSnapshot, 'maxBitrateOverride' | 'rebuffer'>>;
+    Partial<Pick<PlayerSnapshot, 'maxBitrateOverride' | 'rebuffer' | 'bufferLevelUnknown'>>;
   readonly capabilities?: Pick<MediaCapabilities, 'audioPassthrough'> | undefined;
   readonly engine?: PlaybackEngine | undefined;
   /** Live values of the `<video>` element. */
@@ -70,6 +70,8 @@ type StatsI18n = Pick<I18n, 't' | 'has' | 'formatNumber' | 'formatClock'>;
 /** `12 s ahead`, plus the target of the buffer hold after a stall when it is on. */
 function bufferValue(input: StatsInput, i18n: StatsI18n): string {
   const { snapshot } = input;
+  // The TV reports no buffer level for this stream: holds are off (see the setting).
+  if (snapshot.bufferLevelUnknown === true) return i18n.t('player.stats.bufferUnknown');
   const ahead = i18n.t('player.stats.bufferAhead', {
     value: i18n.formatNumber(Math.max(0, snapshot.bufferedSeconds - snapshot.positionSeconds), {
       maximumFractionDigits: 1,
@@ -412,7 +414,7 @@ export function buildStats(input: StatsInput, i18n: StatsI18n): StatsSection[] {
     {
       label: i18n.t('player.stats.buffer'),
       value: bufferValue(input, i18n),
-      warn: snapshot.rebuffer !== undefined,
+      warn: snapshot.rebuffer !== undefined || snapshot.bufferLevelUnknown === true,
     },
   ];
   const dropped = input.video?.droppedFrames;

@@ -22,7 +22,7 @@ export interface SwatchProps {
   class?: string;
   onSelect?: () => void;
   onFocus?: (reason: FocusReason) => void;
-  /** Content inside the circle (e.g. a glyph), under the check mark. */
+  /** Content inside the circle (e.g. a glyph); the check mark replaces it when selected. */
   children?: JSX.Element;
 }
 
@@ -66,7 +66,9 @@ export function Swatch(props: SwatchProps): JSX.Element {
         <Show when={props.image}>
           {(src) => <img class="cf-swatch__image" src={src()} alt="" draggable={false} />}
         </Show>
-        {props.children}
+        <Show when={props.children}>
+          <div class="cf-swatch__content">{props.children}</div>
+        </Show>
       </div>
       <div class="cf-swatch__check" aria-hidden="true">
         <IconCheck size={Math.round((props.size ?? 64) * 0.5)} />

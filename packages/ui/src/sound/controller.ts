@@ -10,7 +10,12 @@ export interface UiSoundControllerOptions {
   isMuted?: () => boolean;
   /** Clock (ms). Default `Date.now`. */
   now?: () => number;
-  /** Minimum time between two ticks (`move` / `blocked`), ms. Default 70. */
+  /**
+   * Minimum time between two ticks (`move` / `blocked`), ms. Default 45:
+   * below the fastest key repeat of the focus input (50 ms, ~67 ms once
+   * aligned to frames, single steps at ~61 ms while accelerating), so a held
+   * key ticks on every repeat and the rhythm stays even.
+   */
   minInterval?: number;
   /** Gain of ticks while a key is held (key repeat). Default 0.6. */
   repeatGain?: number;
@@ -39,7 +44,7 @@ export function createUiSoundController(
 ): UiSoundController {
   const isMuted = options.isMuted ?? (() => false);
   const now = options.now ?? Date.now;
-  const minInterval = options.minInterval ?? 70;
+  const minInterval = options.minInterval ?? 45;
   const repeatGain = options.repeatGain ?? 0.6;
 
   /** Muted state when the current key went down; `null` before any key. */
@@ -47,17 +52,18 @@ export function createUiSoundController(
   let lastTick = -Infinity;
   let lastType: NavigateEvent['type'] | null = null;
 
-  function muted(event: NavigateEvent): boolean {
-    if (mutedAtPress === true) return true;
-    // OK on "Play" opens the player within the press: its blip still belongs
-    // to the page it was pressed on.
-    return event.type !== 'select' || mutedAtPress === null ? isMuted() : false;
+  /**
+   * Silence in the player wins: also the blip of the OK that opens it is
+   * dropped (the engine stops it if it was already scheduled).
+   */
+  function muted(): boolean {
+    return mutedAtPress === true || isMuted();
   }
 
   function handle(event: NavigateEvent): void {
     const previous = lastType;
     lastType = event.type;
-    if (event.inputMode !== 'keys' || muted(event)) return;
+    if (event.inputMode !== 'keys' || muted()) return;
     if (event.type === 'move' || event.type === 'blocked') {
       if (event.type === 'blocked' && event.repeat && previous === 'blocked') return;
       const time = now();

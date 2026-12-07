@@ -85,12 +85,42 @@ const END_PAUSE_GRACE_MS = 1500;
 const MAX_BACKOFF_MS = 15_000;
 /** Buffer hold after a stall: how often the buffer is checked while held. */
 const HOLD_TICK_MS = 500;
-/** A hold ends when the buffer has not grown for this long (platform buffer cap). */
-const HOLD_STAGNANT_MS = 8000;
+/**
+ * A hold ends (playback resumes) when neither the buffer grew nor the backend
+ * reported download progress for this long. Longer than one slow HLS segment
+ * (6 s of media that may take well over 8 s to arrive on a weak link).
+ */
+const HOLD_STAGNANT_MS = 15_000;
 /** Growth below this (seconds) does not count as growth. */
 const HOLD_GROWTH_SECONDS = 0.25;
+/**
+ * Hard maximum of one hold: `HOLD_MAX_FACTOR` × the target (in seconds),
+ * at most `HOLD_MAX_MS`. A hold that still grows (slowly) ends there, so a
+ * hold can never last unbounded (10 s → 40 s, 20 s / 30 s → 60 s).
+ */
+const HOLD_MAX_FACTOR = 4;
+const HOLD_MAX_MS = 60_000;
+/**
+ * Probe at the start of a hold: no growth within this time while nothing is
+ * reported ahead of the position means the backend's buffer info is
+ * unusable (e.g. native direct play reporting no `buffered` range):
+ * released at once, no more holds for this stream.
+ */
+const HOLD_PROBE_MS = 2000;
+/** "Nothing ahead" for the probe (seconds). */
+const HOLD_NO_INFO_SECONDS = 0.5;
 /** An observed cap below this is no cap but a dead connection: not remembered. */
 const MIN_BUFFER_CAP_SECONDS = 3;
+/**
+ * Two stagnant holds that ended this close (seconds ahead) to each other
+ * show a platform buffer cap; a single one may just be a slow network.
+ */
+const BUFFER_CAP_TOLERANCE_SECONDS = 1.5;
+
+const STAGE_ORDER: readonly FallbackStage[] = ['direct', 'remux', 'transcode'];
+/** The later of two fallback stages. */
+const laterStage = (a: FallbackStage, b: FallbackStage): FallbackStage =>
+  STAGE_ORDER.indexOf(a) >= STAGE_ORDER.indexOf(b) ? a : b;
 
 /** Whether `url` is a static file (seekable in the backend). */
 function isStaticUrl(url: string): boolean {
@@ -211,14 +241,22 @@ interface StreamState {
   waitingForData: boolean;
   /** A real stall (during playback): the next `playing` may start a buffer hold. */
   stalled: boolean;
+  /** The backend reports no usable buffer level for this stream: no buffer holds. */
+  bufferUnknown: boolean;
 }
 
 /** Playback held after a stall until enough is buffered. */
 interface BufferHold {
   readonly stream: StreamState;
-  /** Highest buffered end seen (item time) and when it last grew. */
+  readonly startedAt: number;
+  /** Buffered end when the hold began (item time). */
+  readonly startEnd: number;
+  /** Highest buffered end seen (item time). */
   bestEnd: number;
-  lastGrowthAt: number;
+  /** Last growth or download progress (stagnation is measured from here). */
+  lastActivityAt: number;
+  /** `pause()` calls of the hold whose `paused` event has not arrived yet. */
+  ownPauses: number;
   timer: unknown;
 }
 
@@ -316,6 +354,7 @@ const INITIAL: PlayerSnapshot = {
   maxBitrateOverride: undefined,
   qualityNotice: undefined,
   rebuffer: undefined,
+  bufferLevelUnknown: undefined,
 };
 
 /**
@@ -364,15 +403,24 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
   /** Bitrate limit chosen in the player (replaces the setting); kept for next episodes. */
   let bitrateOverride: number | undefined;
   /**
-   * A quality restart that has not played yet: the limit and stage to go
-   * back to if its stream fails.
+   * A quality change whose stream has not loaded yet: the limit and stage of
+   * the last loaded stream, restored if the server refuses the new limit.
    */
   let qualityChange: { previous: number | undefined; stage: FallbackStage } | undefined;
   let qualityNoticeId = 0;
+  /**
+   * The stage this item needed: raised when a stage failed on the client
+   * (decode, unsupported …). Quality changes restart here, never below.
+   */
+  let stageFloor: FallbackStage = 'direct';
+  /** Stage of the last stream of this item that loaded. */
+  let lastLoadedStage: FallbackStage | undefined;
   /** Buffer hold after a stall, while active. */
   let hold: BufferHold | undefined;
-  /** Buffer cap the platform showed during a hold of this item (seconds ahead). */
+  /** Buffer cap the platform showed in two holds of this item (seconds ahead). */
   let bufferCap: number | undefined;
+  /** Where the last stagnant hold of this item stopped growing (seconds ahead). */
+  let capCandidate: number | undefined;
 
   // Stream: one per load (stage, restart for seek/track change).
   let loadGen = 0;
@@ -704,13 +752,34 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     if (snapshot.playWhenReady) backend.play();
   };
 
+  /**
+   * A hold ended because the buffer stopped growing: a cap of the platform
+   * only if the previous stagnant hold of this item stopped at about the
+   * same level (a single one may be a slow network).
+   */
+  const noteStagnation = (ahead: number): void => {
+    if (ahead < MIN_BUFFER_CAP_SECONDS) return;
+    if (
+      capCandidate !== undefined &&
+      Math.abs(ahead - capCandidate) <= BUFFER_CAP_TOLERANCE_SECONDS
+    ) {
+      bufferCap = Math.min(ahead, capCandidate);
+      log(`buffer cap of ${bufferCap.toFixed(1)} s ahead assumed for this item`);
+    }
+    capCandidate = ahead;
+  };
+
+  /** Hard maximum of a hold (see `HOLD_MAX_FACTOR`). */
+  const holdMaxMs = (): number => Math.min(HOLD_MAX_MS, rebufferTarget() * HOLD_MAX_FACTOR * 1000);
+
   /** Checks a running hold against the current buffer. */
   const updateHold = (): void => {
     const current = hold;
     if (!current) return;
+    const now = clock.now();
     if (snapshot.bufferedSeconds > current.bestEnd + HOLD_GROWTH_SECONDS) {
       current.bestEnd = snapshot.bufferedSeconds;
-      current.lastGrowthAt = clock.now();
+      current.lastActivityAt = now;
       // Data keeps arriving: the stall watchdog is for a dead connection only.
       armStallWatchdog(current.stream);
     }
@@ -718,10 +787,24 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       releaseHold('target reached');
       return;
     }
-    if (clock.now() - current.lastGrowthAt >= HOLD_STAGNANT_MS) {
-      // The platform buffers no further: play, and stop at this cap next time.
-      const ahead = aheadSeconds();
-      if (ahead >= MIN_BUFFER_CAP_SECONDS) bufferCap = ahead;
+    if (
+      now - current.startedAt >= HOLD_PROBE_MS &&
+      current.bestEnd <= current.startEnd + HOLD_GROWTH_SECONDS &&
+      aheadSeconds() < HOLD_NO_INFO_SECONDS
+    ) {
+      // Playable, yet nothing reported ahead and no growth: the backend's
+      // buffer level is unusable (no holds for this stream).
+      current.stream.bufferUnknown = true;
+      set({ bufferLevelUnknown: true });
+      releaseHold('buffer level unknown');
+      return;
+    }
+    if (now - current.startedAt >= holdMaxMs()) {
+      releaseHold('maximum hold time');
+      return;
+    }
+    if (now - current.lastActivityAt >= HOLD_STAGNANT_MS) {
+      noteStagnation(aheadSeconds());
       releaseHold('buffer stopped growing');
       return;
     }
@@ -751,13 +834,17 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
    * `false` when no hold is needed.
    */
   const startHold = (current: StreamState): boolean => {
-    if (!(rebufferTarget() > 0)) return false;
+    if (!(rebufferTarget() > 0) || current.bufferUnknown) return false;
     pollBuffer(current);
     if (holdSatisfied()) return false;
+    const now = clock.now();
     const started: BufferHold = {
       stream: current,
+      startedAt: now,
+      startEnd: snapshot.bufferedSeconds,
       bestEnd: snapshot.bufferedSeconds,
-      lastGrowthAt: clock.now(),
+      lastActivityAt: now,
+      ownPauses: 1,
       timer: undefined,
     };
     hold = started;
@@ -971,9 +1058,9 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
   // ------------------------------------------------------------ stream loading
 
   /**
-   * The stream of a quality change failed before it played: restore the
-   * previous limit and stage at the same position (it worked) and tell the
-   * UI. `false` when no quality change is pending.
+   * The server refused the limit of a quality change: restore the previous
+   * limit and stage at the same position (it worked) and tell the UI.
+   * `false` when no quality change is pending.
    */
   const revertQualityChange = (): boolean => {
     const change = qualityChange;
@@ -982,7 +1069,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     const requested = bitrateOverride;
     bitrateOverride = change.previous;
     recoveryBudget = undefined;
-    log('quality change failed; restoring the previous limit');
+    log('the server refused the quality; restoring the previous limit');
     set({
       maxBitrateOverride: change.previous,
       qualityNotice: {
@@ -1002,8 +1089,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
   };
 
   const fail = (error: PlayerError): void => {
-    // Never the error screen because of a quality change: go back instead.
-    if (revertQualityChange()) return;
+    qualityChange = undefined;
     const position = snapshot.positionSeconds;
     finishReporting({ failed: true, positionSeconds: position });
     dropStream();
@@ -1130,8 +1216,10 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       }
     } catch (error) {
       if (gen !== loadGen || isDisposed() || isAbortError(error)) return;
-      if (request.recovering === true && isTransientRequestError(error)) {
-        // Still unreachable while reconnecting: counts as another failure.
+      const transient = isTransientRequestError(error);
+      if (transient && (request.recovering === true || qualityChange !== undefined)) {
+        // Still unreachable while reconnecting, or the network failed during a
+        // quality change: reconnect (keeping the new limit) like a lost stream.
         handleFailure(
           {
             stage,
@@ -1148,6 +1236,8 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         );
         return;
       }
+      // The server refuses the limit of a quality change: back to the previous one.
+      if (!transient && revertQualityChange()) return;
       failFromException(error);
       return;
     }
@@ -1159,7 +1249,12 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       bitrateOverride !== wanted.bitrate
     ) {
       pendingSeek ??= queuedSeek;
-      await loadStream({ ...request, positionSeconds: position });
+      await loadStream({
+        ...request,
+        positionSeconds: position,
+        // A new limit starts over from the stage the item needs (as for a playing stream).
+        ...(bitrateOverride !== wanted.bitrate ? { stage: stageFloor, failedUrl: undefined } : {}),
+      });
       return;
     }
 
@@ -1190,6 +1285,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       playingSeen: false,
       waitingForData: false,
       stalled: false,
+      bufferUnknown: false,
     };
     stream = current;
     if (usesServerEncoding(plan) && plan.playSessionId) encodingSessions.add(plan.playSessionId);
@@ -1215,6 +1311,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         config.trickplayWidth ?? 320,
       ),
       error: undefined,
+      bufferLevelUnknown: undefined,
       ...(request.recovering === true && snapshot.recovery
         ? { recovery: { ...snapshot.recovery, retryAtMs: undefined } }
         : {}),
@@ -1297,11 +1394,6 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
 
   /** Decides between reloading the same stage, the next stage, or giving up. */
   const handleFailure = (context: FailureContext, failure: Failure): void => {
-    // The stream of a quality change does not work (not a network problem):
-    // back to the previous limit right away instead of trying other stages.
-    if (failure.reason !== 'network' && failure.reason !== 'stall' && revertQualityChange()) {
-      return;
-    }
     const budget = recoveryBudget?.stage === context.stage ? recoveryBudget : undefined;
     const used = budget?.count ?? 0;
     const allowance = recoveryAllowance(context, failure);
@@ -1322,6 +1414,8 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       });
       return;
     }
+    // The device cannot play this stage of the item: later quality changes start above it.
+    if (!networkCause) stageFloor = laterStage(stageFloor, next);
     set({
       recovery: undefined,
       fallback: { from: context.stage, to: next, reason: failure.reason },
@@ -1379,6 +1473,10 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
 
   const onLoaded = (current: StreamState, durationSeconds: number): void => {
     current.loaded = true;
+    // The server delivered the stream: a pending quality change is done
+    // (also while paused); later failures take the normal path.
+    qualityChange = undefined;
+    lastLoadedStage = current.stage;
     cancelTimer(watchdog);
     watchdog = undefined;
     if (snapshot.durationSeconds === undefined && Number.isFinite(durationSeconds)) {
@@ -1427,6 +1525,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     }
     if (hold) {
       // The platform resumed on its own while held: keep holding.
+      hold.ownPauses++;
       backend.pause();
       armStallWatchdog(current);
       return;
@@ -1460,8 +1559,21 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
   };
 
   const onPaused = (current: StreamState): void => {
-    // The hold paused the backend itself: still `buffering`.
-    if (hold) return;
+    if (hold) {
+      // The hold paused the backend itself: still `buffering`.
+      if (hold.ownPauses > 0) {
+        hold.ownPauses--;
+        return;
+      }
+      // Paused by the platform (not by the hold): like a user pause, the
+      // hold ends and playback stays paused.
+      log('backend paused during a buffer hold');
+      clearHold();
+      cancelStall();
+      set({ playWhenReady: false, status: 'paused' });
+      if (reporting.started) reportProgress();
+      return;
+    }
     const status = snapshot.status;
     if (status === 'ended' || status === 'seeking' || status === 'loading') return;
     cancelStall();
@@ -1516,8 +1628,6 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         cancelTimer(watchdog);
         watchdog = undefined;
         recovered = snapshot.recovery !== undefined || snapshot.fallback !== undefined;
-        // The quality change plays: it is the new baseline.
-        qualityChange = undefined;
       }
     }
     const patch: Partial<PlayerSnapshot> = {
@@ -1557,7 +1667,9 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       armStartWatchdog(current);
     }
     if (hold?.stream === current) {
-      // While held only real growth counts (see updateHold).
+      // Download activity: the hold is not stagnant (a slow segment may be
+      // on its way). The stall watchdog still counts real growth only.
+      hold.lastActivityAt = clock.now();
       updateHold();
       return;
     }
@@ -1677,6 +1789,9 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     suspendedState = undefined;
     autoBurnInCandidate = undefined;
     bufferCap = undefined;
+    capCandidate = undefined;
+    stageFloor = 'direct';
+    lastLoadedStage = undefined;
     mediaSourceId = options.mediaSourceId;
     set({
       ...INITIAL,
@@ -1946,17 +2061,22 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     bitrateOverride = value;
     // Another bitrate fills a size-capped platform buffer differently.
     bufferCap = undefined;
+    capCandidate = undefined;
     set({ maxBitrateOverride: value });
+    // Something to go back to if the server refuses the limit: the last
+    // loaded stream (the oldest one if changes follow each other quickly).
+    // Before the first stream loaded there is none: a refusal is an error.
+    if (lastLoadedStage !== undefined) qualityChange ??= { previous, stage: lastLoadedStage };
     const current = stream;
-    // Without a stream (not loaded yet, reconnecting, ended, error, suspended)
-    // the next load uses the new limit; a request in flight asks again.
+    // Without a stream (details or PlaybackInfo pending, reconnecting, ended,
+    // error, suspended) the next load uses the new limit; a request in
+    // flight asks again (from `stageFloor`).
     if (!current) return;
     const position = current.seeking ?? pendingSeek ?? snapshot.positionSeconds;
-    // Keep the oldest working state if changes follow each other quickly.
-    qualityChange ??= { previous, stage: current.stage };
-    // From the first stage: a lower limit lets the server transcode, a higher
-    // one (or automatic) allows direct play again.
-    void loadStream({ stage: 'direct', positionSeconds: position, status: 'loading' });
+    // From the first stage the item works with: a lower limit lets the server
+    // transcode, a higher one (or automatic) allows direct play again, unless
+    // direct play / remux already failed on this device for the item.
+    void loadStream({ stage: stageFloor, positionSeconds: position, status: 'loading' });
   };
 
   // ------------------------------------------------------------ controller

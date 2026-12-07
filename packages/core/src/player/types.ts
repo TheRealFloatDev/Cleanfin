@@ -224,6 +224,12 @@ export interface PlayerSnapshot {
    * `buffering`); `undefined` otherwise.
    */
   readonly rebuffer?: RebufferState | undefined;
+  /**
+   * Additive (optional): `true` when the backend reports no usable buffer
+   * level for the current stream (nothing ahead of the position although
+   * it plays): buffer holds are off for this stream.
+   */
+  readonly bufferLevelUnknown?: boolean | undefined;
 }
 
 /** A buffer hold after a stall (see {@link PlayerSettings.rebufferTargetSeconds}). */
@@ -235,8 +241,8 @@ export interface RebufferState {
 }
 
 /**
- * A quality change (`setMaxBitrateOverride`) whose stream could not be
- * played (the server may not transcode, no compatible stream …): the
+ * A quality change (`setMaxBitrateOverride`) the server refused (it may not
+ * transcode, no compatible stream …): the
  * previous limit was restored and playback continues there. A new object
  * (new `id`) per refusal, so the UI can show one message each.
  */
@@ -312,9 +318,12 @@ export interface PlayerSettings {
    * (paused internally, `status` stays `buffering`) until this many seconds
    * are buffered ahead, so one longer pause replaces many short ones. Ends
    * early at the end of the stream, on user play/pause/seek/track or quality
-   * changes, or when the buffer stops growing for ~8 s (the platform caps
-   * its buffer; that cap is then used for later holds of the item).
-   * Default 0 = off.
+   * changes, when neither the buffer grows nor download progress arrives for
+   * 15 s, and in any case after 4 × the target (at most 60 s). Two holds of
+   * an item that stopped growing at about the same level (±1.5 s) show a
+   * platform buffer cap, used for its later holds. When the backend reports
+   * nothing buffered ahead and no growth within 2 s, holds are off for the
+   * stream (`bufferLevelUnknown`). Default 0 = off.
    */
   readonly rebufferTargetSeconds?: number | undefined;
 }
@@ -385,11 +394,15 @@ export interface PlayerController extends Subscribable<PlayerSnapshot> {
   /**
    * Bitrate limit for this player (bit/s; `undefined` = automatic, i.e.
    * `PlayerSettings.maxStreamingBitrate`). Restarts the stream at the current
-   * position from the first stage, so the server can pick a transcode for a
-   * lower limit or direct play again for a higher one; tracks and rate are
-   * kept. Applies to later items of this controller (next episodes) too and
-   * ends with it. If the new stream fails before it plays, the previous
-   * limit is restored at the same position and `qualityNotice` is set.
+   * position from the first stage the item works with (direct play, unless
+   * an earlier stage of this item failed on the device), so the server can
+   * pick a transcode for a lower limit or direct play again for a higher
+   * one; tracks and rate are kept. Applies to later items of this controller
+   * (next episodes) too and ends with it. If the server refuses the new
+   * limit (PlaybackInfo fails, no stream offered), the previous limit is
+   * restored at the same position and `qualityNotice` is set. Stream
+   * failures take the normal reconnect / fallback path with the new limit.
+   * A change counts as done once its stream has loaded.
    */
   setMaxBitrateOverride(bitsPerSecond: number | undefined): void;
   /** Uses the skip button (seek to the segment end; at an outro with a next episode, plays it). */

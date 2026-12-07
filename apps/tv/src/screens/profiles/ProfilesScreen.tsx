@@ -111,6 +111,8 @@ export function ProfilesScreen(): JSX.Element {
         id: profile.user.id,
         name: profile.user.name,
         primaryImageTag: profile.user.primaryImageTag,
+        // The look the profile has here; the server name stays for signing in.
+        ...(profile.appearance ? { appearance: profile.appearance } : {}),
       },
     });
   };

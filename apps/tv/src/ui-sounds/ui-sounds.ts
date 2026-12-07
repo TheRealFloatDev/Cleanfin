@@ -62,8 +62,10 @@ export function bindUiSounds(options: BindUiSoundsOptions): UiSoundController {
   });
   createEffect(
     on(isPlayerActive, (active) => {
-      // Video owns the audio output: do not keep a WebAudio stream open over it.
-      if (active) engine.suspend();
+      // Video owns the audio output: nothing plays (a blip already scheduled
+      // for the OK that opened the player is stopped) and the context is
+      // suspended, also when a resume is still pending.
+      engine.setMuted(active);
     }),
   );
   const target = options.keyTarget ?? (typeof window === 'undefined' ? null : window);

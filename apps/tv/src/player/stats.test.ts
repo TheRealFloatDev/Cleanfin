@@ -119,13 +119,26 @@ describe('stats overlay data', () => {
     const buffer = (extra: Partial<StatsInput>): string | undefined =>
       flat(buildStats(input(extra), i18n))['Buffer › Buffer'];
     expect(buffer({})).toBe('30 s ahead');
-    expect(buffer({ rebufferSeconds: 20 })).toBe('30 s ahead · Target after a stall: 20 s');
+    expect(buffer({ rebufferSeconds: 20 })).toBe('30 s ahead · Rebuffer to 20 s');
     expect(
       buffer({
         rebufferSeconds: 20,
         snapshot: { ...input().snapshot, rebuffer: { targetSeconds: 7, aheadSeconds: 3 } },
       }),
-    ).toBe('30 s ahead · Target after a stall: 7 s');
+    ).toBe('30 s ahead · Rebuffer to 7 s');
+  });
+
+  it('says when the TV reports no buffer level (holds are off for the stream)', () => {
+    const rows = flat(
+      buildStats(
+        input({
+          rebufferSeconds: 20,
+          snapshot: { ...input().snapshot, bufferLevelUnknown: true },
+        }),
+        i18n,
+      ),
+    );
+    expect(rows['Buffer › Buffer']).toBe('Buffer level not available');
   });
 
   it('shows the quality chosen in the player as the effective limit', () => {

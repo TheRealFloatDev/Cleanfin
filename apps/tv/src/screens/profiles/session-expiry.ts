@@ -114,6 +114,7 @@ export function reauthenticate(
         id: profile.user.id,
         name: profile.user.name,
         primaryImageTag: profile.user.primaryImageTag,
+        ...(profile.appearance ? { appearance: profile.appearance } : {}),
       },
     });
   }, 0);

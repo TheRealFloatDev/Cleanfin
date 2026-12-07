@@ -190,7 +190,7 @@ describe('sound engine', () => {
     expect(osc?.disconnected).toBe(true);
   });
 
-  it('resumes a suspended context on key press and suspends again when idle or disabled', () => {
+  it('resumes a suspended context on key press and suspends again when idle or disabled', async () => {
     vi.useFakeTimers();
     const { ctx, asContext } = fakeContext('suspended');
     const engine = createUiSoundEngine({
@@ -200,11 +200,70 @@ describe('sound engine', () => {
     });
     engine.resume();
     expect(ctx.resume).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(1000);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(ctx.suspend).toHaveBeenCalledTimes(1);
     engine.resume();
+    await vi.advanceTimersByTimeAsync(0);
     engine.setEnabled(false);
+    await vi.advanceTimersByTimeAsync(0);
     expect(ctx.suspend).toHaveBeenCalledTimes(2);
+    expect(ctx.state).toBe('suspended');
+    vi.useRealTimers();
+  });
+
+  it('a suspend while a resume is still pending follows once the resume settled', async () => {
+    const { ctx, asContext } = fakeContext('suspended');
+    let finish = (): void => undefined;
+    ctx.resume = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = () => {
+            ctx.state = 'running';
+            resolve();
+          };
+        }),
+    );
+    const engine = createUiSoundEngine({ createContext: () => asContext, enabled: true });
+    engine.resume();
+    expect(ctx.state).toBe('suspended'); // the promise has not settled
+    engine.suspend();
+    expect(ctx.suspend).not.toHaveBeenCalled();
+    finish();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(ctx.suspend).toHaveBeenCalledTimes(1);
+    expect(ctx.state).toBe('suspended');
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+  });
+
+  it('muted: nothing is scheduled, voices stop, the context is suspended and stays so', async () => {
+    vi.useFakeTimers();
+    const { ctx, nodes, asContext } = fakeContext('running');
+    const engine = createUiSoundEngine({
+      createContext: () => asContext,
+      enabled: true,
+      idleSuspendMs: 1000,
+      now: () => 0,
+    });
+    engine.play('select');
+    const started = ofKind(nodes, 'oscillator');
+    expect(started.length).toBeGreaterThan(0);
+    engine.setMuted(true);
+    expect(engine.muted).toBe(true);
+    for (const osc of started) {
+      expect(osc.stops).toContain(0);
+      expect(osc.disconnected).toBe(true);
+    }
+    expect(ctx.suspend).toHaveBeenCalledTimes(1);
+    engine.resume();
+    engine.play('move');
+    expect(ofKind(nodes, 'oscillator')).toHaveLength(started.length);
+    expect(ctx.resume).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(ctx.state).toBe('suspended');
+    engine.setMuted(false);
+    engine.resume();
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
 
@@ -271,6 +330,8 @@ function fakeEngine(): UiSoundEngine & { plays: [UiSound, number][]; resumes: nu
       engine.resumes += 1;
     },
     suspend: () => undefined,
+    setMuted: () => undefined,
+    muted: false,
     setEnabled: () => undefined,
     setVolume: () => undefined,
     enabled: true,
@@ -305,7 +366,7 @@ describe('sound controller', () => {
     const c = createUiSoundController(engine, { now: () => now });
     c.handle(ev('move'));
     for (let i = 0; i < 10; i++) {
-      now += 50; // fastest key repeat
+      now += 25; // faster than any key repeat
       c.handle(ev('move', { repeat: true }));
     }
     expect(engine.plays).toEqual([
@@ -316,6 +377,14 @@ describe('sound controller', () => {
       ['move', 0.6],
       ['move', 0.6],
     ]);
+    engine.plays.length = 0;
+    // The accelerating repeat of the focus input (down to 50 ms; ~61–67 ms in
+    // a browser) ticks on every repeat: an even rhythm.
+    for (const step of [80, 67, 61, 67, 50, 50, 67]) {
+      now += step;
+      c.handle(ev('move', { repeat: true }));
+    }
+    expect(engine.plays).toHaveLength(7);
     engine.plays.length = 0;
     for (let i = 0; i < 5; i++) {
       now += 100;
@@ -343,9 +412,9 @@ describe('sound controller', () => {
     expect(engine.plays).toEqual([]);
     c.keyDown();
     expect(engine.resumes).toBe(1);
-    player = true; // OK on "Play" opened the player within this press
+    player = true; // OK on "Play" opened the player within this press: silence wins
     c.handle(ev('select'));
-    expect(engine.plays).toEqual([['select', 1]]);
+    expect(engine.plays).toEqual([]);
   });
 
   it('attaches to keydown in the capture phase', () => {

@@ -202,8 +202,18 @@ export interface UiSoundEngine {
    * resumes it if it was suspended, so the following sound is not delayed.
    */
   resume(): void;
-  /** Suspends a running context (e.g. while video plays). */
+  /**
+   * Suspends the context (also one whose `resume()` is still pending: the
+   * suspend follows once it settled).
+   */
   suspend(): void;
+  /**
+   * While muted (e.g. the player is active) nothing plays: sounds already
+   * scheduled are stopped, the context is suspended, `play()` and
+   * `resume()` do nothing.
+   */
+  setMuted(muted: boolean): void;
+  readonly muted: boolean;
   setEnabled(enabled: boolean): void;
   setVolume(volume: UiSoundVolume): void;
   readonly enabled: boolean;
@@ -225,13 +235,6 @@ export function defaultAudioContextFactory(): AudioContextLike | null {
   return Ctor ? new Ctor() : null;
 }
 
-/** Ignores the result of `resume()` / `suspend()`, including a rejected promise. */
-function settle(result: unknown): void {
-  if (result && typeof (result as Promise<unknown>).then === 'function') {
-    (result as Promise<unknown>).then(undefined, () => undefined);
-  }
-}
-
 export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSoundEngine {
   const createContext = options.createContext ?? defaultAudioContextFactory;
   const idleSuspendMs = options.idleSuspendMs ?? 10000;
@@ -247,6 +250,17 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
   let noise: AudioBufferLike | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   const lastPlayed: Partial<Record<UiSound, number>> = {};
+  let muted = false;
+  /**
+   * The state the context should be in. `ctx.state` lags behind: it stays
+   * `suspended` until a `resume()` promise settles, so decisions use this.
+   */
+  let wanted: 'running' | 'suspended' = 'suspended';
+  /** A `resume()` / `suspend()` of the context is in flight (for `opFor`). */
+  let busy = false;
+  let opFor: 'running' | 'suspended' = 'suspended';
+  /** Sources started and not ended yet, with their release (silenced when muted). */
+  const voices = new Map<ScheduledSourceLike, () => void>();
 
   function context(): AudioContextLike | null {
     if (ctx || broken || !enabled) return ctx;
@@ -292,8 +306,10 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     param.setValueAtTime(0, t + attack + decay + 0.001);
   }
 
-  function release(nodes: AudioNodeLike[]): () => void {
-    return () => {
+  /** Tracks a started voice; `onended` (or muting) disconnects its nodes. */
+  function track(source: ScheduledSourceLike, nodes: AudioNodeLike[]): void {
+    const free = (): void => {
+      voices.delete(source);
       for (const node of nodes) {
         try {
           node.disconnect();
@@ -302,6 +318,20 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
         }
       }
     };
+    voices.set(source, free);
+    source.onended = free;
+  }
+
+  /** Stops and disconnects every voice (scheduled ones would play on the next resume). */
+  function silence(): void {
+    for (const [source, free] of [...voices]) {
+      try {
+        source.stop(0);
+      } catch {
+        // not started / already stopped
+      }
+      free();
+    }
   }
 
   function playPartial(c: AudioContextLike, bus: AudioNodeLike, p: Tone, t: number, gain: number) {
@@ -326,7 +356,7 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     } else {
       amp.connect(bus);
     }
-    osc.onended = release(nodes);
+    track(osc, nodes);
     osc.start(t);
     osc.stop(t + p.attack + p.decay + 0.02);
   }
@@ -349,7 +379,7 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     source.connect(filter);
     filter.connect(amp);
     amp.connect(bus);
-    source.onended = release([source, filter, amp]);
+    track(source, [source, filter, amp]);
     source.start(t);
     source.stop(t + tr.decay + 0.01);
   }
@@ -362,31 +392,56 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     }, idleSuspendMs);
   }
 
+  /**
+   * Moves the context towards `wanted`, one `resume()` / `suspend()` at a
+   * time: a change of mind while one is in flight is applied once it settled.
+   */
+  function sync(): void {
+    const c = ctx;
+    if (!c || busy) return;
+    const target = wanted;
+    let result: unknown;
+    try {
+      if (target === 'running' && c.state !== 'running' && c.state !== 'closed') {
+        result = c.resume();
+      } else if (target === 'suspended' && c.state === 'running') {
+        result = c.suspend();
+      } else {
+        return;
+      }
+    } catch {
+      return; // stays as it is: sounds simply do not play
+    }
+    if (!result || typeof (result as Promise<unknown>).then !== 'function') return;
+    busy = true;
+    opFor = target;
+    const done = (): void => {
+      busy = false;
+      if (wanted !== opFor) sync();
+    };
+    (result as Promise<unknown>).then(done, done);
+  }
+
   function resume(): void {
+    if (muted) return;
     const c = context();
     if (!c) return;
-    try {
-      if (c.state === 'suspended') settle(c.resume());
-    } catch {
-      // stays suspended: sounds simply do not play
-    }
+    wanted = 'running';
+    sync();
     armIdle();
   }
 
   function suspend(): void {
     if (idleTimer !== undefined) clearTimeout(idleTimer);
     idleTimer = undefined;
-    if (!ctx) return;
-    try {
-      if (ctx.state === 'running') settle(ctx.suspend());
-    } catch {
-      // ignore
-    }
+    wanted = 'suspended';
+    sync();
   }
 
   return {
     play(sound, gain = 1) {
-      if (!enabled || gain <= 0) return;
+      // Checked when the sound is scheduled: nothing plays while muted.
+      if (!enabled || muted || gain <= 0) return;
       const time = now();
       const last = lastPlayed[sound];
       if (last !== undefined && time - last >= 0 && time - last < DEDUPE_MS) return;
@@ -394,8 +449,9 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
       const bus = master;
       if (!c || !bus) return;
       lastPlayed[sound] = time;
+      wanted = 'running';
+      sync();
       try {
-        if (c.state === 'suspended') settle(c.resume());
         const spec = UI_SOUND_SPECS[sound];
         const t = c.currentTime + LOOKAHEAD;
         const scale = Math.min(1, gain);
@@ -408,6 +464,15 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     },
     resume,
     suspend,
+    setMuted(next) {
+      muted = next;
+      if (!next) return;
+      silence();
+      suspend();
+    },
+    get muted() {
+      return muted;
+    },
     setEnabled(next) {
       enabled = next;
       if (!next) suspend();

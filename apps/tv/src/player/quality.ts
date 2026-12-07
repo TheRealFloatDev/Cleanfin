@@ -80,8 +80,9 @@ export type QualityOption =
     };
 
 /**
- * Entries of the quality tab: "Automatic", "Original" (only if the global
- * limit is below the source bitrate), then the steps strictly below the
+ * Entries of the quality tab: "Automatic", "Original" (only if a global
+ * limit is set and below the source bitrate, or the source bitrate is
+ * unknown), then the steps strictly below the
  * source bitrate and not above its resolution class. An active override
  * that is none of these (e.g. chosen for a previous episode) is kept in the
  * list so the check mark has a row.
@@ -92,7 +93,12 @@ export function qualityOptions(
   override?: number,
 ): QualityOption[] {
   const options: QualityOption[] = [{ kind: 'auto', bitrate: undefined }];
-  if (globalLimit !== null && source.bitrate !== undefined && globalLimit < source.bitrate) {
+  // An unknown source bitrate may be above the limit, too: offer to lift it.
+  if (
+    globalLimit !== null &&
+    globalLimit < ORIGINAL_BITRATE &&
+    (source.bitrate === undefined || globalLimit < source.bitrate)
+  ) {
     options.push({ kind: 'original', bitrate: ORIGINAL_BITRATE });
   }
   const steps: QualityOption[] = [];

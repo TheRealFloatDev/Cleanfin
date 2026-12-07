@@ -75,6 +75,8 @@ export function ProfileEditSheet(props: ProfileEditSheetProps): JSX.Element {
   // Keep the last subject while the sheet animates out.
   const [subject, setSubject] = createSignal<Profile | null>(null);
   const [name, setName] = createSignal('');
+  /** The name was typed in: only then is a custom name written. */
+  const [edited, setEdited] = createSignal(false);
   const [choice, setChoice] = createSignal<AvatarChoice>('default');
   let keyboardEl: HTMLDivElement | undefined;
 
@@ -84,7 +86,8 @@ export function ProfileEditSheet(props: ProfileEditSheetProps): JSX.Element {
       (profile) => {
         if (!profile) return;
         setSubject(profile);
-        setName(profileDisplayName(profile));
+        setName(initialName(profile));
+        setEdited(false);
         setChoice(choiceOf(profile.appearance));
       },
     ),
@@ -92,11 +95,20 @@ export function ProfileEditSheet(props: ProfileEditSheetProps): JSX.Element {
 
   const open = (): boolean => props.profile !== null;
   const user = (): Profile['user'] => subject()?.user ?? { id: '', name: '' };
+  /** The custom name as it would be stored (untouched: the current one). */
+  const customName = (): string | undefined => {
+    if (!edited()) {
+      const current = subject()?.appearance?.displayName;
+      return current === undefined ? undefined : normalizeProfileName(current);
+    }
+    const typed = normalizeProfileName(name());
+    return typed !== undefined && typed !== user().name ? typed : undefined;
+  };
   /** The look being edited, as it would be stored. */
   const draft = (): ProfileAppearance => {
-    const custom = normalizeProfileName(name());
+    const custom = customName();
     return {
-      ...(custom !== undefined && custom !== user().name ? { displayName: custom } : {}),
+      ...(custom !== undefined ? { displayName: custom } : {}),
       ...choiceAppearance(choice()),
     };
   };
@@ -105,9 +117,9 @@ export function ProfileEditSheet(props: ProfileEditSheetProps): JSX.Element {
   const done = (): void => {
     const profile = props.profile;
     if (!profile) return;
-    const look = draft();
     props.onSave(profile, {
-      displayName: look.displayName ?? null,
+      // An untouched field never creates (or changes) a custom name.
+      ...(edited() ? { displayName: customName() ?? null } : {}),
       ...choicePatch(choice()),
     });
   };
@@ -226,13 +238,29 @@ export function ProfileEditSheet(props: ProfileEditSheetProps): JSX.Element {
             layout={keyboardLayout()}
             value={name()}
             maxLength={MAX_PROFILE_NAME_LENGTH}
-            onInput={setName}
+            onInput={(value) => {
+              setEdited(true);
+              setName(value);
+            }}
             onDone={done}
           />
         </div>
       </FocusGroup>
     </Sheet>
   );
+}
+
+/**
+ * What the name field starts with: the custom name, else the server's name
+ * if it can be typed as is (at most 24 characters, no surrounding spaces).
+ * A longer server name stays empty and shows as the placeholder: the first
+ * key starts a new name instead of editing a cut-off one.
+ */
+export function initialName(profile: Pick<Profile, 'user' | 'appearance'>): string {
+  const custom = profile.appearance?.displayName;
+  const name = custom === undefined ? undefined : normalizeProfileName(custom);
+  if (name !== undefined) return name;
+  return normalizeProfileName(profile.user.name) === profile.user.name ? profile.user.name : '';
 }
 
 /** The server's user picture for a swatch, if the user has one. */

@@ -281,12 +281,13 @@ describe('settings screen', () => {
     });
   });
 
-  it('offers the buffer after a stall in the advanced section', async () => {
+  it('offers rebuffering in the advanced section (off by default)', async () => {
     const { host } = await openSettings();
     await click(row(host, 'advanced'));
-    expect(value(host, 'rebuffer')).toBe('Default');
+    expect(row(host, 'rebuffer').textContent).toContain('Rebuffering');
+    expect(value(host, 'rebuffer')).toBe('Off');
     await click(row(host, 'rebuffer'));
-    expect(row(host, 'rebuffer-0').textContent).toContain('Default');
+    expect(row(host, 'rebuffer-0').textContent).toContain('Off');
     await click(row(host, 'rebuffer-20'));
     expect(stored().advanced).toMatchObject({ rebufferSeconds: 20 });
     expect(value(host, 'rebuffer')).toBe('20 s');

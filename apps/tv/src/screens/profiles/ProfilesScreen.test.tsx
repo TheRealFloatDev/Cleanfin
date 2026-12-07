@@ -319,6 +319,68 @@ describe('edit profile', () => {
     });
   });
 
+  it('the selected "Default" swatch shows the check instead of the initials', async () => {
+    const { host } = await openEditor();
+    const swatch = byTestId(host, 'profile-edit-swatch-default');
+    expect(swatch?.classList.contains('is-selected')).toBe(true);
+    // The initials sit in the content layer that gives way to the check mark …
+    const initialsEl = swatch?.querySelector('.pf-edit__swatch-initials');
+    expect(initialsEl?.parentElement?.classList.contains('cf-swatch__content')).toBe(true);
+    // … which swatch.css hides while selected (no "M✓V"; jsdom loads no CSS,
+    // the look is checked in the browser).
+  });
+
+  it('changing only the colour never writes a name (long or padded server names)', async () => {
+    const LONG = 'Maximilian Alexander von Hohenberg';
+    for (const serverName of [LONG, '  Anna  ']) {
+      const user = { ...ANNA, user: { ...ANNA.user, name: serverName } };
+      const { host, services } = await openEditor([user, BEN]);
+      if (serverName === LONG) {
+        // Longer than can be typed: empty field, the full name as placeholder.
+        expect(nameField(host)).toBe('');
+        expect(byTestId(host, 'profile-edit-name')?.textContent).toContain(LONG);
+      }
+      await step('ArrowLeft');
+      await step('ArrowDown');
+      await step('ArrowRight');
+      await step('Enter'); // a colour
+      await step('ArrowDown');
+      expect(focusedText(host)).toBe('Done');
+      await step('Enter');
+      const appearance = services.profileStore.getProfile(ANNA.id)?.appearance;
+      expect(appearance).not.toHaveProperty('displayName');
+      expect(appearance?.color).toBeDefined();
+      expect(tile(host, ANNA)?.querySelector('.pf-tile__name')?.textContent).toBe(serverName);
+      stopApp();
+    }
+  });
+
+  it('typing over a long server name starts a new name; an existing custom name stays untouched', async () => {
+    const LONG = 'Maximilian Alexander von Hohenberg';
+    const long = { ...ANNA, user: { ...ANNA.user, name: LONG } };
+    const first = await openEditor([long, BEN]);
+    typeText('Max');
+    await settle();
+    expect(nameField(first.host)).toBe('Max');
+    press('Enter');
+    await settle();
+    expect(first.services.profileStore.getProfile(ANNA.id)?.appearance).toEqual({
+      displayName: 'Max',
+    });
+    stopApp();
+
+    const custom = { ...long, appearance: { displayName: 'Opa', color: 'plum' as const } };
+    const second = await openEditor([custom, BEN]);
+    expect(nameField(second.host)).toBe('Opa');
+    await step('ArrowLeft');
+    await step('ArrowDown');
+    await step('ArrowRight');
+    await step('Enter');
+    await step('ArrowDown');
+    await step('Enter');
+    expect(second.services.profileStore.getProfile(ANNA.id)?.appearance?.displayName).toBe('Opa');
+  });
+
   it('offers the server picture when the user has one', async () => {
     const { host, services } = await openEditor([ANNA_IMG]);
     expect(byTestId(host, 'profile-edit-swatch-image')).not.toBeNull();
@@ -398,6 +460,7 @@ describe('expired sign-in (401)', () => {
     await step('Enter'); // "Sign In with Password": the user is fixed
     expect(topScreen(host)).toBe('loginPassword');
     expect(byTestId(host, 'login-user')?.textContent).toContain('Anna');
+    expect(byTestId(host, 'login-user-account')).toBeNull(); // no second "Anna"
     expect(byTestId(host, 'field-username')).toBeNull();
     typeText('pw');
     press('Enter');
@@ -426,7 +489,16 @@ describe('expired sign-in (401)', () => {
     });
     await step('Enter');
     await settle();
+    // The re-sign-in screens show the profile as the tile does: "Mama", teal.
+    expect(byTestId(host, 'quick-connect-eyebrow')?.textContent).toBe('Mama · Living Room');
     await step('Enter');
+    const user = byTestId(host, 'login-user');
+    expect(user?.querySelector('.ob-user__name')?.textContent).toBe('Mama');
+    // The account name stays visible as the second line.
+    expect(byTestId(host, 'login-user-account')?.textContent).toBe('Anna');
+    const avatar = user?.querySelector('.pf-avatar');
+    expect(avatar?.getAttribute('data-color')).toBe('teal');
+    expect(avatar?.textContent).toBe('M');
     typeText('pw');
     press('Enter');
     await settle();

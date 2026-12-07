@@ -1,10 +1,19 @@
-import type { ItemKind, MediaItem, PublicUser, ServerInfo } from '@cleanfin/core';
+import type {
+  ItemKind,
+  MediaItem,
+  ProfileAppearance,
+  PublicUser,
+  ServerInfo,
+} from '@cleanfin/core';
 
 /** A user the sign-in should start with (re-login after an expired token, a public user). */
 export interface LoginUserHint {
   readonly id: string;
+  /** The server's user name (signs in). */
   readonly name: string;
   readonly primaryImageTag?: string;
+  /** The profile's local look (re-login): shown instead of the server's name and image. */
+  readonly appearance?: ProfileAppearance;
 }
 
 /**
