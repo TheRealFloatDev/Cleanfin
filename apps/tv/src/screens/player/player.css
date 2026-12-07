@@ -686,7 +686,7 @@
   margin-top: var(--cf-space-5);
 }
 
-/* Stacked full width: "Jetzt abspielen" + "Abbrechen" do not fit side by side. */
+/* Stacked full width: "Jetzt abspielen" + "Abspann ansehen" do not fit side by side. */
 .nextup__button + .nextup__button {
   margin-top: var(--cf-space-3);
 }
