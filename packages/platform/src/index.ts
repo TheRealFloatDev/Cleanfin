@@ -53,6 +53,7 @@ export { editableKind, mapKeyEvent, TIZEN_KEY_CODES, WEBOS_KEY_CODES } from './k
 export {
   capabilityEntryFor,
   DEFAULT_WEBOS_CAPABILITY_OVERRIDES,
+  detectWebosVersion,
   resolveWebosCapabilities,
   WEBOS_CAPABILITY_TABLE,
   webosVersionFromChromium,
@@ -61,6 +62,8 @@ export {
   type Evidence,
   type WebosCapabilityEntry,
   type WebosCapabilityOverrides,
+  type WebosVersionDetection,
+  type WebosVersionHints,
 } from './webos-capabilities';
 export { createMediaProbe, type MediaProbe } from './probe';
 export { normalizeDolbyVision } from './capabilities';

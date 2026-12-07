@@ -19,6 +19,8 @@ export type UiSoundVolumeSetting = 'low' | 'medium' | 'high';
 export type DolbyVisionMkvSetting = 'remux' | 'hdr10Fallback' | 'directPlay';
 /** "Still watching?" after this many automatically started episodes; `0` = never ask. */
 export type StillWatchingSetting = 0 | 2 | 3 | 4;
+/** Seconds of buffer to build up after a stall before playing on; `0` = off. */
+export type RebufferSetting = 0 | 10 | 20 | 30;
 /** Codecs whose detected support can be forced on or off. */
 export type CodecOverrideKey = 'hevc' | 'av1' | 'ac3' | 'eac3' | 'dts' | 'truehd';
 /** `auto`: what the platform detects; `on` / `off`: forced. */
@@ -52,6 +54,8 @@ export interface AdvancedSettings {
   readonly autoSelectBurnIn: boolean;
   /** Show the playback stats overlay when the player opens. */
   readonly statsOverlay: boolean;
+  /** Buffer to build up after a stall (core `rebufferTargetSeconds`); `0` = off. */
+  readonly rebufferSeconds: RebufferSetting;
 }
 
 export interface Settings {
@@ -106,6 +110,7 @@ export const DEFAULT_SETTINGS: Settings = {
     passthrough: true,
     autoSelectBurnIn: false,
     statsOverlay: false,
+    rebufferSeconds: 0,
   },
 };
 
@@ -113,6 +118,9 @@ export const DEFAULT_SETTINGS: Settings = {
 export const BITRATE_PRESETS = [
   120_000_000, 80_000_000, 60_000_000, 40_000_000, 20_000_000, 10_000_000, 4_000_000,
 ] as const;
+
+/** Choices of the "Buffer after a stall" setting (`0` = off). */
+export const REBUFFER_OPTIONS: readonly RebufferSetting[] = [0, 10, 20, 30];
 
 /** Choices of the "Still watching?" setting (`0` = off). */
 export const STILL_WATCHING_OPTIONS: readonly StillWatchingSetting[] = [0, 2, 3, 4];
@@ -280,6 +288,7 @@ export function sanitize(
       passthrough: pick('passthrough', f.advanced.passthrough, isBoolean, advanced),
       autoSelectBurnIn: pick('autoSelectBurnIn', f.advanced.autoSelectBurnIn, isBoolean, advanced),
       statsOverlay: pick('statsOverlay', f.advanced.statsOverlay, isBoolean, advanced),
+      rebufferSeconds: pick('rebufferSeconds', f.advanced.rebufferSeconds, isRebuffer, advanced),
     },
   };
   return { settings, repaired };
@@ -359,6 +368,10 @@ function isLanguageCodeOrNull(value: unknown): value is string | null {
   return (
     value === null || (typeof value === 'string' && /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(value))
   );
+}
+
+function isRebuffer(value: unknown): value is RebufferSetting {
+  return value === 0 || value === 10 || value === 20 || value === 30;
 }
 
 function isStillWatching(value: unknown): value is StillWatchingSetting {

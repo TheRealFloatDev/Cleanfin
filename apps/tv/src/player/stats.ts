@@ -8,6 +8,7 @@ import { channelLabel } from '@cleanfin/core';
 import type { I18n, MessageKey } from '../i18n';
 import { bitrateLabel, languageName } from './format';
 import type { PlaybackEngine } from './html-video-backend';
+import { ORIGINAL_BITRATE } from './quality';
 
 export interface StatsRow {
   readonly label: string;
@@ -42,7 +43,8 @@ export interface StatsInput {
     | 'audioStreamIndex'
     | 'subtitleTracks'
     | 'rate'
-  >;
+  > &
+    Partial<Pick<PlayerSnapshot, 'maxBitrateOverride' | 'rebuffer'>>;
   readonly capabilities?: Pick<MediaCapabilities, 'audioPassthrough'> | undefined;
   readonly engine?: PlaybackEngine | undefined;
   /** Live values of the `<video>` element. */
@@ -59,9 +61,28 @@ export interface StatsInput {
   readonly serverVersion?: string | undefined;
   /** Bitrate limit from the settings (bit/s), `null` = automatic. */
   readonly maxBitrate: number | null;
+  /** "Buffer after a stall" setting (seconds), `0`/absent = off. */
+  readonly rebufferSeconds?: number | undefined;
 }
 
 type StatsI18n = Pick<I18n, 't' | 'has' | 'formatNumber' | 'formatClock'>;
+
+/** `12 s ahead`, plus the target of the buffer hold after a stall when it is on. */
+function bufferValue(input: StatsInput, i18n: StatsI18n): string {
+  const { snapshot } = input;
+  const ahead = i18n.t('player.stats.bufferAhead', {
+    value: i18n.formatNumber(Math.max(0, snapshot.bufferedSeconds - snapshot.positionSeconds), {
+      maximumFractionDigits: 1,
+    }),
+  });
+  // A hold may wait for less than the setting (a buffer cap the TV showed).
+  const target = snapshot.rebuffer?.targetSeconds ?? input.rebufferSeconds ?? 0;
+  if (!(target > 0)) return ahead;
+  const targetText = i18n.t('player.stats.bufferTarget', {
+    value: i18n.formatNumber(target, { maximumFractionDigits: 1 }),
+  });
+  return `${ahead} · ${targetText}`;
+}
 
 /** Query parameters of a stream URL, keys in lower case. */
 function urlParams(url: string): Map<string, string> {
@@ -253,9 +274,16 @@ export function buildStats(input: StatsInput, i18n: StatsI18n): StatsSection[] {
     const bitrate = bitrateLabel(plan.mediaSource.bitrate, i18n);
     if (bitrate) playback.push({ label: i18n.t('player.stats.bitrate'), value: bitrate });
   }
+  // The quality chosen in the player replaces the setting.
+  const override =
+    snapshot.maxBitrateOverride === ORIGINAL_BITRATE
+      ? i18n.t('player.quality.original')
+      : bitrateLabel(snapshot.maxBitrateOverride, i18n);
   playback.push({
     label: i18n.t('player.stats.maxBitrate'),
-    value: bitrateLabel(input.maxBitrate ?? undefined, i18n) ?? i18n.t('player.stats.automatic'),
+    value: override
+      ? i18n.t('player.stats.maxBitrateOverride', { value: override })
+      : (bitrateLabel(input.maxBitrate ?? undefined, i18n) ?? i18n.t('player.stats.automatic')),
   });
   if (snapshot.attempts.length > 1 || snapshot.attempts.some((a) => a.error)) {
     playback.push({
@@ -383,11 +411,8 @@ export function buildStats(input: StatsInput, i18n: StatsI18n): StatsSection[] {
     },
     {
       label: i18n.t('player.stats.buffer'),
-      value: i18n.t('player.stats.bufferAhead', {
-        value: i18n.formatNumber(Math.max(0, snapshot.bufferedSeconds - snapshot.positionSeconds), {
-          maximumFractionDigits: 1,
-        }),
-      }),
+      value: bufferValue(input, i18n),
+      warn: snapshot.rebuffer !== undefined,
     },
   ];
   const dropped = input.video?.droppedFrames;

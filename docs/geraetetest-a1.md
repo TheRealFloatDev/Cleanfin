@@ -56,6 +56,14 @@ den Paket-READMEs als „nur am Fernseher prüfbar“ markiert ist. Jeder Punkt:
       ohne Sonderrechte; `requiredACG` wird auf webOS 6 laut LG ignoriert);
       `localStorage.getItem('cleanfin:deviceId')` beginnt mit `lg-` (Hardware-ID) oder
       `cf-` (Zufall: Luna zu langsam oder abgelehnt)?
+- [ ] **webOS-Version aus Chromium.** Der A1 meldet `platformVersionMajor` 3 (das ist
+      die Firmware-Hauptversion 03.x, nicht webOS). Cleanfin liest die Version deshalb
+      zuerst aus dem Chromium im User-Agent (79 → webOS 6), dann aus `sdkVersion`, und
+      `platformVersionMajor` nur, wenn der Wert plausibel ist (≥ 4). _Erwartet:_ Gerät &
+      App zeigt „webOS 6“, Quelle User-Agent; auf der Codec-Seite steht AV1 in der
+      Liste (webOS 6 dekodiert AV1 bis 4K). _Notieren:_ angezeigte Version und Quelle,
+      Firmware, Chromium-Version, ob AV1 aufgeführt ist; mit einem AV1-Titel prüfen, ob
+      er direkt abgespielt wird.
 
   ```js
   function luna(uri, params) {
@@ -222,6 +230,25 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
       beendet, Fortschritt gespeichert (Stoppmeldung per `keepalive`-Fetch bei
       `pagehide`). _Notieren:_ gespeicherte Position, ob die Sitzung im Dashboard
       hängen bleibt.
+
+- [ ] **Qualität im Player.** _Tun:_ M1 direkt abspielen, Panel → Qualität →
+      „1080p · 10 Mbit/s“, danach „720p · 4 Mbit/s“, zurück auf „Automatisch“.
+      _Erwartet:_ jeder Wechsel startet den Stream an derselben Stelle neu
+      (Transkodierung bzw. wieder Direktwiedergabe); Statistik zeigt
+      „Bitrate-Grenze … (im Player gewählt)“; die Wahl gilt nur für diese Wiedergabe.
+      Lehnt der Server die Qualität ab, erscheint „Der Server lässt diese Qualität nicht
+      zu.“ und die vorherige Qualität läuft weiter. _Notieren:_ Dauer OK → Bild je
+      Wechsel (im Browser-Test gegen den Demo-Server: Transkodierung 720p ca. 12–17 s,
+      zurück auf Direktwiedergabe ca. 1,5 s), Bildaussetzer, ob das Panel stehen bleibt.
+- [ ] **Puffer nach Nachladen bei 4K.** _Tun:_ Einstellungen → Erweitert → Puffer nach
+      Nachladen auf 30 s, M1 per WLAN abspielen (gern weit vom Router), Statistik an.
+      _Erwartet:_ nach einem echten Hänger hält der Player an und zeigt
+      „Puffern … x / 30 s“, bis 30 s vorgeladen sind; wächst der Puffer 8 s lang nicht
+      mehr, geht es früher weiter und der erreichte Wert gilt für diesen Titel als
+      Obergrenze (Konsole: `buffer hold ended (stagnant)`). _Notieren:_ tatsächliche
+      Puffer-Obergrenze des TVs bei 4K-HEVC (Statistik „Puffer“; Media-Element und
+      hls.js mit 60 s / 150 MB), ob `progress`-Events auch im Pausezustand kommen (die
+      Anzeige zählt sonst nur halbsekündlich über `buffered` hoch), Dauer der Pause.
 
 ## 8. Lebenszyklus und System
 

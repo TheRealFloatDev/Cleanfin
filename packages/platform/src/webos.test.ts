@@ -20,6 +20,7 @@ const UA_WEBOS6 =
 const UA_WEBOS22 =
   'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/87.0.4280.88 Safari/537.36 WebAppManager';
 
+const AV1_MIME = 'video/mp4; codecs="av01.0.13M.10"';
 const SYSPROP = 'luna://com.webos.service.tv.systemproperty/getSystemInfo';
 const DEVICE_ID = 'luna://com.webos.service.sm/deviceid/getIDs';
 
@@ -334,14 +335,97 @@ describe('webOS platform', () => {
       expect((await platform.getSystemInfo()).webosVersion).toBe(22);
     });
 
-    it('prefers platformVersionMajor from webOSSystem.deviceInfo', async () => {
+    it('prefers the Chromium major over platformVersionMajor', async () => {
       const win = fakeWindow({
         webOSSystem: { value: { deviceInfo: '{"platformVersionMajor":"7"}' } },
       });
       ({ platform } = setup({}, { window: win }));
       expect(await platform.getSystemInfo()).toMatchObject({
+        webosVersion: 6,
+        webosVersionSource: 'userAgent',
+      });
+    });
+
+    it('detects the real LG A1 (firmware 03.xx as platformVersionMajor) as webOS 6', async () => {
+      const win = fakeWindow({
+        webOSSystem: {
+          value: {
+            deviceInfo: JSON.stringify({
+              modelName: 'OLED55A19LA',
+              platformVersion: '03.30.85',
+              platformVersionMajor: 3,
+            }),
+          },
+        },
+      });
+      const fake = fakeBridgeFactory({ [SYSPROP]: () => A1_SYSTEM_INFO });
+      platform = createWebosPlatform({
+        window: win,
+        userAgent: UA_WEBOS6,
+        luna: createLunaClient({ createBridge: fake.factory, timeoutMs: 100 }),
+        probe: fakeProbe([AV1_MIME]),
+      });
+      expect(await platform.getSystemInfo()).toMatchObject({
+        webosVersion: 6,
+        webosVersionSource: 'userAgent',
+        chromium: 79,
+        firmwareVersion: '03.30.85',
+      });
+      // webOS 6 capability entry: AV1 (probe-gated) is offered, webOS 4 would drop it.
+      const caps = await platform.getMediaCapabilities();
+      expect(caps.video.map((v) => v.codec)).toContain('av1');
+    });
+
+    it('uses the same detection for start-critical paths without Luna', async () => {
+      vi.useFakeTimers();
+      const win = fakeWindow({
+        webOSSystem: { value: { deviceInfo: '{"platformVersionMajor":3}' } },
+      });
+      const fake = fakeBridgeFactory({ [SYSPROP]: 'hang', [DEVICE_ID]: 'hang' });
+      platform = createWebosPlatform({
+        window: win,
+        userAgent: UA_WEBOS6,
+        luna: createLunaClient({ createBridge: fake.factory, timeoutMs: 3000 }),
+        probe: fakeProbe([AV1_MIME]),
+      });
+      const pending = platform.getMediaCapabilities();
+      await vi.advanceTimersByTimeAsync(DEFAULT_STARTUP_TIMEOUT_MS);
+      expect((await pending).video.map((v) => v.codec)).toContain('av1');
+    });
+
+    it('uses the Luna sdkVersion without a Chromium in the user agent', async () => {
+      const win = fakeWindow({
+        webOSSystem: { value: { deviceInfo: '{"platformVersionMajor":"3"}' } },
+      });
+      ({ platform } = setup(
+        { [SYSPROP]: () => ({ ...A1_SYSTEM_INFO, sdkVersion: '7.2.0' }) },
+        { window: win, userAgent: 'Mozilla/5.0 (Web0S; Linux/SmartTV)' },
+      ));
+      expect(await platform.getSystemInfo()).toMatchObject({
+        webosVersion: 22,
+        webosVersionSource: 'sdkVersion',
+      });
+    });
+
+    it('uses a plausible platformVersionMajor only as a last resort', async () => {
+      const win = fakeWindow({
+        webOSSystem: { value: { deviceInfo: '{"platformVersionMajor":"7"}' } },
+      });
+      ({ platform } = setup({}, { window: win, userAgent: 'Mozilla/5.0 (Web0S; Linux/SmartTV)' }));
+      expect(await platform.getSystemInfo()).toMatchObject({
         webosVersion: 22,
         webosVersionSource: 'deviceInfo',
+      });
+    });
+
+    it('ignores an implausible platformVersionMajor (firmware major)', async () => {
+      const win = fakeWindow({
+        webOSSystem: { value: { deviceInfo: '{"platformVersionMajor":"3"}' } },
+      });
+      ({ platform } = setup({}, { window: win, userAgent: 'Mozilla/5.0 (Web0S; Linux/SmartTV)' }));
+      expect(await platform.getSystemInfo()).toMatchObject({
+        webosVersion: 6,
+        webosVersionSource: 'fallback',
       });
     });
 

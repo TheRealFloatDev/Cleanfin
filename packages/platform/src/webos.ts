@@ -24,9 +24,8 @@ import type { MediaCapabilities, Platform, Subscribable } from './types';
 import { createValue, Disposer, readOnly } from './value';
 import {
   capabilityEntryFor,
+  detectWebosVersion,
   resolveWebosCapabilities,
-  webosVersionFromChromium,
-  webosVersionFromPlatformMajor,
   type WebosCapabilityOverrides,
 } from './webos-capabilities';
 
@@ -83,7 +82,10 @@ export interface WebosPlatformOptions {
 export interface WebosSystemInfo {
   /** Marketing version (6 = webOS 6.0, 22 = webOS 22 …). */
   readonly webosVersion: number;
-  /** How `webosVersion` was determined. */
+  /**
+   * How `webosVersion` was determined (priority: user agent → Luna sdkVersion
+   * → plausible `platformVersionMajor` → fallback).
+   */
   readonly webosVersionSource: 'deviceInfo' | 'userAgent' | 'sdkVersion' | 'fallback';
   readonly chromium: number | null;
   /** e.g. `OLED55A19LA`. */
@@ -225,18 +227,12 @@ export function createWebosPlatform(options: WebosPlatformOptions = {}): WebosPl
     const platformMajor = majorOf(local.platformVersionMajor);
     const sdkMajor = majorOf(sdkVersion);
 
-    let webosVersion = FALLBACK_WEBOS_VERSION;
-    let webosVersionSource: WebosSystemInfo['webosVersionSource'] = 'fallback';
-    if (platformMajor !== null) {
-      webosVersion = webosVersionFromPlatformMajor(platformMajor);
-      webosVersionSource = 'deviceInfo';
-    } else if (chromium !== null) {
-      webosVersion = webosVersionFromChromium(chromium);
-      webosVersionSource = 'userAgent';
-    } else if (sdkMajor !== null) {
-      webosVersion = webosVersionFromPlatformMajor(sdkMajor);
-      webosVersionSource = 'sdkVersion';
-    }
+    // Chromium first: `platformVersionMajor` is the firmware major on real TVs
+    // (LG A1 / webOS 6 reports 3). See detectWebosVersion for the full rule.
+    const { webosVersion, source: webosVersionSource } = detectWebosVersion(
+      { chromium, sdkMajor, platformMajor },
+      FALLBACK_WEBOS_VERSION,
+    );
 
     return {
       webosVersion,

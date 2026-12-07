@@ -619,6 +619,10 @@ export function createHtmlVideoBackend(
       return true;
     },
 
+    // Read on demand: the controller polls it while it holds playback for a
+    // buffer (paused element: no `timeupdate`, and `progress` is throttled).
+    bufferedEnd: () => (current?.loaded ? bufferedEnd(video.buffered, video.currentTime) : NaN),
+
     get currentTime() {
       return video.currentTime;
     },

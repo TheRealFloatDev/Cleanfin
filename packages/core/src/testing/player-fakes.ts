@@ -57,6 +57,8 @@ export class FakeBackend implements VideoBackend {
   duration = Number.NaN;
   audioTrackSupport = true;
   destroyed = false;
+  /** Optional `bufferedEnd()`: set a function to let the controller poll the buffer. */
+  bufferedEnd?: () => number;
   private listeners: ((event: VideoBackendEvent) => void)[] = [];
 
   load(source: VideoSource): void {

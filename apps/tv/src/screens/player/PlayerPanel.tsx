@@ -25,10 +25,23 @@ import {
 } from 'solid-js';
 import { useI18n } from '../../i18n';
 import { itemTitles, PLAYBACK_RATES, rateLabel, trackLabel } from '../../player/format';
+import {
+  qualityOptions,
+  qualityOptionText,
+  qualitySource,
+  sameQualityOptions,
+} from '../../player/quality';
 import type { PlayerState } from '../../player/state';
 
-export type PanelTab = 'info' | 'chapters' | 'audio' | 'subtitles' | 'speed';
-export const PANEL_TABS: readonly PanelTab[] = ['info', 'chapters', 'audio', 'subtitles', 'speed'];
+export type PanelTab = 'info' | 'chapters' | 'audio' | 'subtitles' | 'quality' | 'speed';
+export const PANEL_TABS: readonly PanelTab[] = [
+  'info',
+  'chapters',
+  'audio',
+  'subtitles',
+  'quality',
+  'speed',
+];
 
 export interface PlayerPanelProps {
   open: boolean;
@@ -44,6 +57,10 @@ export interface PlayerPanelProps {
   onAudio: (index: number) => void;
   onSubtitle: (index: number) => void;
   onRate: (rate: number) => void;
+  /** Quality for this playback: bit/s, `undefined` = automatic. */
+  onQuality: (bitsPerSecond: number | undefined) => void;
+  /** The global "Max. bitrate" setting (bit/s), `null` = automatic. */
+  maxBitrate: number | null;
 }
 
 const ENTER: MotionKeyframe[] = [
@@ -67,7 +84,7 @@ const MENU_PADDING = 16;
 
 /**
  * Panel from below (Down in the player): tabs Info · Chapters · Audio ·
- * Subtitles · Speed. Tabs switch on focus; a choice applies at once and the
+ * Subtitles · Quality · Speed. Tabs switch on focus; a choice applies at once and the
  * panel stays open. Up on the tab row or Back closes it. A glass look from
  * alpha and a gradient only – no backdrop blur over running video.
  */
@@ -167,6 +184,9 @@ export function PlayerPanel(props: PlayerPanelProps): JSX.Element {
                   testId="player-subtitle-menu"
                 />
               </Match>
+              <Match when={props.tab === 'quality'}>
+                <QualityMenu state={s} maxBitrate={props.maxBitrate} onSelect={props.onQuality} />
+              </Match>
               <Match when={props.tab === 'speed'}>
                 <ScrollMenu
                   count={PLAYBACK_RATES.length}
@@ -196,6 +216,64 @@ export function PlayerPanel(props: PlayerPanelProps): JSX.Element {
         </FocusScope>
       </div>
     </Presence>
+  );
+}
+
+/**
+ * Quality for this playback: "Automatic" (the global setting) with the
+ * source as detail, then fixed steps below the source. The rows stay the
+ * same objects while the stream restarts, so focus and scroll stay put.
+ */
+function QualityMenu(props: {
+  state: PlayerState;
+  maxBitrate: number | null;
+  onSelect: (bitsPerSecond: number | undefined) => void;
+}): JSX.Element {
+  const i18n = useI18n();
+  // The item's own media source objects: stable across restarts (a new plan
+  // carries a new copy of the same source).
+  const mediaSource = createMemo(() => {
+    const item = props.state.item();
+    const id = props.state.plan()?.mediaSource.id;
+    return item?.mediaSources.find((m) => m.id === id) ?? item?.mediaSources[0];
+  });
+  const source = createMemo(() => qualitySource(mediaSource()));
+  const options = createMemo(
+    () => qualityOptions(source(), props.maxBitrate, props.state.maxBitrateOverride()),
+    undefined,
+    { equals: sameQualityOptions },
+  );
+  const selected = (): number => {
+    const override = props.state.maxBitrateOverride();
+    return Math.max(
+      0,
+      options().findIndex((o) => o.bitrate === override),
+    );
+  };
+  return (
+    <ScrollMenu count={options().length} preferred={selected()} testId="player-quality-menu">
+      {(onFocus) => (
+        <For each={options()}>
+          {(option, i) => {
+            const text = (): { label: string; detail: string | undefined } =>
+              qualityOptionText(option, source(), props.maxBitrate, i18n);
+            return (
+              <MenuItem
+                label={text().label}
+                detail={text().detail}
+                checked={props.state.maxBitrateOverride() === option.bitrate}
+                onFocus={() => {
+                  onFocus(i());
+                }}
+                onSelect={() => {
+                  props.onSelect(option.bitrate);
+                }}
+              />
+            );
+          }}
+        </For>
+      )}
+    </ScrollMenu>
   );
 }
 

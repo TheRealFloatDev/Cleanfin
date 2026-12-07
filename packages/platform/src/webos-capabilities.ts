@@ -393,6 +393,68 @@ export function webosVersionFromPlatformMajor(major: number): number {
   return major <= 6 ? major : major + 15;
 }
 
+/** Upper bound for a plausible marketing version (guards against garbage values). */
+const MAX_PLAUSIBLE_WEBOS_VERSION = 40;
+
+export interface WebosVersionHints {
+  /** Chromium major from the user agent. */
+  readonly chromium: number | null;
+  /** Major of Luna `getSystemInfo.sdkVersion` (e.g. `6` from `6.4.0`, `7` on webOS 22). */
+  readonly sdkMajor: number | null;
+  /** `webOSSystem.deviceInfo.platformVersionMajor` (firmware major on some TVs!). */
+  readonly platformMajor: number | null;
+}
+
+export interface WebosVersionDetection {
+  readonly webosVersion: number;
+  readonly source: 'userAgent' | 'sdkVersion' | 'deviceInfo' | 'fallback';
+}
+
+/**
+ * Detects the webOS marketing version from the available hints.
+ *
+ * Priority:
+ * 1. Chromium major from the user agent (one Chromium per webOS release, see
+ *    the table). Only for a Chromium newer than the newest table entry the
+ *    table result is merely a lower bound: then the Luna `sdkVersion` wins if
+ *    it maps to a newer version (it names the real release, while the table
+ *    can only say "at least the newest known"). The capability entry is the
+ *    same either way (newest entry ≤ version), only the displayed version differs.
+ * 2. Luna `sdkVersion` major (same internal numbering as `platformVersionMajor`).
+ * 3. `platformVersionMajor` from `webOSSystem.deviceInfo` – last resort and
+ *    only if plausible (≥ the oldest table entry): on real TVs this field can
+ *    carry the firmware major (LG A1 on webOS 6 reports 3 for firmware 03.xx),
+ *    which would pick a too old capability profile.
+ * 4. {@link fallback} (the project baseline).
+ */
+export function detectWebosVersion(
+  hints: WebosVersionHints,
+  fallback: number,
+): WebosVersionDetection {
+  const oldest = WEBOS_CAPABILITY_TABLE[0]?.webosVersion ?? 4;
+  const newest = WEBOS_CAPABILITY_TABLE[WEBOS_CAPABILITY_TABLE.length - 1];
+  const plausible = (version: number): boolean =>
+    version >= oldest && version <= MAX_PLAUSIBLE_WEBOS_VERSION;
+  const sdkVersion = hints.sdkMajor === null ? null : webosVersionFromPlatformMajor(hints.sdkMajor);
+
+  if (hints.chromium !== null) {
+    const fromChromium = webosVersionFromChromium(hints.chromium);
+    const beyondTable = newest !== undefined && hints.chromium > newest.chromium;
+    if (beyondTable && sdkVersion !== null && plausible(sdkVersion) && sdkVersion > fromChromium) {
+      return { webosVersion: sdkVersion, source: 'sdkVersion' };
+    }
+    return { webosVersion: fromChromium, source: 'userAgent' };
+  }
+  if (sdkVersion !== null && plausible(sdkVersion)) {
+    return { webosVersion: sdkVersion, source: 'sdkVersion' };
+  }
+  if (hints.platformMajor !== null) {
+    const fromPlatform = webosVersionFromPlatformMajor(hints.platformMajor);
+    if (plausible(fromPlatform)) return { webosVersion: fromPlatform, source: 'deviceInfo' };
+  }
+  return { webosVersion: fallback, source: 'fallback' };
+}
+
 /** Table entry for a webOS version: the newest entry not newer than it, else the oldest. */
 export function capabilityEntryFor(webosVersion: number): WebosCapabilityEntry {
   const [oldest] = WEBOS_CAPABILITY_TABLE;

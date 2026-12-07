@@ -315,6 +315,14 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
   // Under the spinner: a reconnect (same stage, "2 of 3") or a fallback to
   // the next stage after a failed attempt.
   const busyText = (): string | undefined => {
+    // Holding after a stall until enough is buffered: show how far it is.
+    const hold = state.rebuffer();
+    if (hold) {
+      return i18n.t('player.bufferingProgress', {
+        ahead: Math.min(Math.floor(hold.aheadSeconds), Math.round(hold.targetSeconds)),
+        target: Math.round(hold.targetSeconds),
+      });
+    }
     const recovery = state.recovery();
     if (recovery) {
       return i18n.t('player.reconnecting', {
@@ -330,19 +338,36 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
   // Reconnecting shows at once (no delay: the user should know what happens).
   const reconnecting = (): boolean => state.recovery() !== undefined;
 
-  // "Subtitles stay off" (they would need burning in): a short notice.
-  const [notice, setNotice] = createSignal<string>();
+  // Short notices: "subtitles stay off" (they would need burning in), and a
+  // quality the server refused (the previous one plays on).
+  const [notice, setNotice] = createSignal<{ kind: 'subtitle' | 'quality'; text: string }>();
+  let noticeTimer: number | undefined;
+  const showNotice = (kind: 'subtitle' | 'quality', text: string): void => {
+    window.clearTimeout(noticeTimer);
+    setNotice({ kind, text });
+    noticeTimer = window.setTimeout(() => {
+      setNotice(undefined);
+    }, NOTICE_MS);
+  };
+  onCleanup(() => {
+    window.clearTimeout(noticeTimer);
+  });
   createEffect(
     on(state.skippedSubtitle, (skipped) => {
-      if (!skipped) return;
-      setNotice(i18n.t(skipped.forced ? 'player.skippedForcedSubtitle' : 'player.skippedSubtitle'));
-      const id = window.setTimeout(() => {
+      if (skipped) {
+        showNotice(
+          'subtitle',
+          i18n.t(skipped.forced ? 'player.skippedForcedSubtitle' : 'player.skippedSubtitle'),
+        );
+      } else if (untrack(notice)?.kind === 'subtitle') {
+        window.clearTimeout(noticeTimer);
         setNotice(undefined);
-      }, NOTICE_MS);
-      onCleanup(() => {
-        window.clearTimeout(id);
-        setNotice(undefined);
-      });
+      }
+    }),
+  );
+  createEffect(
+    on(state.qualityNotice, (refused) => {
+      if (refused) showNotice('quality', i18n.t('player.quality.rejected'));
     }),
   );
 
@@ -468,6 +493,7 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
       appVersion: __APP_VERSION__,
       serverVersion: session.profile.server.version,
       maxBitrate: settingsStore.settings.maxBitrate,
+      rebufferSeconds: settingsStore.settings.advanced.rebufferSeconds,
     };
   };
 
@@ -516,9 +542,14 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
         narrow={nextUpShown()}
       />
       <Show when={notice()}>
-        {(text) => (
-          <div class="player__notice" data-testid="player-notice" role="status">
-            {text()}
+        {(current) => (
+          <div
+            class="player__notice"
+            data-testid="player-notice"
+            data-kind={current().kind}
+            role="status"
+          >
+            {current().text}
           </div>
         )}
       </Show>
@@ -610,6 +641,10 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
         }}
         onRate={(rate) => {
           controller.setRate(rate);
+        }}
+        maxBitrate={settingsStore.settings.maxBitrate}
+        onQuality={(bitsPerSecond) => {
+          controller.setMaxBitrateOverride(bitsPerSecond);
         }}
       />
       <ErrorOverlay

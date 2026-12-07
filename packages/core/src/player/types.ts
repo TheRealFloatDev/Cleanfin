@@ -210,6 +210,43 @@ export interface PlayerSnapshot {
   readonly fallback?: FallbackState | undefined;
   /** Additive (optional): a subtitle left off because it would need burn-in (see {@link SkippedSubtitleNotice}). */
   readonly skippedSubtitle?: SkippedSubtitleNotice | undefined;
+  /**
+   * Additive (optional): bitrate limit (bit/s) chosen for this player with
+   * `setMaxBitrateOverride`; replaces `PlayerSettings.maxStreamingBitrate`.
+   * `undefined` = automatic (the setting applies).
+   */
+  readonly maxBitrateOverride?: number | undefined;
+  /** Additive (optional): the last quality change the server refused (see {@link QualityNotice}). */
+  readonly qualityNotice?: QualityNotice | undefined;
+  /**
+   * Additive (optional): set while playback is held after a stall to build
+   * up `PlayerSettings.rebufferTargetSeconds` of buffer (`status` stays
+   * `buffering`); `undefined` otherwise.
+   */
+  readonly rebuffer?: RebufferState | undefined;
+}
+
+/** A buffer hold after a stall (see {@link PlayerSettings.rebufferTargetSeconds}). */
+export interface RebufferState {
+  /** Seconds ahead of the position the hold waits for (the target, or a smaller observed cap). */
+  readonly targetSeconds: number;
+  /** Seconds buffered ahead of the position now. */
+  readonly aheadSeconds: number;
+}
+
+/**
+ * A quality change (`setMaxBitrateOverride`) whose stream could not be
+ * played (the server may not transcode, no compatible stream …): the
+ * previous limit was restored and playback continues there. A new object
+ * (new `id`) per refusal, so the UI can show one message each.
+ */
+export interface QualityNotice {
+  readonly id: number;
+  readonly kind: 'rejected';
+  /** The limit that was asked for (`undefined` = automatic). */
+  readonly requestedBitrate: number | undefined;
+  /** The limit that applies again. */
+  readonly restoredBitrate: number | undefined;
 }
 
 /** Player settings, read at each use (changes apply to the next load). */
@@ -270,6 +307,16 @@ export interface PlayerSettings {
   readonly trickplayWidth?: number | undefined;
   /** Skip specials when looking for the next episode. Default false. */
   readonly skipSpecials?: boolean | undefined;
+  /**
+   * After a stall during playback: once the backend can play again, hold
+   * (paused internally, `status` stays `buffering`) until this many seconds
+   * are buffered ahead, so one longer pause replaces many short ones. Ends
+   * early at the end of the stream, on user play/pause/seek/track or quality
+   * changes, or when the buffer stops growing for ~8 s (the platform caps
+   * its buffer; that cap is then used for later holds of the item).
+   * Default 0 = off.
+   */
+  readonly rebufferTargetSeconds?: number | undefined;
 }
 
 export interface PlayerControllerDeps {
@@ -335,6 +382,16 @@ export interface PlayerController extends Subscribable<PlayerSnapshot> {
   selectAudioTrack(index: number): void;
   /** `-1` turns subtitles off. */
   selectSubtitleTrack(index: number): void;
+  /**
+   * Bitrate limit for this player (bit/s; `undefined` = automatic, i.e.
+   * `PlayerSettings.maxStreamingBitrate`). Restarts the stream at the current
+   * position from the first stage, so the server can pick a transcode for a
+   * lower limit or direct play again for a higher one; tracks and rate are
+   * kept. Applies to later items of this controller (next episodes) too and
+   * ends with it. If the new stream fails before it plays, the previous
+   * limit is restored at the same position and `qualityNotice` is set.
+   */
+  setMaxBitrateOverride(bitsPerSecond: number | undefined): void;
   /** Uses the skip button (seek to the segment end; at an outro with a next episode, plays it). */
   skipSegment(): void;
   /** Hides the skip button for this segment. */

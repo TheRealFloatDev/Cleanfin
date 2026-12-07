@@ -337,7 +337,14 @@ export const en = {
       chapters: 'Chapters',
       audio: 'Audio',
       subtitles: 'Subtitles',
+      quality: 'Quality',
       speed: 'Speed',
+    },
+    quality: {
+      auto: 'Automatic',
+      original: 'Original',
+      setting: 'Setting · {value}',
+      rejected: 'The server doesn’t allow this quality.',
     },
     speedNormal: 'Normal',
     speedValue: '{value}×',
@@ -355,6 +362,7 @@ export const en = {
     statsHint: 'Technical details for this stream',
     adjusting: 'Adjusting playback…',
     buffering: 'Buffering…',
+    bufferingProgress: 'Buffering… {ahead} / {target} s',
     subtitleError: 'Subtitles could not be loaded.',
     error: {
       title: 'Can’t Play This Title',
@@ -458,6 +466,7 @@ export const en = {
       },
       buffer: 'Buffer',
       bufferAhead: '{value} s ahead',
+      bufferTarget: 'Target after a stall: {value} s',
       droppedFrames: 'Dropped frames',
       framesOf: '{dropped} of {total}',
       position: 'Position',
@@ -470,6 +479,7 @@ export const en = {
       server: 'Server',
       maxBitrate: 'Bitrate limit',
       automatic: 'Automatic',
+      maxBitrateOverride: '{value} (chosen in the player)',
       mbps: '{value} Mbit/s',
       kbps: '{value} kbit/s',
     },
@@ -796,6 +806,13 @@ export const en = {
     statsOverlay: {
       label: 'Playback Info',
       description: 'Shows details about the stream when the player opens.',
+    },
+    rebuffer: {
+      label: 'Buffer After a Stall',
+      description:
+        'After a stall, play on only once enough is loaded: one longer pause instead of many short ones. Helps on slow remote connections.',
+      off: 'Default',
+      seconds: '{value} s',
     },
     device: {
       label: 'Device & App',
