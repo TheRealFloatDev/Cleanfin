@@ -83,6 +83,14 @@ const RECOVERY_RESET_SECONDS = 30;
 const END_PAUSE_WINDOW_SECONDS = 1.5;
 const END_PAUSE_GRACE_MS = 1500;
 const MAX_BACKOFF_MS = 15_000;
+/** Buffer hold after a stall: how often the buffer is checked while held. */
+const HOLD_TICK_MS = 500;
+/** A hold ends when the buffer has not grown for this long (platform buffer cap). */
+const HOLD_STAGNANT_MS = 8000;
+/** Growth below this (seconds) does not count as growth. */
+const HOLD_GROWTH_SECONDS = 0.25;
+/** An observed cap below this is no cap but a dead connection: not remembered. */
+const MIN_BUFFER_CAP_SECONDS = 3;
 
 /** Whether `url` is a static file (seekable in the backend). */
 function isStaticUrl(url: string): boolean {
@@ -201,6 +209,17 @@ interface StreamState {
    * played since: a settled seek continues as `buffering`, not `playing`.
    */
   waitingForData: boolean;
+  /** A real stall (during playback): the next `playing` may start a buffer hold. */
+  stalled: boolean;
+}
+
+/** Playback held after a stall until enough is buffered. */
+interface BufferHold {
+  readonly stream: StreamState;
+  /** Highest buffered end seen (item time) and when it last grew. */
+  bestEnd: number;
+  lastGrowthAt: number;
+  timer: unknown;
 }
 
 interface LoadRequest {
@@ -296,6 +315,7 @@ const INITIAL: PlayerSnapshot = {
   skippedSubtitle: undefined,
   maxBitrateOverride: undefined,
   qualityNotice: undefined,
+  rebuffer: undefined,
 };
 
 /**
@@ -349,6 +369,10 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
    */
   let qualityChange: { previous: number | undefined; stage: FallbackStage } | undefined;
   let qualityNoticeId = 0;
+  /** Buffer hold after a stall, while active. */
+  let hold: BufferHold | undefined;
+  /** Buffer cap the platform showed during a hold of this item (seconds ahead). */
+  let bufferCap: number | undefined;
 
   // Stream: one per load (stage, restart for seek/track change).
   let loadGen = 0;
@@ -535,8 +559,18 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     stallTimer = undefined;
   };
 
+  /** Ends a buffer hold without resuming the backend. */
+  const clearHold = (): void => {
+    const current = hold;
+    if (!current) return;
+    hold = undefined;
+    cancelTimer(current.timer);
+    if (snapshot.rebuffer) set({ rebuffer: undefined });
+  };
+
   /** Drops the current stream (no reports) and every stream timer. */
   const dropStream = (): void => {
+    clearHold();
     loadGen++;
     loadAbort.abort();
     loadAbort = new AbortController();
@@ -628,6 +662,114 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         });
       }
     }, ms);
+  };
+
+  // ------------------------------------------------------------ buffer hold
+
+  const rebufferTarget = (): number => {
+    const target = settings().rebufferTargetSeconds ?? 0;
+    return Number.isFinite(target) && target > 0 ? target : 0;
+  };
+
+  /** What a hold waits for: the target, or just under a cap the platform showed. */
+  const holdTarget = (): number => {
+    const target = rebufferTarget();
+    return bufferCap === undefined ? target : Math.min(target, Math.max(1, bufferCap - 1));
+  };
+
+  const aheadSeconds = (): number =>
+    Math.max(0, snapshot.bufferedSeconds - snapshot.positionSeconds);
+
+  /** Enough is buffered, or the buffer reaches the end of the stream. */
+  const holdSatisfied = (): boolean => {
+    const end = snapshot.durationSeconds;
+    return (
+      aheadSeconds() >= holdTarget() || (end !== undefined && snapshot.bufferedSeconds >= end - 0.5)
+    );
+  };
+
+  /** Reads the buffer from the backend, if it can tell (no `timeupdate` while paused). */
+  const pollBuffer = (current: StreamState): void => {
+    const end = backend.bufferedEnd?.();
+    if (end === undefined || !Number.isFinite(end)) return;
+    const buffered = Math.max(snapshot.positionSeconds, current.offset + end);
+    if (buffered !== snapshot.bufferedSeconds) set({ bufferedSeconds: buffered });
+  };
+
+  /** Ends a hold and resumes the backend (`status` stays `buffering` until `playing`). */
+  const releaseHold = (reason: string): void => {
+    if (!hold) return;
+    log(`buffer hold ended (${reason}) at ${aheadSeconds().toFixed(1)} s ahead`);
+    clearHold();
+    if (snapshot.playWhenReady) backend.play();
+  };
+
+  /** Checks a running hold against the current buffer. */
+  const updateHold = (): void => {
+    const current = hold;
+    if (!current) return;
+    if (snapshot.bufferedSeconds > current.bestEnd + HOLD_GROWTH_SECONDS) {
+      current.bestEnd = snapshot.bufferedSeconds;
+      current.lastGrowthAt = clock.now();
+      // Data keeps arriving: the stall watchdog is for a dead connection only.
+      armStallWatchdog(current.stream);
+    }
+    if (holdSatisfied()) {
+      releaseHold('target reached');
+      return;
+    }
+    if (clock.now() - current.lastGrowthAt >= HOLD_STAGNANT_MS) {
+      // The platform buffers no further: play, and stop at this cap next time.
+      const ahead = aheadSeconds();
+      if (ahead >= MIN_BUFFER_CAP_SECONDS) bufferCap = ahead;
+      releaseHold('buffer stopped growing');
+      return;
+    }
+    const next = { targetSeconds: holdTarget(), aheadSeconds: aheadSeconds() };
+    const shown = snapshot.rebuffer;
+    if (
+      shown?.targetSeconds !== next.targetSeconds ||
+      Math.floor(shown.aheadSeconds * 2) !== Math.floor(next.aheadSeconds * 2)
+    ) {
+      set({ rebuffer: next });
+    }
+  };
+
+  const scheduleHoldTick = (current: BufferHold): void => {
+    current.timer = clock.setTimeout(() => {
+      current.timer = undefined;
+      if (hold !== current) return;
+      pollBuffer(current.stream);
+      updateHold();
+      if (hold === current) scheduleHoldTick(current);
+    }, HOLD_TICK_MS);
+  };
+
+  /**
+   * After a stall the backend can play again: pause it internally (status
+   * stays `buffering`) until `holdTarget()` seconds are buffered ahead.
+   * `false` when no hold is needed.
+   */
+  const startHold = (current: StreamState): boolean => {
+    if (!(rebufferTarget() > 0)) return false;
+    pollBuffer(current);
+    if (holdSatisfied()) return false;
+    const started: BufferHold = {
+      stream: current,
+      bestEnd: snapshot.bufferedSeconds,
+      lastGrowthAt: clock.now(),
+      timer: undefined,
+    };
+    hold = started;
+    backend.pause();
+    set({
+      status: 'buffering',
+      rebuffer: { targetSeconds: holdTarget(), aheadSeconds: aheadSeconds() },
+    });
+    armStallWatchdog(current);
+    scheduleHoldTick(started);
+    log(`holding playback until ${String(holdTarget())} s are buffered`);
+    return true;
   };
 
   // ------------------------------------------------------------ position
@@ -1047,6 +1189,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       reportOnPlay: reporting.started,
       playingSeen: false,
       waitingForData: false,
+      stalled: false,
     };
     stream = current;
     if (usesServerEncoding(plan) && plan.playSessionId) encodingSessions.add(plan.playSessionId);
@@ -1282,9 +1425,20 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       backend.pause();
       return;
     }
+    if (hold) {
+      // The platform resumed on its own while held: keep holding.
+      backend.pause();
+      armStallWatchdog(current);
+      return;
+    }
     // `playing` before `seeked` (play() + seek() while loading): `seeked`
     // settles the state and starts reporting.
     if (current.seeking !== undefined) return;
+    if (current.stalled) {
+      // Playable again after a stall: build up a buffer first (if configured).
+      current.stalled = false;
+      if (snapshot.status === 'buffering' && startHold(current)) return;
+    }
     set({ status: 'playing', seekTargetSeconds: undefined });
     if (!reporting.started) {
       startReporting(current);
@@ -1306,6 +1460,8 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
   };
 
   const onPaused = (current: StreamState): void => {
+    // The hold paused the backend itself: still `buffering`.
+    if (hold) return;
     const status = snapshot.status;
     if (status === 'ended' || status === 'seeking' || status === 'loading') return;
     cancelStall();
@@ -1375,14 +1531,35 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       recoveryBudget = undefined;
     }
     applyPosition(position, patch);
+    if (hold?.stream === current) updateHold();
   };
 
-  /** Optional backend `progress`: data is arriving, so the watchdogs start over. */
-  const onLoadProgress = (current: StreamState): void => {
+  /**
+   * Optional backend `progress`: data is arriving, so the watchdogs start
+   * over, and the buffered end moves on (also while paused, when no
+   * `timeupdate` comes).
+   */
+  const onLoadProgress = (current: StreamState, buffered: number | undefined): void => {
+    if (
+      buffered !== undefined &&
+      Number.isFinite(buffered) &&
+      current.loaded &&
+      current.seeking === undefined &&
+      snapshot.status !== 'seeking' &&
+      snapshot.status !== 'loading'
+    ) {
+      const end = Math.max(snapshot.positionSeconds, current.offset + buffered);
+      if (end !== snapshot.bufferedSeconds) set({ bufferedSeconds: end });
+    }
     if (!current.loaded) {
       armLoadWatchdog(current);
     } else if (!current.progressed && watchdog !== undefined) {
       armStartWatchdog(current);
+    }
+    if (hold?.stream === current) {
+      // While held only real growth counts (see updateHold).
+      updateHold();
+      return;
     }
     if (stallTimer !== undefined) armStallWatchdog(current);
   };
@@ -1427,7 +1604,11 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       case 'waiting':
         if (snapshot.status === 'playing') {
           set({ status: 'buffering' });
-          if (current.progressed) armStallWatchdog(current);
+          if (current.progressed) {
+            armStallWatchdog(current);
+            // A real stall: the next `playing` may hold for a buffer.
+            current.stalled = true;
+          }
         } else if (
           snapshot.status === 'seeking' ||
           snapshot.status === 'ready' ||
@@ -1452,7 +1633,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         streamFailed(current, classifyError(event));
         return;
       case 'progress':
-        onLoadProgress(current);
+        onLoadProgress(current, event.bufferedSeconds);
         return;
       case 'audioTrackChanged':
         return;
@@ -1495,6 +1676,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     cueKey = undefined;
     suspendedState = undefined;
     autoBurnInCandidate = undefined;
+    bufferCap = undefined;
     mediaSourceId = options.mediaSourceId;
     set({
       ...INITIAL,
@@ -1627,6 +1809,9 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       set({ seekTargetSeconds: target, positionSeconds: target });
       return;
     }
+    // A seek is no stall: no buffer hold for it.
+    current.stalled = false;
+    releaseHold('seek');
     cancelStall();
     if (current.seekMode === 'native') {
       current.seeking = target;
@@ -1759,6 +1944,8 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     userInput();
     const previous = bitrateOverride;
     bitrateOverride = value;
+    // Another bitrate fills a size-capped platform buffer differently.
+    bufferCap = undefined;
     set({ maxBitrateOverride: value });
     const current = stream;
     // Without a stream (not loaded yet, reconnecting, ended, error, suspended)
@@ -1796,6 +1983,11 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
           options: { ...suspendedState.options, paused: false },
         };
       }
+      // Play during a buffer hold: the user wants it now.
+      if (hold) {
+        releaseHold('play');
+        return;
+      }
       if (snapshot.playWhenReady) return;
       set({ playWhenReady: true });
       if (stream?.loaded) {
@@ -1814,6 +2006,15 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         };
       }
       if (!snapshot.playWhenReady) return;
+      if (stream) stream.stalled = false;
+      if (hold) {
+        // The backend is paused already (no `paused` event will come).
+        clearHold();
+        cancelStall();
+        set({ playWhenReady: false, status: 'paused' });
+        if (reporting.started) reportProgress();
+        return;
+      }
       set({ playWhenReady: false });
       if (stream?.loaded) {
         // The start watchdog only runs while playback is wanted (the load
@@ -1826,7 +2027,8 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     },
 
     togglePlay() {
-      if (snapshot.playWhenReady && snapshot.status !== 'ended') controller.pause();
+      // During a buffer hold the user sees a spinner: OK means "play now".
+      if (snapshot.playWhenReady && snapshot.status !== 'ended' && !hold) controller.pause();
       else controller.play();
     },
 

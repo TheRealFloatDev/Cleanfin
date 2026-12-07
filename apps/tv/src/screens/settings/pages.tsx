@@ -9,6 +9,7 @@ import type { I18n } from '../../i18n';
 import {
   BITRATE_PRESETS,
   CODEC_OVERRIDE_KEYS,
+  REBUFFER_OPTIONS,
   STILL_WATCHING_OPTIONS,
   type CodecOverrideKey,
   type CodecOverrideMode,
@@ -522,6 +523,22 @@ export function advancedPage(ctx: PagesContext): SettingsPage {
         current: () => advanced().autoSelectBurnIn,
         set: (value) => {
           s.update({ advanced: { autoSelectBurnIn: value } });
+        },
+      }),
+      choiceRow(ctx, {
+        key: 'rebuffer',
+        label: () => t('settingsScreen.rebuffer.label'),
+        description: () => t('settingsScreen.rebuffer.description'),
+        options: REBUFFER_OPTIONS.map((value) => ({
+          value,
+          label: () =>
+            value === 0
+              ? t('settingsScreen.rebuffer.off')
+              : t('settingsScreen.rebuffer.seconds', { value }),
+        })),
+        current: () => advanced().rebufferSeconds,
+        set: (value) => {
+          s.update({ advanced: { rebufferSeconds: value } });
         },
       }),
       toggleRow(ctx, {

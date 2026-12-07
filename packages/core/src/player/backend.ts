@@ -198,6 +198,13 @@ export interface VideoBackend {
    * unknown or nothing is loaded.
    */
   getAudioTracks?(): readonly BackendAudioTrack[];
+  /**
+   * Optional: end of the buffered range containing the position (backend
+   * timeline; = position if nothing is buffered), read on demand. Polled
+   * while the controller holds playback to build up a buffer (the element is
+   * paused then, so no `timeupdate` arrives).
+   */
+  bufferedEnd?(): number;
   /** Current position in seconds of the backend timeline. */
   readonly currentTime: number;
   /** Duration in seconds of the backend timeline (`NaN` if unknown). */

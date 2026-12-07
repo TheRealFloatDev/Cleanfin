@@ -1,7 +1,7 @@
 import type { VideoBackendEvent } from '@cleanfin/core';
 import { describe, expect, it, vi } from 'vitest';
 import { FakeVideo } from './fake-video';
-import { hlsFatalError, type HlsEngineFactory } from './hls-engine';
+import { HLS_MAX_BUFFER_SECONDS, hlsFatalError, type HlsEngineFactory } from './hls-engine';
 import {
   bufferedEnd,
   classifyMediaError,
@@ -10,6 +10,7 @@ import {
   type HtmlVideoBackendOptions,
 } from './html-video-backend';
 import { httpErrorDetails, type ProbeResult } from './media-errors';
+import { REBUFFER_OPTIONS } from '../settings';
 
 function manualTimers(): {
   timers: NonNullable<HtmlVideoBackendOptions['timers']>;
@@ -487,6 +488,23 @@ describe('createHtmlVideoBackend', () => {
     expect(events).toEqual([
       { type: 'audioTrackFailed', position: 1, detail: 'The platform did not switch the track' },
     ]);
+  });
+});
+
+describe('buffer while paused', () => {
+  it('bufferedEnd() reads video.buffered on demand (no timeupdate while paused)', () => {
+    const { video, backend } = setup();
+    expect(Number.isNaN(backend.bufferedEnd?.())).toBe(true); // nothing loaded
+    backend.load({ url: 'http://x/a.mp4', kind: 'file', mimeType: 'video/mp4', startSeconds: 0 });
+    becomeReady(video, 120);
+    video.fire('canplay');
+    video.advance(40);
+    video.buffered = { length: 1, start: () => 0, end: () => 52 };
+    expect(backend.bufferedEnd?.()).toBe(52);
+  });
+
+  it('hls.js buffers at least the largest buffer-after-stall target', () => {
+    expect(HLS_MAX_BUFFER_SECONDS).toBeGreaterThanOrEqual(Math.max(...REBUFFER_OPTIONS));
   });
 });
 

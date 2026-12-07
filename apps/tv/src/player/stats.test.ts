@@ -115,6 +115,19 @@ describe('stats overlay data', () => {
     expect(rows['Device › Server']).toBe('Jellyfin 10.11.2');
   });
 
+  it('adds the buffer-after-stall target when it is on (a hold may use a lower cap)', () => {
+    const buffer = (extra: Partial<StatsInput>): string | undefined =>
+      flat(buildStats(input(extra), i18n))['Buffer › Buffer'];
+    expect(buffer({})).toBe('30 s ahead');
+    expect(buffer({ rebufferSeconds: 20 })).toBe('30 s ahead · Target after a stall: 20 s');
+    expect(
+      buffer({
+        rebufferSeconds: 20,
+        snapshot: { ...input().snapshot, rebuffer: { targetSeconds: 7, aheadSeconds: 3 } },
+      }),
+    ).toBe('30 s ahead · Target after a stall: 7 s');
+  });
+
   it('shows the quality chosen in the player as the effective limit', () => {
     const rows = (override: number | undefined, maxBitrate: number | null): string | undefined =>
       flat(

@@ -315,6 +315,14 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
   // Under the spinner: a reconnect (same stage, "2 of 3") or a fallback to
   // the next stage after a failed attempt.
   const busyText = (): string | undefined => {
+    // Holding after a stall until enough is buffered: show how far it is.
+    const hold = state.rebuffer();
+    if (hold) {
+      return i18n.t('player.bufferingProgress', {
+        ahead: Math.min(Math.floor(hold.aheadSeconds), Math.round(hold.targetSeconds)),
+        target: Math.round(hold.targetSeconds),
+      });
+    }
     const recovery = state.recovery();
     if (recovery) {
       return i18n.t('player.reconnecting', {
@@ -485,6 +493,7 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
       appVersion: __APP_VERSION__,
       serverVersion: session.profile.server.version,
       maxBitrate: settingsStore.settings.maxBitrate,
+      rebufferSeconds: settingsStore.settings.advanced.rebufferSeconds,
     };
   };
 

@@ -24,5 +24,6 @@ export function playerSettingsFrom(settings: Settings, locale: Locale): PlayerSe
     stillWatchingAfterEpisodes: settings.stillWatching,
     maxStreamingBitrate: settings.maxBitrate ?? undefined,
     deviceProfile: { dolbyVisionMkvStrategy: settings.advanced.dolbyVisionMkv },
+    rebufferTargetSeconds: settings.advanced.rebufferSeconds,
   };
 }

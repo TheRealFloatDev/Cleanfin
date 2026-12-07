@@ -280,6 +280,17 @@ describe('settings screen', () => {
     });
   });
 
+  it('offers the buffer after a stall in the advanced section', async () => {
+    const { host } = await openSettings();
+    await click(row(host, 'advanced'));
+    expect(value(host, 'rebuffer')).toBe('Default');
+    await click(row(host, 'rebuffer'));
+    expect(row(host, 'rebuffer-0').textContent).toContain('Default');
+    await click(row(host, 'rebuffer-20'));
+    expect(stored().advanced).toMatchObject({ rebufferSeconds: 20 });
+    expect(value(host, 'rebuffer')).toBe('20 s');
+  });
+
   it('resets all settings after a confirmation', async () => {
     const { host } = await openSettings();
     await click(row(host, 'themeMusic'));

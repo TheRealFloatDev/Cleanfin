@@ -586,6 +586,18 @@ describe('PlayerScreen', () => {
     expect(t.q('player-error')?.textContent).toContain('could not find the stream (HTTP 404)');
   });
 
+  it('shows the progress of a buffer hold under the spinner', async () => {
+    const t = await mount();
+    await t.playing();
+    t.set({ status: 'buffering', rebuffer: { targetSeconds: 20, aheadSeconds: 6.7 } });
+    await tick(700);
+    expect(t.host.querySelector('.player__spinner')?.classList.contains('is-visible')).toBe(true);
+    expect(t.q('player-adjusting')?.textContent).toBe('Buffering… 6 / 20 s');
+    t.set({ status: 'playing', rebuffer: undefined });
+    await tick();
+    expect(t.q('player-adjusting')).toBeNull();
+  });
+
   it('shows "Reconnecting… (2 of 3)" at once while the controller reconnects', async () => {
     const t = await mount();
     await t.playing();

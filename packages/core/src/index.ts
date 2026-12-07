@@ -321,6 +321,7 @@ export type {
   PlayerSnapshot,
   PlayerStatus,
   QualityNotice,
+  RebufferState,
   StartOptions,
   SubtitleState,
 } from './player/types';

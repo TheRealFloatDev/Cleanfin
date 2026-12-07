@@ -34,6 +34,17 @@ export interface HlsEngineFactory {
   ): HlsEngine;
 }
 
+/**
+ * hls.js buffer ahead (seconds). Must cover the largest "buffer after a stall"
+ * target (`REBUFFER_OPTIONS`), or a hold could never complete in the browser.
+ */
+export const HLS_MAX_BUFFER_SECONDS = 60;
+/**
+ * hls.js buffer size limit (bytes; its default of 60 MB holds only ~6 s of a
+ * 80 Mbit/s 4K stream): ~30 s at 40 Mbit/s.
+ */
+export const HLS_MAX_BUFFER_BYTES = 150 * 1000 * 1000;
+
 /** How many times a media (decode) error is recovered before giving up – one budget for all paths. */
 export const MEDIA_RECOVERIES = 2;
 
@@ -86,9 +97,10 @@ export const hlsJsFactory: HlsEngineFactory = {
       // Transcodes need time for the first segments.
       manifestLoadingTimeOut: 20_000,
       fragLoadingTimeOut: 40_000,
-      // Keep memory flat: 30 s behind, 60 s ahead.
+      // Keep memory bounded: 30 s behind, up to 60 s ahead.
       backBufferLength: 30,
-      maxBufferLength: 60,
+      maxBufferLength: HLS_MAX_BUFFER_SECONDS,
+      maxBufferSize: HLS_MAX_BUFFER_BYTES,
       enableWorker: true,
       lowLatencyMode: false,
     });

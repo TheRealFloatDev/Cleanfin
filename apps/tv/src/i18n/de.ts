@@ -339,6 +339,7 @@ export const de: Translation = {
     statsHint: 'Technische Details zu diesem Stream',
     adjusting: 'Wiedergabe wird angepasst …',
     buffering: 'Puffern …',
+    bufferingProgress: 'Puffern … {ahead} / {target} s',
     subtitleError: 'Untertitel konnten nicht geladen werden.',
     error: {
       title: 'Wiedergabe nicht möglich',
@@ -444,6 +445,7 @@ export const de: Translation = {
       },
       buffer: 'Puffer',
       bufferAhead: '{value} s voraus',
+      bufferTarget: 'Ziel nach Hänger: {value} s',
       droppedFrames: 'Verlorene Bilder',
       framesOf: '{dropped} von {total}',
       position: 'Position',
@@ -773,6 +775,13 @@ export const de: Translation = {
     statsOverlay: {
       label: 'Wiedergabe-Info',
       description: 'Zeigt beim Öffnen des Players Details zum Stream.',
+    },
+    rebuffer: {
+      label: 'Puffer nach Nachladen',
+      description:
+        'Nach einem Hänger erst weiterspielen, wenn genug vorgeladen ist: eine längere Pause statt vieler kurzer. Hilft bei langsamen Fernverbindungen.',
+      off: 'Standard',
+      seconds: '{value} s',
     },
     device: {
       label: 'Gerät & App',

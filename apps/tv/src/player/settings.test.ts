@@ -15,6 +15,7 @@ describe('playerSettingsFrom', () => {
       stillWatchingAfterEpisodes: 3,
       maxStreamingBitrate: undefined,
       deviceProfile: { dolbyVisionMkvStrategy: 'remux' },
+      rebufferTargetSeconds: 0,
     });
   });
 
@@ -31,6 +32,7 @@ describe('playerSettingsFrom', () => {
         ...DEFAULT_SETTINGS.advanced,
         dolbyVisionMkv: 'hdr10Fallback',
         autoSelectBurnIn: true,
+        rebufferSeconds: 20,
       },
     };
     expect(playerSettingsFrom(settings, 'en')).toEqual({
@@ -44,6 +46,7 @@ describe('playerSettingsFrom', () => {
       stillWatchingAfterEpisodes: 0,
       maxStreamingBitrate: 10_000_000,
       deviceProfile: { dolbyVisionMkvStrategy: 'hdr10Fallback' },
+      rebufferTargetSeconds: 20,
     });
     expect(playerSettingsFrom({ ...settings, subtitleMode: 'off' }, 'en').tracks.subtitleMode).toBe(
       'off',

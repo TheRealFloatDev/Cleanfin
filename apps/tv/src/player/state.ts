@@ -11,6 +11,7 @@ const OPTIONAL_KEYS: readonly (keyof PlayerSnapshot)[] = [
   'skippedSubtitle',
   'maxBitrateOverride',
   'qualityNotice',
+  'rebuffer',
 ];
 
 /**

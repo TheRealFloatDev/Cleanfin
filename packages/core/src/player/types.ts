@@ -218,6 +218,20 @@ export interface PlayerSnapshot {
   readonly maxBitrateOverride?: number | undefined;
   /** Additive (optional): the last quality change the server refused (see {@link QualityNotice}). */
   readonly qualityNotice?: QualityNotice | undefined;
+  /**
+   * Additive (optional): set while playback is held after a stall to build
+   * up `PlayerSettings.rebufferTargetSeconds` of buffer (`status` stays
+   * `buffering`); `undefined` otherwise.
+   */
+  readonly rebuffer?: RebufferState | undefined;
+}
+
+/** A buffer hold after a stall (see {@link PlayerSettings.rebufferTargetSeconds}). */
+export interface RebufferState {
+  /** Seconds ahead of the position the hold waits for (the target, or a smaller observed cap). */
+  readonly targetSeconds: number;
+  /** Seconds buffered ahead of the position now. */
+  readonly aheadSeconds: number;
 }
 
 /**
@@ -293,6 +307,16 @@ export interface PlayerSettings {
   readonly trickplayWidth?: number | undefined;
   /** Skip specials when looking for the next episode. Default false. */
   readonly skipSpecials?: boolean | undefined;
+  /**
+   * After a stall during playback: once the backend can play again, hold
+   * (paused internally, `status` stays `buffering`) until this many seconds
+   * are buffered ahead, so one longer pause replaces many short ones. Ends
+   * early at the end of the stream, on user play/pause/seek/track or quality
+   * changes, or when the buffer stops growing for ~8 s (the platform caps
+   * its buffer; that cap is then used for later holds of the item).
+   * Default 0 = off.
+   */
+  readonly rebufferTargetSeconds?: number | undefined;
 }
 
 export interface PlayerControllerDeps {

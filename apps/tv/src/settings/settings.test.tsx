@@ -5,6 +5,7 @@ import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SettingsProvider } from './context';
 import {
+  applyPatch,
   capabilitiesDiffer,
   capabilityOverridesFrom,
   DEFAULT_SETTINGS,
@@ -56,7 +57,26 @@ describe('settings model', () => {
       passthrough: true,
       autoSelectBurnIn: false,
       statsOverlay: false,
+      rebufferSeconds: 0,
     });
+  });
+
+  it('accepts only the offered buffer-after-stall values', () => {
+    const read = (value: unknown) =>
+      parseSettings(
+        JSON.stringify({ version: 2, settings: { advanced: { rebufferSeconds: value } } }),
+      );
+    expect(read(20).settings.advanced.rebufferSeconds).toBe(20);
+    expect(read(20).status).toBe('ok');
+    for (const bad of [15, '10', -10, null]) {
+      expect(read(bad)).toMatchObject({
+        status: 'repaired',
+        settings: { advanced: { rebufferSeconds: 0 } },
+      });
+    }
+    expect(
+      applyPatch(DEFAULT_SETTINGS, { advanced: { rebufferSeconds: 30 } }).advanced.rebufferSeconds,
+    ).toBe(30);
   });
 
   it('round-trips through JSON', () => {
