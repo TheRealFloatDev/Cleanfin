@@ -7,18 +7,51 @@ export function defaultWindow(): Window | undefined {
   return typeof window === 'undefined' ? undefined : window;
 }
 
-/** Foreground state from the Page Visibility API (Chromium 79 has it unprefixed). */
+/**
+ * Input that only reaches an app in the foreground: if the visibility state
+ * still says hidden (a missed `visibilitychange` on a TV), it is wrong.
+ */
+const FOREGROUND_INPUT = ['keydown', 'mousedown', 'pointerdown'] as const;
+
+/**
+ * Foreground state from the Page Visibility API (Chromium 68+ has it
+ * unprefixed; `webkitHidden` / `webkitvisibilitychange` are read as a
+ * fallback). Key or pointer input proves the app is in the foreground and
+ * corrects a stuck `hidden` until the next `visibilitychange`.
+ */
 export function createVisibilitySignal(
   doc: Document | undefined,
   disposer: Disposer,
   extraVisibleEvents: readonly string[] = [],
 ): Subscribable<AppVisibility> {
-  const read = (): AppVisibility => (doc?.visibilityState === 'hidden' ? 'hidden' : 'visible');
+  const read = (): AppVisibility => {
+    if (!doc) return 'visible';
+    if (typeof doc.visibilityState === 'string') {
+      return doc.visibilityState === 'hidden' ? 'hidden' : 'visible';
+    }
+    return (doc as Document & { webkitHidden?: boolean }).webkitHidden === true
+      ? 'hidden'
+      : 'visible';
+  };
   const value = createValue<AppVisibility>(read());
   if (doc) {
-    disposer.listen(doc, 'visibilitychange', () => {
+    const update = (): void => {
       value.set(read());
-    });
+    };
+    disposer.listen(doc, 'visibilitychange', update);
+    if (typeof doc.visibilityState !== 'string') {
+      disposer.listen(doc, 'webkitvisibilitychange', update);
+    }
+    for (const type of FOREGROUND_INPUT) {
+      disposer.listen(
+        doc,
+        type,
+        () => {
+          if (value.get() === 'hidden') value.set('visible');
+        },
+        true,
+      );
+    }
     for (const type of extraVisibleEvents) {
       disposer.listen(doc, type, () => {
         value.set('visible');

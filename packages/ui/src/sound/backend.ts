@@ -24,10 +24,29 @@ export interface WebAudioStatus {
   readonly keepAlive: boolean;
 }
 
+/** One sound's elements (or the keep-alive's, the test tone's). */
+export interface ElementClipStatus {
+  readonly name: 'move' | 'select' | 'back' | 'blocked' | 'keepAlive' | 'testTone';
+  /** `readyState` per element (4 = can play through); -1: no source / not created. */
+  readonly readyStates: readonly number[];
+  /**
+   * Per element, what made it usable: a media event, `readyState` >= 2, or
+   * `timeout` (1.5 s after `load()` without any ready signal); `null`: not yet.
+   */
+  readonly usableVia: readonly (
+    'canplaythrough' | 'canplay' | 'loadeddata' | 'readyState' | 'timeout' | null
+  )[];
+  /** Successful and rejected `play()` calls, `playing` and `ended` events, summed. */
+  readonly plays: number;
+  readonly rejects: number;
+  readonly playing: number;
+  readonly ended: number;
+}
+
 export interface ElementStatus {
   readonly created: boolean;
   readonly broken: boolean;
-  /** Sounds whose element currently holds a loaded WAV / all sounds. */
+  /** Sounds with at least one element that can play through / all sounds. */
   readonly loaded: number;
   readonly total: number;
   /**
@@ -42,7 +61,14 @@ export interface ElementStatus {
    * (e.g. `MediaError 4 (SRC_NOT_SUPPORTED)`).
    */
   readonly lastError: string | null;
+  /** The keep-alive element holds its source and is not paused. */
   readonly keepAlive: boolean;
+  /**
+   * Its `currentTime` moved since the previous status (`null`: first look,
+   * not known yet; `false` also when it is not playing).
+   */
+  readonly keepAliveAdvancing: boolean | null;
+  readonly clips: readonly ElementClipStatus[];
 }
 
 /**

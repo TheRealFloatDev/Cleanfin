@@ -55,7 +55,7 @@ export interface BindUiSoundsOptions {
   isPlayerActive: () => boolean;
   /** The app is in the background: the output is released, too. */
   isHidden?: () => boolean;
-  /** `webos` / `tizen` / `browser`: sizes the element fallback (small on TVs). */
+  /** `webos` / `tizen` / `browser`: decides what the `auto` backend picks. */
   platformId?: string;
   /** Where key presses are watched (capture phase). Default `window`. */
   keyTarget?: EventTarget;
@@ -85,12 +85,15 @@ export function bindUiSounds(options: BindUiSoundsOptions): UiSoundController {
   // player sets its video source (after an asynchronous playback request).
   // Video owns the audio output: nothing plays (a blip already scheduled for
   // the OK that opened the player is stopped), the keep-alive stops and the
-  // output is released, also when a resume is still pending.
+  // output is released, also when a resume is still pending. Leaving the
+  // player (or the app coming back) unmutes in the same way: the engine
+  // reloads every sound element at once.
   createComputed(
     on(
-      () => isPlayerActive() || isHidden(),
-      (muted) => {
-        engine.setMuted(muted);
+      (): 'player' | 'hidden' | null =>
+        isPlayerActive() ? 'player' : isHidden() ? 'hidden' : null,
+      (reason) => {
+        engine.setMuted(reason !== null, reason ?? undefined);
       },
     ),
   );

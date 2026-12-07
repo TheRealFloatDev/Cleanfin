@@ -8,12 +8,12 @@
  *   WAVs and played through preloaded `<audio>` elements – the media path
  *   video and theme music use, which TVs route to their output reliably.
  *
- * `auto` (the default) uses WebAudio everywhere, TVs included – it holds no
- * native media pipeline, so it never competes with video, trailers or theme
- * music – unless the context does not really run (`state !== 'running'` or
- * `currentTime` stands still ~300 ms after it woke; a context that has not
- * started is only judged after a key press), then it falls back to the
- * element backend. On TVs that fallback keeps a minimal footprint.
+ * `auto` (the default) uses the element backend on TVs (webOS, Tizen): on
+ * the LG A1 WebAudio stayed silent although its context ran. In a browser it
+ * uses WebAudio – unless the context does not really run there (`state !==
+ * 'running'` or `currentTime` stands still ~300 ms after it woke; a context
+ * that has not started is only judged after a key press), then it falls back
+ * to the element backend.
  *
  * Outside the player the active backend stays awake while sounds are on: no
  * idle suspend, and an inaudible keep-alive signal (noise at about -90 dBFS)
@@ -29,12 +29,7 @@ import {
   type UiSoundBackendId,
   type WebAudioStatus,
 } from './backend';
-import {
-  BROWSER_FOOTPRINT,
-  createElementBackend,
-  TV_FOOTPRINT,
-  type AudioElementLike,
-} from './element';
+import { createElementBackend, type AudioElementLike } from './element';
 import { TEST_TONE, type UiSound, type UiSoundVolume } from './specs';
 import { createWebAudioBackend, type AudioContextLike } from './webaudio';
 
@@ -43,7 +38,13 @@ export { UI_SOUND_SPECS, UI_SOUND_VOLUMES, UI_SOUND_VOLUME_GAIN, UI_SOUNDS } fro
 export type { AudioContextLike } from './webaudio';
 export { defaultAudioContextFactory } from './webaudio';
 export type { AudioElementLike } from './element';
-export type { UiSoundBackendChoice, UiSoundBackendId } from './backend';
+export type {
+  ElementClipStatus,
+  ElementStatus,
+  UiSoundBackendChoice,
+  UiSoundBackendId,
+  WebAudioStatus,
+} from './backend';
 export { UI_SOUND_BACKEND_CHOICES };
 
 /** The same sound again within this time (ms) is dropped (e.g. a preview and its key). */
@@ -64,7 +65,7 @@ export interface UiSoundEngineOptions {
   volume?: UiSoundVolume;
   /** Default `auto`. */
   backend?: UiSoundBackendChoice;
-  /** `webos` / `tizen` keep the element fallback small. Default `browser`. */
+  /** `webos` / `tizen` make `auto` pick the element backend. Default `browser`. */
   platformId?: string;
   /** How long `auto` waits before checking that WebAudio's clock moves (ms). Default 300. */
   probeMs?: number;
@@ -74,6 +75,9 @@ export interface UiSoundEngineOptions {
   random?: () => number;
 }
 
+/** Why nothing plays right now: the player, the app hidden, muted otherwise, sounds off. */
+export type UiSoundSilence = 'player' | 'hidden' | 'muted' | 'disabled';
+
 export interface UiSoundDiagnostics {
   readonly choice: UiSoundBackendChoice;
   /** The backend sounds go to now. */
@@ -82,6 +86,13 @@ export interface UiSoundDiagnostics {
   readonly fallback: boolean;
   readonly webaudio: WebAudioStatus;
   readonly element: ElementStatus;
+  /** Why the sounds are silent now; `null`: they play. */
+  readonly silence: UiSoundSilence | null;
+  /**
+   * The last WebAudio test tone: whether an audio element was playing at the
+   * same time (the keep-alive); `null`: none played yet.
+   */
+  readonly webaudioToneWithElement: boolean | null;
 }
 
 export interface UiSoundEngine {
@@ -98,9 +109,10 @@ export interface UiSoundEngine {
   /**
    * While muted (the player is active, the app is hidden) nothing plays:
    * sounds already started stop, the keep-alive stops, the output is
-   * released; `play()` and `resume()` do nothing.
+   * released; `play()` and `resume()` do nothing. `reason` is shown in the
+   * diagnostics.
    */
-  setMuted(muted: boolean): void;
+  setMuted(muted: boolean, reason?: 'player' | 'hidden'): void;
   readonly muted: boolean;
   setEnabled(enabled: boolean): void;
   setVolume(volume: UiSoundVolume): void;
@@ -108,7 +120,7 @@ export interface UiSoundEngine {
   readonly volume: UiSoundVolume;
   setBackend(choice: UiSoundBackendChoice): void;
   readonly backend: UiSoundBackendChoice;
-  /** The platform (`webos`, `tizen`, `browser`): sizes the element fallback (small on TVs). */
+  /** The platform (`webos`, `tizen`, `browser`): decides what `auto` picks. */
   setPlatform(platformId: string): void;
   /**
    * Plays the 1 s diagnostic tone through that path – whatever backend is
@@ -125,6 +137,8 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
   const probeMs = options.probeMs ?? 300;
   let enabled = options.enabled === true;
   let muted = false;
+  let muteReason: 'player' | 'hidden' | null = null;
+  let webaudioToneWithElement: boolean | null = null;
   let volume: UiSoundVolume = options.volume ?? 'medium';
   let choice: UiSoundBackendChoice = options.backend ?? 'auto';
   let platformId = options.platformId ?? 'browser';
@@ -140,8 +154,6 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     createAudio: options.createAudio,
     createBlobUrl: options.createBlobUrl,
     volume,
-    // TVs have few media pipelines: one element per sound, loaded on first use.
-    footprint: isTv(platformId) ? TV_FOOTPRINT : BROWSER_FOOTPRINT,
   });
   const backends = { webaudio, element } as const;
 
@@ -157,14 +169,15 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
   let toneTimer: ReturnType<typeof setTimeout> | undefined;
   const lastPlayed: Partial<Record<UiSound, number>> = {};
 
+  const onTv = (): boolean => isTv(platformId);
+
   /**
-   * `auto` prefers WebAudio everywhere, TVs included: it holds no native media
-   * pipeline, so it can never compete with video, trailers or theme music.
-   * The element backend is the fallback when WebAudio fails its health check.
+   * `auto`: the element backend on TVs (the only path heard on the LG A1),
+   * WebAudio in a browser unless it fails its health check.
    */
   function active(): UiSoundBackendId {
     if (choice !== 'auto') return choice;
-    if (webaudioFailed || webaudio.broken) return 'element';
+    if (onTv() || webaudioFailed || webaudio.broken) return 'element';
     return 'webaudio';
   }
 
@@ -272,8 +285,9 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     suspend() {
       sleepAll();
     },
-    setMuted(next) {
+    setMuted(next, reason) {
       muted = next;
+      muteReason = next ? (reason ?? null) : null;
       if (next) sleepAll();
       else wake();
     },
@@ -308,20 +322,23 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     setPlatform(next) {
       if (next === platformId) return;
       platformId = next;
-      element.configure(isTv(next) ? TV_FOOTPRINT : BROWSER_FOOTPRINT);
       if (awake !== null) wake();
     },
     testTone(path) {
       if (muted) return;
-      const backend = backends[path];
-      backend.testTone();
-      // A path that is not the awake one is released again after the tone.
+      if (path === 'element') {
+        // The element releases itself after `ended` (at the latest after 10 s).
+        element.testTone();
+        return;
+      }
+      webaudioToneWithElement = element.status().keepAlive;
+      webaudio.testTone();
+      // Not the awake path: the context is released again after the tone.
       if (toneTimer !== undefined) clearTimeout(toneTimer);
       toneTimer = setTimeout(
         () => {
           toneTimer = undefined;
           if (awake !== 'webaudio') webaudio.sleep();
-          if (awake !== 'element') element.sleep();
         },
         TEST_TONE.duration * 1000 + 300,
       );
@@ -330,9 +347,11 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
       return {
         choice,
         active: active(),
-        fallback: choice === 'auto' && (webaudioFailed || webaudio.broken),
+        fallback: choice === 'auto' && !onTv() && (webaudioFailed || webaudio.broken),
         webaudio: webaudio.status(),
         element: element.status(),
+        silence: !enabled ? 'disabled' : muted ? (muteReason ?? 'muted') : null,
+        webaudioToneWithElement,
       };
     },
     dispose() {
