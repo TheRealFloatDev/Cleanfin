@@ -7,6 +7,7 @@ import {
   settle,
   startApp,
   stopApp,
+  topScreen,
   type Harness,
 } from '../screens/screen-test-utils';
 import { makeProfile } from '../test-utils';
@@ -99,12 +100,34 @@ describe('useThemeMusic on the detail page', () => {
     expect(fake.requests).toHaveLength(0);
   });
 
-  it('asks for the item’s theme song and streams it through the universal audio endpoint', async () => {
+  it('asks for the item’s theme song and streams the file as it is (no transcoding session)', async () => {
     await openDetail(true);
     expect(fake.requests).toHaveLength(1);
     const url = await firstRequest().load(new AbortController().signal);
     expect(getThemeSongs).toHaveBeenCalledWith(expect.anything(), 'movie', expect.anything());
-    expect(url).toContain('/Audio/song-1/universal');
+    expect(url).toContain('/Audio/song-1/stream');
+    expect(url).toContain('static=true');
+    expect(url).not.toContain('deviceId');
+  });
+
+  it('plays once per page visit: back from the player it does not start again', async () => {
+    await openDetail(true);
+    firstRequest().onStart?.(); // the song started
+    for (let i = 0; i < 4; i++) {
+      const label = document.querySelector('[data-focused] .cf-control__label')?.textContent;
+      if (label === 'Trailer') break;
+      press('ArrowRight');
+      await settle();
+    }
+    press('Enter');
+    await settle(5);
+    expect(document.querySelector('[data-testid=screen-player]')).not.toBeNull();
+    for (let i = 0; i < 3 && topScreen(document.body) === 'player'; i++) {
+      press('Escape');
+      await settle(8);
+    }
+    expect(topScreen(document.body)).toBe('detail');
+    expect(fake.requests).toHaveLength(1);
   });
 
   it('fades out on Back', async () => {

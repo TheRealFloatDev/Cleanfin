@@ -44,6 +44,8 @@ export interface ThemeMusicOptions {
 export interface ThemeMusicRequest {
   /** Looks up the song's URL; `undefined` = the item has none. */
   load(signal: AbortSignal): Promise<string | undefined>;
+  /** The song actually started (after the rest delay). */
+  onStart?: () => void;
 }
 
 export type ThemeMusicState = 'idle' | 'waiting' | 'playing' | 'fadingOut';
@@ -135,7 +137,7 @@ export function createThemeMusic(options: ThemeMusicOptions = {}): ThemeMusicSer
     step();
   };
 
-  const start = (id: number, url: string): void => {
+  const start = (id: number, url: string, onStart?: () => void): void => {
     if (id !== ticket || state !== 'waiting') return;
     const el = element();
     try {
@@ -153,6 +155,7 @@ export function createThemeMusic(options: ThemeMusicOptions = {}): ThemeMusicSer
       halt();
       return;
     }
+    onStart?.();
     fade(0, target, fadeInMs);
   };
 
@@ -175,7 +178,7 @@ export function createThemeMusic(options: ThemeMusicOptions = {}): ThemeMusicSer
         loading.then(
           (url) => {
             if (id !== ticket || controller.signal.aborted) return;
-            if (url) start(id, url);
+            if (url) start(id, url, request.onStart);
             else halt();
           },
           () => {
