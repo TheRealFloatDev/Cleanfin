@@ -283,31 +283,39 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
       beim Verlassen aus, bricht beim Player-Start sofort ab. _Notieren:_ ob Autoplay
       blockiert wird (Konsole: `NotAllowedError`).
 - [ ] **Navigationstöne: Tonausgabe prüfen (zuerst).** Beim ersten Test auf dem A1
-      waren die Töne völlig stumm, auch die Probe bei „Laut“. Die Töne können jetzt auf
-      zwei Wegen ausgegeben werden: _WebAudio_ (wie bisher) oder _Audio-Element_
-      (derselbe Weg wie Video und Titelmusik). _Tun:_
+      waren die Töne völlig stumm; seit dem Wachhalte-Signal und den höheren Pegeln
+      waren beide Testtöne hörbar. Die Töne haben zwei Wege: _WebAudio_ (belegt keine
+      Medienwiedergabe des TVs) und _Audio-Element_ (derselbe Weg wie Video und
+      Titelmusik, nur noch Ausweichweg). _Automatisch_ nimmt auch auf dem TV WebAudio
+      und wechselt nur dann zum Audio-Element, wenn WebAudio etwa 0,3 s nach dem Start
+      nicht läuft oder seine Uhr steht. _Tun:_
   1. Einstellungen → Erweitert, ganz unten Abschnitt „Navigationstöne“.
   2. „Testton (Audio-Element)“ mit OK auslösen: 1 s ansteigender Ton (440 → 660 Hz,
      deutlich hörbar, etwa −10 dBFS – unabhängig von Lautstärke-Stufe und Schalter
-     „Navigationstöne“).
+     „Navigationstöne“). Das Element dafür wird nur für den Ton angelegt und danach
+     wieder freigegeben.
   3. „Testton (WebAudio)“ ebenso.
   4. Zeile „Tonausgabe“ fokussieren und den Text links ablesen (Foto): aktiver Weg,
-     WebAudio-Zustand mit Abtastrate und ob die Uhr läuft, wie viele der 4 Töne als
-     Audio-Element geladen sind (Blob-URL oder Data-URI), letzter Fehler, ob das
-     Wachhalte-Signal an ist.
-  5. „Töne abspielen über“ nacheinander auf _Audio-Element_, _WebAudio_ und
-     _Automatisch_ stellen und jeweils auf der Startseite navigieren (Bewegen, Rand,
+     WebAudio-Zustand mit Abtastrate und ob die Uhr läuft, beim Audio-Element wie
+     viele Elemente gerade eine Quelle halten („Quellen belegt“) und wie viele der 4
+     Töne geladen sind (Blob-URL oder Data-URI; Töne werden erst beim ersten Gebrauch
+     geladen), letzter Fehler (z. B. `MediaError 4 (SRC_NOT_SUPPORTED)`), ob das
+     Wachhalte-Signal spielt.
+  5. „Töne abspielen über“ nacheinander auf _Automatisch_, _WebAudio_ und
+     _Audio-Element_ stellen und jeweils auf der Startseite navigieren (Bewegen, Rand,
      OK, Zurück), dabei Lautstärke-Stufe _Laut_ und _Mittel_ probieren.
 
-  _Erwartet:_ mindestens der Audio-Element-Testton ist hörbar; _Automatisch_ wählt auf
-  dem TV das Audio-Element („Aktiv: Audio-Element (automatisch gewählt)“).
+  _Erwartet:_ beide Testtöne hörbar; _Automatisch_ zeigt „Aktiv: WebAudio (automatisch
+  gewählt)“, WebAudio „läuft“, Uhr „läuft“, Audio-Element „nicht gestartet“ (es wird
+  dann gar kein Audio-Element angelegt). Steht dort stattdessen „WebAudio lief hier
+  nicht“, hat der Ausweichweg gegriffen – bitte melden.
   _Notieren (bitte vollständig zurückmelden):_ welcher Testton hörbar war (beide /
   nur Element / nur WebAudio / keiner), über TV-Lautsprecher und über die Soundbar;
-  den kompletten Text der Zeile „Tonausgabe“ (vor und nach den Testtönen); mit welchem
-  Weg die Navigation hörbar ist und ob einzelne Töne fehlen oder verzögert kommen
-  (grob in ms: „sofort“, „merklich“, „deutlich nach dem Fokus“); ob die Soundbar beim
-  Öffnen der Einstellungen o. Ä. hörbar umschaltet oder rauscht; Konsolenfehler mit
-  `NotAllowedError`, `MediaError` oder `AudioContext`.
+  den kompletten Text der Zeile „Tonausgabe“ (nach dem Start und nach den
+  Testtönen); mit welchem Weg die Navigation hörbar ist und ob einzelne Töne fehlen
+  oder verzögert kommen (grob: „sofort“, „merklich“, „deutlich nach dem Fokus“); ob
+  die Soundbar beim Öffnen der Einstellungen o. Ä. hörbar umschaltet oder rauscht;
+  Konsolenfehler mit `NotAllowedError`, `MediaError` oder `AudioContext`.
 
 - [ ] **Navigationstöne: Klang und Latenz.** _Tun:_ mit dem Weg, der in der Prüfung oben
       hörbar war: auf der Startseite mit dem Steuerkreuz durch eine Reihe gehen, am
@@ -338,6 +346,33 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
       Magic Remote zeigen und klicken. _Erwartet:_ im Player und beim Verlassen kein
       Ton, Filmton (auch Passthrough/Dolby) ungestört; Zeigen und Klicken sind still.
       Nach „Navigationstöne: Aus" ist auch das Steuerkreuz still.
+- [ ] **Navigationstöne blockieren kein Video (wichtig).** Auf webOS kann jedes
+      geladene Audio-/Video-Element eine der wenigen Medien-Pipelines des TVs belegen.
+      WebAudio belegt keine; deshalb ist es der automatische Weg. Der Weg
+      _Audio-Element_ gibt beim Öffnen des Players, im Hintergrund und bei
+      „Navigationstöne: Aus“ alle Elemente vollständig frei (Quelle entfernt) und lädt
+      sie erst danach bei Bedarf neu; auf dem TV gibt es dabei höchstens ein Element je
+      Ton plus Wachhalte-Signal. _Tun:_ zweimal, einmal mit _Automatisch_, einmal mit
+      _Audio-Element_: Navigationstöne an, eine Minute auf Start- und Detailseiten
+      navigieren (alle Töne auslösen, auch Rand und Zurück). Dann
+  1. einen Film starten: Bild und Ton müssen normal anlaufen (Startzeit wie ohne
+     Töne, kein schwarzes Bild, kein stummer Film, keine Fehlermeldung), 30 s laufen
+     lassen, mit Zurück verlassen und weiter navigieren (Töne wieder da);
+  2. auf einer Detailseite den Trailer starten: ebenso;
+  3. Titelmusik an, M8-Detailseite öffnen, navigieren, dann den Film von dort
+     starten: Musik bricht ab, Film läuft normal an;
+  4. nur mit _Audio-Element_, Gegenprobe: Zeile „Tonausgabe“ ablesen, einen Film
+     starten, zurück, sofort wieder ablesen. Direkt nach dem Zurückkehren soll dort
+     „Quellen belegt: 1“ (nur Wachhalte-Signal) stehen; erst durch Navigieren kommen
+     Töne dazu (höchstens 5). Mit _Automatisch_ steht dort immer „Audio-Element:
+     nicht gestartet“.
+
+  _Notieren:_ ob Film, Trailer oder Musik verzögert, stumm oder gar nicht starten
+  (je Weg, mit und ohne vorheriges Navigieren vergleichen), Text der Zeile
+  „Tonausgabe“, Konsolenfehler mit `MediaError`. Falls ein Start hängt:
+  „Navigationstöne: Aus“, App neu starten, wiederholen – startet es dann, liegt es an
+  den Tönen.
+
 - [ ] **Navigationstöne und Titelmusik.** _Tun:_ Titelmusik an, M8-Detailseite öffnen,
       während die Musik läuft mit dem Steuerkreuz navigieren (Weg _Audio-Element_ und
       _WebAudio_). _Erwartet:_ Musik läuft ungestört weiter, Töne liegen darüber.

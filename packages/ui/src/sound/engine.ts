@@ -8,10 +8,12 @@
  *   WAVs and played through preloaded `<audio>` elements – the media path
  *   video and theme music use, which TVs route to their output reliably.
  *
- * `auto` (the default) uses the element backend on TVs (webOS, Tizen) and
- * WebAudio in a browser – unless the context does not really run there
- * (`state !== 'running'` or `currentTime` stands still ~300 ms after a key
- * press woke it), then it falls back to the element backend.
+ * `auto` (the default) uses WebAudio everywhere, TVs included – it holds no
+ * native media pipeline, so it never competes with video, trailers or theme
+ * music – unless the context does not really run (`state !== 'running'` or
+ * `currentTime` stands still ~300 ms after it woke; a context that has not
+ * started is only judged after a key press), then it falls back to the
+ * element backend. On TVs that fallback keeps a minimal footprint.
  *
  * Outside the player the active backend stays awake while sounds are on: no
  * idle suspend, and an inaudible keep-alive signal (noise at about -90 dBFS)
@@ -27,7 +29,12 @@ import {
   type UiSoundBackendId,
   type WebAudioStatus,
 } from './backend';
-import { createElementBackend, type AudioElementLike } from './element';
+import {
+  BROWSER_FOOTPRINT,
+  createElementBackend,
+  TV_FOOTPRINT,
+  type AudioElementLike,
+} from './element';
 import { TEST_TONE, type UiSound, type UiSoundVolume } from './specs';
 import { createWebAudioBackend, type AudioContextLike } from './webaudio';
 
@@ -57,7 +64,7 @@ export interface UiSoundEngineOptions {
   volume?: UiSoundVolume;
   /** Default `auto`. */
   backend?: UiSoundBackendChoice;
-  /** `webos` / `tizen` make `auto` pick the element backend. Default `browser`. */
+  /** `webos` / `tizen` keep the element fallback small. Default `browser`. */
   platformId?: string;
   /** How long `auto` waits before checking that WebAudio's clock moves (ms). Default 300. */
   probeMs?: number;
@@ -101,7 +108,7 @@ export interface UiSoundEngine {
   readonly volume: UiSoundVolume;
   setBackend(choice: UiSoundBackendChoice): void;
   readonly backend: UiSoundBackendChoice;
-  /** The platform (`webos`, `tizen`, `browser`): decides what `auto` starts with. */
+  /** The platform (`webos`, `tizen`, `browser`): sizes the element fallback (small on TVs). */
   setPlatform(platformId: string): void;
   /**
    * Plays the 1 s diagnostic tone through that path – whatever backend is
@@ -128,10 +135,13 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     now,
     volume,
   });
+  const isTv = (id: string): boolean => id === 'webos' || id === 'tizen';
   const element = createElementBackend({
     createAudio: options.createAudio,
     createBlobUrl: options.createBlobUrl,
     volume,
+    // TVs have few media pipelines: one element per sound, loaded on first use.
+    footprint: isTv(platformId) ? TV_FOOTPRINT : BROWSER_FOOTPRINT,
   });
   const backends = { webaudio, element } as const;
 
@@ -142,14 +152,19 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
   /** `auto`: WebAudio's clock was seen moving since it last woke. */
   let verified = false;
   let probe: ReturnType<typeof setTimeout> | undefined;
+  /** The running probe follows a key press. */
+  let probeGesture = false;
   let toneTimer: ReturnType<typeof setTimeout> | undefined;
   const lastPlayed: Partial<Record<UiSound, number>> = {};
 
-  const onTv = (): boolean => platformId === 'webos' || platformId === 'tizen';
-
+  /**
+   * `auto` prefers WebAudio everywhere, TVs included: it holds no native media
+   * pipeline, so it can never compete with video, trailers or theme music.
+   * The element backend is the fallback when WebAudio fails its health check.
+   */
   function active(): UiSoundBackendId {
     if (choice !== 'auto') return choice;
-    if (onTv() || webaudioFailed || webaudio.broken) return 'element';
+    if (webaudioFailed || webaudio.broken) return 'element';
     return 'webaudio';
   }
 
@@ -185,18 +200,24 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
       } else return;
     }
     awake = id;
+    checkWebAudio(gesture);
   }
 
   /**
-   * `auto` in a browser: a key press woke WebAudio; shortly after, the
-   * context must run and its clock must have moved – otherwise sounds go to
-   * the element backend from now on. Checked in the background, never
-   * blocking input.
+   * `auto`: shortly after WebAudio woke, the context must run and its clock
+   * must have moved – otherwise sounds go to the element backend from now on.
+   * A context that is merely not running yet only counts after a key press
+   * (a browser may wait for a gesture; webOS and Tizen start it right away);
+   * a running context with a frozen clock fails at once. Checked in the
+   * background, never blocking input.
    */
-  function checkWebAudio(): void {
-    if (choice !== 'auto' || onTv() || awake !== 'webaudio' || verified || probe !== undefined) {
-      return;
+  function checkWebAudio(gesture: boolean): void {
+    if (choice !== 'auto' || awake !== 'webaudio' || verified) return;
+    if (probe !== undefined) {
+      if (!gesture || probeGesture) return;
+      cancelProbe(); // start over: this one may fail on a context that is not running
     }
+    probeGesture = gesture;
     const c = webaudio.context();
     if (!c) return;
     let start: number;
@@ -208,16 +229,21 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     probe = setTimeout(() => {
       probe = undefined;
       if (awake !== 'webaudio' || choice !== 'auto') return;
-      let running: boolean;
+      let state: string;
+      let moved: boolean;
       try {
-        running = c.state === 'running' && c.currentTime > start;
+        state = c.state;
+        moved = c.currentTime > start;
       } catch {
-        running = false;
+        state = 'broken';
+        moved = false;
       }
-      if (running) {
+      if (state === 'running' && moved) {
         verified = true;
         return;
       }
+      // Not started yet without a key press: wait for one.
+      if (state !== 'running' && state !== 'broken' && !gesture) return;
       webaudioFailed = true;
       wake();
     }, probeMs);
@@ -242,7 +268,6 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     resume() {
       if (muted || !enabled) return;
       wake(true);
-      checkWebAudio();
     },
     suspend() {
       sleepAll();
@@ -283,6 +308,7 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     setPlatform(next) {
       if (next === platformId) return;
       platformId = next;
+      element.configure(isTv(next) ? TV_FOOTPRINT : BROWSER_FOOTPRINT);
       if (awake !== null) wake();
     },
     testTone(path) {
@@ -304,7 +330,7 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
       return {
         choice,
         active: active(),
-        fallback: choice === 'auto' && !onTv() && (webaudioFailed || webaudio.broken),
+        fallback: choice === 'auto' && (webaudioFailed || webaudio.broken),
         webaudio: webaudio.status(),
         element: element.status(),
       };

@@ -27,12 +27,20 @@ export interface WebAudioStatus {
 export interface ElementStatus {
   readonly created: boolean;
   readonly broken: boolean;
-  /** Sound files (WAVs) that loaded / that exist. */
+  /** Sounds whose element currently holds a loaded WAV / all sounds. */
   readonly loaded: number;
   readonly total: number;
+  /**
+   * `<audio>` elements that currently hold a source (on webOS each one may
+   * hold a native media pipeline). 0 while muted or disabled.
+   */
+  readonly attached: number;
   /** How the WAVs are addressed: Blob URLs, or data URIs after Blob URLs failed. */
   readonly urlKind: 'blob' | 'data' | null;
-  /** Name of the last `play()` rejection or media error (e.g. `NotAllowedError`). */
+  /**
+   * The last `play()` rejection (e.g. `NotAllowedError`) or media error
+   * (e.g. `MediaError 4 (SRC_NOT_SUPPORTED)`).
+   */
   readonly lastError: string | null;
   readonly keepAlive: boolean;
 }

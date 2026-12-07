@@ -5,7 +5,7 @@ import {
   type UiSoundController,
   type UiSoundEngine,
 } from '@cleanfin/ui';
-import { createEffect, on, onCleanup } from 'solid-js';
+import { createComputed, createEffect, on, onCleanup } from 'solid-js';
 import type { SettingsStore, UiSoundVolumeSetting } from '../settings';
 
 let shared: UiSoundEngine | null = null;
@@ -55,7 +55,7 @@ export interface BindUiSoundsOptions {
   isPlayerActive: () => boolean;
   /** The app is in the background: the output is released, too. */
   isHidden?: () => boolean;
-  /** `webos` / `tizen` / `browser`: what the `auto` backend starts with. */
+  /** `webos` / `tizen` / `browser`: sizes the element fallback (small on TVs). */
   platformId?: string;
   /** Where key presses are watched (capture phase). Default `window`. */
   keyTarget?: EventTarget;
@@ -79,14 +79,17 @@ export function bindUiSounds(options: BindUiSoundsOptions): UiSoundController {
     engine.setVolume(settings.settings.uiSoundVolume);
     engine.setEnabled(settings.settings.uiSounds);
   });
-  createEffect(
+  // A computation, not an effect: it runs in the same synchronous update as
+  // the navigation to the player, before any effect, so every sound element
+  // has given its media pipeline back (webOS has only a few) long before the
+  // player sets its video source (after an asynchronous playback request).
+  // Video owns the audio output: nothing plays (a blip already scheduled for
+  // the OK that opened the player is stopped), the keep-alive stops and the
+  // output is released, also when a resume is still pending.
+  createComputed(
     on(
       () => isPlayerActive() || isHidden(),
       (muted) => {
-        // Video owns the audio output: nothing plays (a blip already
-        // scheduled for the OK that opened the player is stopped), the
-        // keep-alive stops and the output is released, also when a resume is
-        // still pending.
         engine.setMuted(muted);
       },
     ),

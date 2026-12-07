@@ -35,9 +35,10 @@ export function soundOutputSummary(t: T, d: UiSoundDiagnostics): string {
     if (e.broken) status = t('settingsScreen.uiSoundOutput.failed');
     else if (!e.created) status = undefined;
     else if (e.lastError) status = t('settingsScreen.uiSoundOutput.failed');
-    else if (e.loaded < e.total) {
-      status = `${t('settingsScreen.uiSoundOutput.loading')} (${String(e.loaded)}/${String(e.total)})`;
-    } else status = t('settingsScreen.uiSoundOutput.ready');
+    // Sounds load lazily on TVs, so "loaded" says little; what matters for
+    // video playback is whether any element still holds a media pipeline.
+    else if (e.attached === 0) status = t('settingsScreen.uiSoundOutput.released');
+    else status = t('settingsScreen.uiSoundOutput.ready');
   } else {
     const w = d.webaudio;
     if (w.broken) status = t('settingsScreen.uiSoundOutput.failed');
@@ -85,6 +86,7 @@ export function soundOutputDetails(t: T, d: UiSoundDiagnostics): string {
   else {
     parts.push(
       t('settingsScreen.uiSoundOutput.element', {
+        attached: e.attached,
         loaded: e.loaded,
         total: e.total,
         kind:
@@ -96,5 +98,8 @@ export function soundOutputDetails(t: T, d: UiSoundDiagnostics): string {
   }
   if (e.lastError) parts.push(t('settingsScreen.uiSoundOutput.error', { name: e.lastError }));
   if (w.keepAlive || e.keepAlive) parts.push(t('settingsScreen.uiSoundOutput.keepAlive'));
+  else if (w.state !== null || e.created) {
+    parts.push(t('settingsScreen.uiSoundOutput.keepAliveOff'));
+  }
   return parts.join(' ');
 }

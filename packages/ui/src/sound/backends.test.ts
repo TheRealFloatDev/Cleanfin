@@ -13,6 +13,9 @@ interface FakeAudio extends AudioElementLike {
   /** Volume at each `play()`. */
   volumes: number[];
   listeners: Record<string, (() => void)[]>;
+  /** Media calls in order: `play`, `pause`, `load:<src>`, `removeSrc`. */
+  ops: string[];
+  error: { code: number } | null;
   fire(type: string): void;
 }
 
@@ -31,7 +34,9 @@ function fakeAudio(behaviour: { reject?: string } = {}) {
       pauses: 0,
       volumes: [],
       listeners: {},
+      ops: [],
       play() {
+        el.ops.push('play');
         el.plays += 1;
         el.volumes.push(el.volume);
         if (behaviour.reject) {
@@ -41,10 +46,20 @@ function fakeAudio(behaviour: { reject?: string } = {}) {
         return Promise.resolve();
       },
       pause() {
+        el.ops.push('pause');
         el.pauses += 1;
         el.paused = true;
       },
-      load: () => undefined,
+      load() {
+        el.ops.push(`load:${el.src.slice(0, 5)}`);
+        el.paused = true;
+      },
+      removeAttribute(name) {
+        if (name === 'src') {
+          el.ops.push('removeSrc');
+          el.src = '';
+        }
+      },
       addEventListener(type, listener) {
         (el.listeners[type] ??= []).push(listener);
       },
@@ -267,12 +282,15 @@ describe('audio-element backend', () => {
   it('falls back to data URIs when a Blob URL cannot be loaded (file://)', () => {
     const { engine, audio } = setup({ backend: 'element' });
     engine.setEnabled(true);
-    const first = audio.created[0];
+    const [first, second] = audio.created;
     first?.fire('error');
-    expect(audio.created.every((el) => el.src.startsWith('data:audio/wav;base64,'))).toBe(true);
+    // The failing element is dropped; every other one switches to a data URI.
+    expect(first?.src).toBe('');
+    const rest = audio.created.slice(1);
+    expect(rest.every((el) => el.src.startsWith('data:audio/wav;base64,'))).toBe(true);
     expect(engine.diagnostics().element.urlKind).toBe('data');
     // The data URI decodes to the same WAV.
-    const base64 = (first?.src ?? '').split(',')[1] ?? '';
+    const base64 = (second?.src ?? '').split(',')[1] ?? '';
     const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
     expect(decodeWav(bytes).sampleRate).toBe(48000);
   });
@@ -301,31 +319,176 @@ describe('audio-element backend', () => {
   });
 });
 
+describe('audio-element backend: media pipelines (webOS)', () => {
+  /** Released = no source, and `load()` called after the source was removed. */
+  const released = (el: FakeAudio) =>
+    el.src === '' &&
+    el.ops.lastIndexOf('removeSrc') !== -1 &&
+    el.ops[el.ops.length - 1] === 'load:';
+
+  it('muting releases every element fully (pause, src removed, load) and re-attaches lazily', () => {
+    const { engine, audio, keepAlive } = setup({ backend: 'element', now: () => 0 });
+    engine.setEnabled(true);
+    engine.play('select');
+    engine.testTone('element');
+    expect(engine.diagnostics().element.attached).toBe(10 + 1 + 1);
+    engine.setMuted(true); // the player screen becomes active
+    for (const el of audio.created) {
+      expect(released(el)).toBe(true);
+      expect(el.ops.slice(-3)).toEqual(['pause', 'removeSrc', 'load:']);
+    }
+    expect(engine.diagnostics().element).toMatchObject({ attached: 0, keepAlive: false });
+    // Nothing gets a source back while muted.
+    engine.resume();
+    engine.play('move');
+    expect(audio.created.every((el) => el.src === '')).toBe(true);
+    // Unmuted: the same elements get their sources back; the keep-alive plays.
+    engine.setMuted(false);
+    expect(keepAlive()?.src).toMatch(/^blob:/);
+    expect(keepAlive()?.paused).toBe(false);
+    expect(engine.diagnostics().element.attached).toBe(10 + 1);
+    expect(audio.created).toHaveLength(12); // no new elements
+  });
+
+  it('disabling releases every element too', () => {
+    const { engine, audio } = setup({ backend: 'element' });
+    engine.setEnabled(true);
+    engine.setEnabled(false);
+    expect(audio.created.length).toBeGreaterThan(0);
+    for (const el of audio.created) expect(released(el)).toBe(true);
+    expect(engine.diagnostics().element.attached).toBe(0);
+  });
+
+  it('on webOS/Tizen: one element per sound, loaded on first use; quick ticks restart it', () => {
+    let now = 0;
+    const { engine, audio, keepAlive } = setup({ platformId: 'webos', now: () => now });
+    engine.setEnabled(true);
+    // Only the keep-alive holds a source until a sound is used.
+    expect(audio.created).toHaveLength(1);
+    expect(keepAlive()).toBeDefined();
+    expect(engine.diagnostics().element).toMatchObject({ attached: 1, keepAlive: true });
+    for (let i = 0; i < 3; i++) {
+      now += 50;
+      engine.play('move', i === 0 ? 1 : 0.6);
+    }
+    const move = audio.created[1];
+    expect(audio.created).toHaveLength(2);
+    expect(move?.plays).toBe(3);
+    expect(move?.currentTime).toBe(0);
+    for (const sound of ['select', 'back', 'blocked'] as const) {
+      now += 50;
+      engine.play(sound);
+    }
+    expect(audio.created).toHaveLength(5); // 4 sounds + keep-alive, never more
+    expect(engine.diagnostics().element.attached).toBe(5);
+    // Player: all released; back out: only the keep-alive loads again.
+    engine.setMuted(true);
+    expect(engine.diagnostics().element.attached).toBe(0);
+    engine.setMuted(false);
+    expect(engine.diagnostics().element.attached).toBe(1);
+    now += 50;
+    engine.play('move');
+    expect(engine.diagnostics().element.attached).toBe(2);
+    expect(audio.created).toHaveLength(5);
+  });
+
+  it('the test tone element is released when the tone ended', () => {
+    const { engine, audio } = setup({ platformId: 'webos' });
+    engine.testTone('element');
+    const tone = audio.created[0];
+    expect(tone?.src).toMatch(/^blob:/);
+    tone?.fire('ended');
+    expect(tone?.src).toBe('');
+    expect(engine.diagnostics().element.attached).toBe(0);
+  });
+
+  it('a media error is reported, the element dropped and recreated on the next use', () => {
+    let now = 0;
+    const { engine, audio } = setup({
+      platformId: 'webos',
+      createBlobUrl: () => null, // data URIs: no Blob fallback involved
+      now: () => now,
+    });
+    engine.setEnabled(true);
+    engine.play('move');
+    const move = audio.created[1];
+    if (!move) throw new Error('no element');
+    move.error = { code: 3 };
+    move.fire('error'); // e.g. no media pipeline left
+    expect(engine.diagnostics().element.lastError).toBe('MediaError 3 (DECODE)');
+    expect(released(move)).toBe(true);
+    expect(engine.diagnostics().element.attached).toBe(1);
+    now += 100;
+    engine.play('move');
+    expect(audio.created).toHaveLength(3);
+    expect(audio.created[2]?.plays).toBe(1);
+    expect(move.plays).toBe(1);
+    // An error of an element without a source (our own release) is ignored.
+    engine.setMuted(true);
+    audio.created[2]?.fire('error');
+    expect(engine.diagnostics().element.lastError).toBe('MediaError 3 (DECODE)');
+  });
+});
+
 describe('backend choice (auto)', () => {
-  it('on webOS and Tizen starts with the element backend: no AudioContext', () => {
+  it('on webOS and Tizen prefers WebAudio and creates no audio element at all', async () => {
+    vi.useFakeTimers();
     for (const platformId of ['webos', 'tizen']) {
-      const createContext = vi.fn(() => fakeContext().asContext);
-      const { engine, audio } = setup({ platformId, createContext });
-      engine.setEnabled(true);
-      engine.resume();
+      const { started, asContext } = fakeContext({ advancing: true });
+      const { engine, audio, urls } = setup({ platformId, createContext: () => asContext });
+      engine.setEnabled(true); // woken at start, no key press: the TV allows it
+      await vi.advanceTimersByTimeAsync(400); // health check passed
       engine.play('move');
-      expect(createContext).not.toHaveBeenCalled();
-      expect(engine.diagnostics().active).toBe('element');
-      expect(audio.created.some((el) => el.plays > 0)).toBe(true);
+      engine.setMuted(true);
+      engine.setMuted(false);
+      vi.setSystemTime(Date.now() + 1000);
+      engine.play('select');
+      expect(engine.diagnostics()).toMatchObject({ active: 'webaudio', fallback: false });
+      expect(started.filter((s) => !s.loop).length).toBeGreaterThan(1);
+      expect(audio.created).toHaveLength(0);
+      expect(urls.blobs.size).toBe(0);
+      engine.dispose();
     }
   });
 
-  it('platform set later: switches from WebAudio to the element backend', async () => {
-    const { ctx, started, asContext } = fakeContext();
-    const { engine, keepAlive } = setup({ createContext: () => asContext });
-    engine.setEnabled(true);
+  it('on webOS falls back right after the wake when the WebAudio clock stands still', async () => {
+    vi.useFakeTimers();
+    const { ctx, asContext } = fakeContext({ advancing: false });
+    const { engine, audio, keepAlive } = setup({
+      platformId: 'webos',
+      createContext: () => asContext,
+    });
+    engine.setEnabled(true); // no key press needed for the check
     expect(engine.diagnostics().active).toBe('webaudio');
-    engine.setPlatform('webos');
-    expect(engine.diagnostics().active).toBe('element');
-    await flush(); // the suspend follows the pending resume
-    expect(ctx.suspend).toHaveBeenCalled();
-    expect(started.filter((s) => s.loop).every((s) => s.stops.includes(0))).toBe(true);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(engine.diagnostics()).toMatchObject({ active: 'element', fallback: true });
+    expect(ctx.state).toBe('suspended');
     expect(keepAlive()?.paused).toBe(false);
+    // The fallback keeps the TV footprint: just the keep-alive until a sound is used.
+    expect(audio.created).toHaveLength(1);
+  });
+
+  it('a context that has not started without a key press waits for one, then decides', async () => {
+    vi.useFakeTimers();
+    const { ctx, asContext } = fakeContext();
+    ctx.resume = vi.fn(() => new Promise<void>(() => undefined)); // never starts
+    const { engine, audio } = setup({ platformId: 'webos', createContext: () => asContext });
+    engine.setEnabled(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(engine.diagnostics().active).toBe('webaudio'); // not judged without a gesture
+    expect(audio.created).toHaveLength(0);
+    engine.resume(); // a key press
+    await vi.advanceTimersByTimeAsync(300);
+    expect(engine.diagnostics()).toMatchObject({ active: 'element', fallback: true });
+  });
+
+  it('platform set later keeps WebAudio and only resizes the element fallback', () => {
+    const { asContext } = fakeContext();
+    const { engine, audio } = setup({ createContext: () => asContext });
+    engine.setEnabled(true);
+    engine.setPlatform('webos');
+    expect(engine.diagnostics().active).toBe('webaudio');
+    expect(audio.created).toHaveLength(0);
   });
 
   it('in a browser keeps WebAudio when its clock really runs', async () => {
@@ -430,12 +593,36 @@ describe('test tones', () => {
   it('a test tone through the inactive path leaves the active one awake', async () => {
     vi.useFakeTimers();
     const { ctx, asContext } = fakeContext();
-    const { engine, keepAlive } = setup({ platformId: 'webos', createContext: () => asContext });
+    const { engine, keepAlive } = setup({
+      platformId: 'webos',
+      backend: 'element',
+      createContext: () => asContext,
+    });
     engine.setEnabled(true);
     engine.testTone('webaudio');
     await vi.advanceTimersByTimeAsync(1400);
     expect(ctx.state).toBe('suspended');
     expect(keepAlive()?.paused).toBe(false);
+  });
+});
+
+describe('test tone for the element path while auto uses WebAudio', () => {
+  it('creates its one element on demand and releases it afterwards', async () => {
+    vi.useFakeTimers();
+    const { asContext } = fakeContext({ advancing: true });
+    const { engine, audio } = setup({ platformId: 'webos', createContext: () => asContext });
+    engine.setEnabled(true);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(audio.created).toHaveLength(0);
+    engine.testTone('element');
+    expect(audio.created).toHaveLength(1);
+    expect(audio.created[0]?.plays).toBe(1);
+    await vi.advanceTimersByTimeAsync(1400);
+    expect(audio.created[0]?.src).toBe('');
+    expect(engine.diagnostics()).toMatchObject({
+      active: 'webaudio',
+      element: { created: false, attached: 0 },
+    });
   });
 });
 

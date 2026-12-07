@@ -8,7 +8,7 @@ import {
   type UiSoundEngine,
   type UiSoundVolume,
 } from '@cleanfin/ui';
-import { createRoot, createSignal } from 'solid-js';
+import { createEffect, createRoot, createSignal } from 'solid-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSettingsStore } from '../settings';
 import { bindUiSounds, isPlayerScreen, playUiTestTone, previewUiSoundVolume } from './ui-sounds';
@@ -306,6 +306,74 @@ describe('app navigation sounds', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('webOS, element path: every sound element gives its source back before the player runs', () => {
+    const elements: { src: string; ops: string[] }[] = [];
+    const createAudio = () => {
+      const attrs: { src: string; ops: string[] } = { src: '', ops: [] };
+      elements.push(attrs);
+      return {
+        get src() {
+          return attrs.src;
+        },
+        set src(v: string) {
+          attrs.src = v;
+        },
+        volume: 1,
+        loop: false,
+        paused: true,
+        currentTime: 0,
+        preload: '',
+        play() {
+          this.paused = false;
+          return Promise.resolve();
+        },
+        pause() {
+          this.paused = true;
+          attrs.ops.push('pause');
+        },
+        load() {
+          attrs.ops.push('load');
+        },
+        removeAttribute(name: string) {
+          if (name === 'src') attrs.src = '';
+          attrs.ops.push('removeSrc');
+        },
+        addEventListener() {
+          // no events in this test
+        },
+      };
+    };
+    const engine = createUiSoundEngine({
+      createAudio,
+      createBlobUrl: () => 'blob:x',
+      enabled: true,
+      platformId: 'webos',
+    });
+    const settings = createSettingsStore(memoryStorage());
+    settings.update({ advanced: { uiSoundBackend: 'element' } }); // the fallback path
+    const [player, setPlayer] = createSignal(false);
+    const target = new EventTarget();
+    const seenByPlayer: string[][] = [];
+    const controller = createRoot((d) => {
+      dispose = d;
+      const c = bindUiSounds({ engine, settings, isPlayerActive: player, keyTarget: target });
+      // Stands in for the player screen: what it would find when it mounts.
+      createEffect(() => {
+        if (player()) seenByPlayer.push(elements.map((e) => e.src));
+      });
+      return c;
+    });
+    target.dispatchEvent(new Event('keydown'));
+    controller.handle(move);
+    expect(elements.filter((e) => e.src !== '').length).toBe(2); // keep-alive + move
+    setPlayer(true);
+    expect(seenByPlayer).toEqual([elements.map(() => '')]);
+    expect(
+      elements.every((e) => e.ops.includes('removeSrc') && e.ops[e.ops.length - 1] === 'load'),
+    ).toBe(true);
+    expect(engine.diagnostics().element.attached).toBe(0);
   });
 
   it('detect the player screen from the router', () => {

@@ -1,10 +1,21 @@
 /**
  * Audio-element backend: the sounds are rendered once (`synth.ts`) into WAV
  * files held in memory (Blob URLs; data URIs if Blob URLs do not load, e.g.
- * from `file://`) and played through a small pool of preloaded
- * `HTMLAudioElement`s – the same media path as video and the theme music,
- * which TVs route to their speakers or soundbar reliably. Round-robin per
- * sound, so quick ticks overlap instead of cutting each other off.
+ * from `file://`) and played through `HTMLAudioElement`s – the same media
+ * path as video and the theme music, which TVs route to their speakers or
+ * soundbar reliably.
+ *
+ * On webOS every `<audio>`/`<video>` that holds a source may hold one of the
+ * few native media pipelines – even paused. So the backend is frugal:
+ * - Footprint per platform (`configure`): in a browser a round-robin pool
+ *   per sound, preloaded on wake (quick ticks overlap); on TVs ONE element
+ *   per sound, created and loaded on first use (a quick tick restarts the
+ *   previous one). Plus the keep-alive element while awake.
+ * - `sleep()` (player active, app hidden, sounds off) RELEASES every element:
+ *   pause, remove `src`, `load()` – the pipeline is given back, not just
+ *   paused. Sources are attached again lazily on the next use.
+ * - An element that reports a media error is released and dropped; it is
+ *   recreated on the next use. The error stays visible in the diagnostics.
  *
  * While awake with `keepAlive`, a looped WAV of noise at about -90 dBFS keeps
  * the audio path open. Everything is guarded: failures leave it silent.
@@ -31,8 +42,28 @@ export interface AudioElementLike {
   play(): Promise<void> | undefined;
   pause(): void;
   load(): void;
+  removeAttribute(name: string): void;
   addEventListener(type: string, listener: () => void): void;
 }
+
+/** How many elements the backend may hold, and when they load. */
+export interface ElementFootprint {
+  /** Elements per sound (round-robin). */
+  readonly poolSize: Readonly<Record<UiSound, number>>;
+  /** Load every pool element on wake (`true`) or each one on its first use. */
+  readonly preload: boolean;
+}
+
+/** Browser: overlapping ticks, everything preloaded. */
+export const BROWSER_FOOTPRINT: ElementFootprint = {
+  poolSize: { move: 4, select: 2, back: 2, blocked: 2 },
+  preload: true,
+};
+/** webOS / Tizen: one element per sound, loaded on first use (few media pipelines). */
+export const TV_FOOTPRINT: ElementFootprint = {
+  poolSize: { move: 1, select: 1, back: 1, blocked: 1 },
+  preload: false,
+};
 
 export interface ElementBackendOptions {
   /** Creates an audio element. Default `new Audio()`. */
@@ -40,15 +71,25 @@ export interface ElementBackendOptions {
   /** Object URL for WAV bytes; `null` = not available (data URIs are used). */
   createBlobUrl?: (bytes: Uint8Array, type: string) => string | null;
   volume?: UiSoundVolume;
-  /** Elements per sound (round-robin). */
-  poolSize?: Partial<Record<UiSound, number>>;
+  /** Default `BROWSER_FOOTPRINT`. */
+  footprint?: ElementFootprint;
   sampleRate?: number;
   /** Channels of the WAVs (the mono signal duplicated). Default 2. */
   channels?: number;
 }
 
-const DEFAULT_POOL: Readonly<Record<UiSound, number>> = { move: 4, select: 2, back: 2, blocked: 2 };
+export interface ElementBackend extends UiSoundBackend<ElementStatus> {
+  /** Changes the footprint; every element is released and dropped first. */
+  configure(footprint: ElementFootprint): void;
+}
+
 const WAV_TYPE = 'audio/wav';
+const MEDIA_ERRORS: Readonly<Record<number, string>> = {
+  1: 'ABORTED',
+  2: 'NETWORK',
+  3: 'DECODE',
+  4: 'SRC_NOT_SUPPORTED',
+};
 
 function defaultCreateAudio(): AudioElementLike {
   return new Audio();
@@ -77,30 +118,44 @@ function errorName(error: unknown): string {
   return 'Error';
 }
 
-/** A WAV with its current URL (switched to a data URI if Blob URLs fail). */
+/** One element and whether it currently holds a source. */
+interface Slot {
+  readonly el: AudioElementLike;
+  attached: boolean;
+  loaded: boolean;
+}
+
+/** A WAV, its current URL and the elements playing it (`undefined`: not created / dropped). */
 interface Clip {
   readonly bytes: Uint8Array;
   url: string;
-  readonly elements: AudioElementLike[];
+  slots: (Slot | undefined)[];
+  next: number;
+  readonly loop: boolean;
 }
 
-export function createElementBackend(
-  options: ElementBackendOptions = {},
-): UiSoundBackend<ElementStatus> {
+export function createElementBackend(options: ElementBackendOptions = {}): ElementBackend {
   const createAudio = options.createAudio ?? defaultCreateAudio;
   const createBlobUrl = options.createBlobUrl ?? defaultCreateBlobUrl;
   const sampleRate = options.sampleRate ?? WAV_SAMPLE_RATE;
   const channels = options.channels ?? 2;
-  const poolSize = { ...DEFAULT_POOL, ...options.poolSize };
+  let footprint = options.footprint ?? BROWSER_FOOTPRINT;
   let volume: UiSoundVolume = options.volume ?? 'medium';
 
   let broken = false;
   let urlKind: 'blob' | 'data' | null = null;
   let lastError: string | null = null;
-  const loaded = new Set<UiSound>();
-  let sounds: Record<UiSound, Clip & { next: number }> | null = null;
+  let sounds: Record<UiSound, Clip> | null = null;
   let keepAlive: Clip | null = null;
   let tone: Clip | null = null;
+
+  const allClips = (): Clip[] => {
+    const current = sounds;
+    const list: Clip[] = current ? UI_SOUNDS.map((s) => current[s]) : [];
+    if (keepAlive) list.push(keepAlive);
+    if (tone) list.push(tone);
+    return list;
+  };
 
   function urlFor(bytes: Uint8Array): string {
     if (urlKind !== 'data') {
@@ -118,18 +173,44 @@ export function createElementBackend(
     return wavDataUri(bytes);
   }
 
-  /** Every clip and its elements switch to data URIs (Blob URLs did not load). */
+  function clipOf(samples: Float32Array, size: number, loop = false): Clip {
+    const bytes = encodeWav(samples, sampleRate, channels, loop);
+    return { bytes, url: urlFor(bytes), slots: new Array<Slot | undefined>(size), next: 0, loop };
+  }
+
+  /** Gives the element's media pipeline back: pause, no source, `load()`. */
+  function release(slot: Slot): void {
+    const wasAttached = slot.attached;
+    slot.attached = false;
+    slot.loaded = false;
+    if (!wasAttached) return;
+    try {
+      slot.el.pause();
+      slot.el.removeAttribute('src');
+      slot.el.load();
+    } catch {
+      // unusable anyway
+    }
+  }
+
+  function attach(slot: Slot, url: string): void {
+    if (slot.attached && slot.el.src === url) return;
+    slot.attached = true;
+    slot.loaded = false;
+    slot.el.src = url;
+    slot.el.load();
+  }
+
+  /** Every clip switches to data URIs (Blob URLs did not load); attached elements follow. */
   function useDataUris(): void {
     if (urlKind === 'data') return;
     urlKind = 'data';
-    const clips = [...(sounds ? UI_SOUNDS.map((s) => sounds?.[s]) : []), keepAlive, tone];
-    for (const clip of clips) {
-      if (!clip) continue;
+    for (const clip of allClips()) {
       clip.url = wavDataUri(clip.bytes);
-      for (const el of clip.elements) {
+      for (const slot of clip.slots) {
+        if (!slot?.attached) continue;
         try {
-          el.src = clip.url;
-          el.load();
+          attach(slot, clip.url);
         } catch {
           // stays silent
         }
@@ -137,42 +218,61 @@ export function createElementBackend(
     }
   }
 
-  function element(clip: Clip, onLoaded?: () => void): AudioElementLike {
-    const el = createAudio();
-    el.preload = 'auto';
-    const ready = (): void => {
-      onLoaded?.();
-    };
-    el.addEventListener('canplaythrough', ready);
-    el.addEventListener('loadeddata', ready);
-    el.addEventListener('error', () => {
-      const code = el.error?.code;
-      lastError = `MediaError${code === undefined ? '' : ` ${String(code)}`}`;
-      // A Blob URL that cannot be loaded (seen with file:// pages): data URIs.
-      if (urlKind === 'blob') useDataUris();
-    });
-    el.src = clip.url;
-    el.load();
-    clip.elements.push(el);
-    return el;
-  }
-
-  function clipOf(samples: Float32Array, keepTiny = false): Clip {
-    const bytes = encodeWav(samples, sampleRate, channels, keepTiny);
-    return { bytes, url: urlFor(bytes), elements: [] };
+  /** The element at `index` of `clip`, created and given its source if needed. */
+  function slotAt(clip: Clip, index: number): Slot {
+    let slot = clip.slots[index];
+    if (!slot) {
+      let el: AudioElementLike;
+      try {
+        el = createAudio();
+      } catch (error) {
+        broken = true; // no audio elements here
+        throw error;
+      }
+      el.preload = 'auto';
+      el.loop = clip.loop;
+      const created: Slot = { el, attached: false, loaded: false };
+      const ready = (): void => {
+        if (created.attached) created.loaded = true;
+      };
+      el.addEventListener('canplaythrough', ready);
+      el.addEventListener('loadeddata', ready);
+      el.addEventListener('error', () => {
+        // Errors of a released element (no source) are not ours to report.
+        if (!created.attached) return;
+        const code = el.error?.code;
+        lastError =
+          code === undefined
+            ? 'MediaError'
+            : `MediaError ${String(code)} (${MEDIA_ERRORS[code] ?? 'UNKNOWN'})`;
+        // Drop it: released now, recreated on the next use.
+        release(created);
+        if (clip.slots[index] === created) clip.slots[index] = undefined;
+        // A Blob URL that cannot be loaded (seen with file:// pages): data URIs.
+        if (urlKind === 'blob') useDataUris();
+      });
+      if (clip === tone) {
+        el.addEventListener('ended', () => {
+          release(created);
+        });
+      }
+      clip.slots[index] = created;
+      slot = created;
+    }
+    attach(slot, clip.url);
+    return slot;
   }
 
   function ensure(): boolean {
     if (sounds) return true;
     if (broken) return false;
     try {
-      const created = {} as Record<UiSound, Clip & { next: number }>;
+      const created = {} as Record<UiSound, Clip>;
       for (const sound of UI_SOUNDS) {
-        const clip = { ...clipOf(renderUiSound(sound, { sampleRate })), next: 0 };
-        created[sound] = clip;
-        for (let i = 0; i < Math.max(1, poolSize[sound]); i++) {
-          element(clip, () => loaded.add(sound));
-        }
+        created[sound] = clipOf(
+          renderUiSound(sound, { sampleRate }),
+          Math.max(1, footprint.poolSize[sound]),
+        );
       }
       sounds = created;
       return true;
@@ -196,7 +296,7 @@ export function createElementBackend(
       if (result && typeof result.then === 'function') {
         result.then(
           () => {
-            lastError = null;
+            if (lastError && !lastError.startsWith('MediaError')) lastError = null;
           },
           (error: unknown) => {
             lastError = errorName(error);
@@ -210,26 +310,20 @@ export function createElementBackend(
 
   function startKeepAlive(): void {
     try {
-      if (!keepAlive) {
-        keepAlive = clipOf(renderKeepAlive(sampleRate), true);
-        const el = element(keepAlive);
-        el.loop = true;
-      }
-      const el = keepAlive.elements[0];
-      if (el?.paused) start(el, 1, false);
+      keepAlive ??= clipOf(renderKeepAlive(sampleRate), 1, true);
+      const slot = slotAt(keepAlive, 0);
+      if (slot.el.paused) start(slot.el, 1, false);
     } catch {
       // stays silent
     }
   }
 
-  function pause(clip: Clip | null): void {
-    for (const el of clip?.elements ?? []) {
-      try {
-        el.pause();
-      } catch {
-        // ignore
-      }
-    }
+  function releaseClip(clip: Clip | null): void {
+    for (const slot of clip?.slots ?? []) if (slot) release(slot);
+  }
+
+  function releaseAll(): void {
+    for (const clip of allClips()) releaseClip(clip);
   }
 
   return {
@@ -237,46 +331,74 @@ export function createElementBackend(
     get broken() {
       return broken;
     },
+    configure(next) {
+      if (next === footprint) return;
+      releaseAll();
+      footprint = next;
+      if (sounds) {
+        for (const sound of UI_SOUNDS) {
+          const clip = sounds[sound];
+          clip.slots = new Array<Slot | undefined>(Math.max(1, next.poolSize[sound]));
+          clip.next = 0;
+        }
+      }
+    },
     wake(withKeepAlive) {
-      if (!ensure()) return false;
+      if (!ensure() || !sounds) return false;
+      if (footprint.preload) {
+        try {
+          for (const sound of UI_SOUNDS) {
+            const clip = sounds[sound];
+            for (let i = 0; i < clip.slots.length; i++) slotAt(clip, i);
+          }
+        } catch {
+          // stays silent
+        }
+      }
       if (withKeepAlive) startKeepAlive();
-      else pause(keepAlive);
-      return true;
+      else releaseClip(keepAlive);
+      return !broken;
     },
-    sleep() {
-      if (sounds) for (const sound of UI_SOUNDS) pause(sounds[sound]);
-      pause(keepAlive);
-      pause(tone);
-    },
+    sleep: releaseAll,
     play(sound, gain) {
-      if (!ensure() || !sounds) return;
+      if (broken || !ensure() || !sounds) return;
       const clip = sounds[sound];
-      const el = clip.elements[clip.next];
-      clip.next = (clip.next + 1) % clip.elements.length;
-      if (el) start(el, UI_SOUND_VOLUME_GAIN[volume] * Math.min(1, gain), true);
+      const index = clip.next;
+      clip.next = (clip.next + 1) % clip.slots.length;
+      try {
+        const slot = slotAt(clip, index);
+        start(slot.el, UI_SOUND_VOLUME_GAIN[volume] * Math.min(1, gain), true);
+      } catch {
+        // stays silent
+      }
     },
     setVolume(next) {
       volume = next;
     },
     testTone() {
       try {
-        tone ??= clipOf(renderTestTone(sampleRate));
-        const el = tone.elements[0] ?? element(tone);
-        start(el, 1, true);
+        tone ??= clipOf(renderTestTone(sampleRate), 1);
+        start(slotAt(tone, 0).el, 1, true);
       } catch {
         // stays silent
       }
     },
     status() {
-      const keep = keepAlive?.elements[0];
+      let attached = 0;
+      for (const clip of allClips()) for (const slot of clip.slots) if (slot?.attached) attached++;
+      const loaded = sounds
+        ? UI_SOUNDS.filter((s) => sounds?.[s].slots.some((slot) => slot?.loaded)).length
+        : 0;
+      const keep = keepAlive?.slots[0];
       return {
         created: sounds !== null,
         broken,
-        loaded: loaded.size,
+        loaded,
         total: UI_SOUNDS.length,
+        attached,
         urlKind,
         lastError,
-        keepAlive: keep !== undefined && !keep.paused,
+        keepAlive: keep !== undefined && keep.attached && !keep.el.paused,
       };
     },
   };
