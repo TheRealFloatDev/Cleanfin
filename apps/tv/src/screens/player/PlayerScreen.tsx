@@ -219,16 +219,28 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
   const nextUpShown = (): boolean =>
     nextUpVisible() && !panelOpen() && !failed() && !state.stillWatchingPrompt();
 
+  // A plain pause (nothing else on screen, nothing loading): the controls stay
+  // for a while, then hide and the still frame dims (OLED care). Any other
+  // pause (buffering, seeking, a prompt, a skip offer …) keeps the OSD pinned.
+  const plainPause = (): boolean =>
+    !state.playWhenReady() &&
+    status() === 'paused' &&
+    state.recovery() === undefined &&
+    state.skipOffer() === undefined &&
+    !nextUpVisible() &&
+    !state.stillWatchingPrompt();
   const osd = createOsdVisibility({
     pinned: () =>
       panelOpen() ||
       state.scrub() !== undefined ||
-      !state.playWhenReady() ||
+      (!state.playWhenReady() && !plainPause()) ||
       status() === 'idle' ||
       status() === 'loading' ||
       status() === 'ready' ||
       status() === 'ended' ||
       status() === 'suspended',
+    paused: plainPause,
+    pauseIdleAfterMs: devPauseIdleMs(),
   });
   // A pointer resting on the bar does not pin the OSD (moving it is activity):
   // once the OSD hides after its idle time, the trickplay preview goes too.
@@ -430,6 +442,12 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
 
   let wheelAccumulated = 0;
   const onWheel = (wheel: WheelInput): boolean => {
+    // Dimmed pause: scrolling only brings the controls back.
+    if (osd.dimmed()) {
+      wheelAccumulated = 0;
+      osd.show();
+      return true;
+    }
     const primary = Math.abs(wheel.deltaX) > Math.abs(wheel.deltaY) ? wheel.deltaX : wheel.deltaY;
     const px =
       wheel.deltaMode === 1 ? primary * 40 : wheel.deltaMode === 2 ? primary * 800 : primary;
@@ -501,7 +519,7 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
   return (
     <FocusGroup
       class="player"
-      classList={{ 'is-idle': !osdShown() && !panelOpen() }}
+      classList={{ 'is-idle': !osdShown() && !panelOpen(), 'is-dimmed': osd.dimmed() }}
       data-testid="screen-player"
       data-status={status()}
       orientation="free"
@@ -512,6 +530,7 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
       onMouseMove={onPointerMove}
     >
       {video}
+      <div class="player__dim" data-testid="player-dim" />
       <Show when={!started()}>
         <div class="player__backdrop">
           <Show when={backdrop()}>
@@ -668,6 +687,16 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
 
 function episodeTitle(item: MediaItem | undefined): string {
   return item?.name ?? '';
+}
+
+/**
+ * Development only: `?devPauseIdle=<ms>` shortens the pause idle time (browser
+ * checks). `undefined` (the default `PAUSE_IDLE_MS`) in production bundles.
+ */
+function devPauseIdleMs(): number | undefined {
+  if (!import.meta.env.DEV || typeof location === 'undefined') return undefined;
+  const ms = Number(new URLSearchParams(location.search).get('devPauseIdle'));
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
 }
 
 /** Invisible full-screen focus leaf: owns the D-pad while nothing else is focused. */

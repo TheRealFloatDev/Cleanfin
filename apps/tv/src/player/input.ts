@@ -28,8 +28,11 @@ export interface PlayerInputDeps {
     | 'scrubCancel'
     | 'notifyUserActivity'
   >;
-  /** `hide()` returns whether the OSD is hidden now (it stays while pinned). */
-  readonly osd: { visible(): boolean; show(): void; hide(): boolean };
+  /**
+   * `hide()` returns whether the OSD is hidden now (it stays while pinned).
+   * `dimmed()`: the paused picture is dimmed (pause idle); keys then only wake it.
+   */
+  readonly osd: { visible(): boolean; show(): void; hide(): boolean; dimmed?(): boolean };
   openPanel(): void;
   /** Leave the player (reports progress via `stop()` on cleanup). */
   exit(): void;
@@ -98,12 +101,24 @@ export function tapSeekTarget(
  * accelerating scrub at the tap's target; it is committed after a short rest
  * (release) or with OK. Forward never goes past duration − 5 s.
  * The panel (a modal focus scope) handles its own keys; Back closes it first.
+ *
+ * Paused and dimmed (pause idle, see `createOsdVisibility`): OK, Play and
+ * Play/Pause resume at once; every other key (Back and Stop included) only
+ * brings the controls back.
  */
 export function createPlayerInput(deps: PlayerInputDeps): PlayerInput {
   const { controller, osd } = deps;
   const now = (): number => (deps.now ? deps.now() : Date.now());
   const scrubbing = (): boolean => controller.get().scrub !== undefined;
   let lastStep: { direction: 1 | -1; at: number } | undefined;
+
+  /** Dimmed: show the controls and swallow the key. Returns whether it did. */
+  const wake = (): boolean => {
+    if (osd.dimmed?.() !== true) return false;
+    controller.notifyUserActivity();
+    osd.show();
+    return true;
+  };
 
   const step = (direction: 1 | -1): void => {
     osd.show();
@@ -131,6 +146,7 @@ export function createPlayerInput(deps: PlayerInputDeps): PlayerInput {
 
   return {
     direction(dir) {
+      if (wake()) return true;
       controller.notifyUserActivity();
       if (dir === 'left' || dir === 'right') {
         step(dir === 'right' ? 1 : -1);
@@ -153,11 +169,13 @@ export function createPlayerInput(deps: PlayerInputDeps): PlayerInput {
     },
 
     longSelect() {
+      if (wake()) return;
       controller.notifyUserActivity();
       deps.toggleStats();
     },
 
     back() {
+      if (wake()) return true;
       if (controller.scrubCancel()) {
         osd.show();
         return true;
@@ -170,6 +188,7 @@ export function createPlayerInput(deps: PlayerInputDeps): PlayerInput {
     },
 
     media(action) {
+      if (action !== 'play' && action !== 'playPause' && wake()) return true;
       switch (action) {
         case 'play':
           controller.play();

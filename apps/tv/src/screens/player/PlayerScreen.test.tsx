@@ -16,6 +16,7 @@ import { bootstrap, type AppServices } from '../../bootstrap';
 import { I18nProvider } from '../../i18n';
 import { PlatformProvider } from '../../platform/context';
 import { defaultPlayerServices, playerServices } from '../../player/services';
+import { PAUSE_IDLE_MS } from '../../player/osd';
 import { createRouter, RouterProvider, RouterView, type RouterInternals } from '../../router';
 import { SessionProvider } from '../../session';
 import { SettingsProvider } from '../../settings';
@@ -429,6 +430,120 @@ describe('PlayerScreen', () => {
     await press('Escape');
     await tick();
     expect(t.top()).toBe('home');
+  });
+
+  describe('pause idle (OLED care)', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** Playing, then paused with OK; fake timers (advancing with real time for the ticks). */
+    async function pausedAndIdle() {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const t = await mount();
+      await t.playing();
+      await press('Enter'); // pause
+      await tick();
+      expect(osdVisible(t.host)).toBe(true);
+      const root = t.q('screen-player');
+      expect(root?.classList.contains('is-dimmed')).toBe(false);
+      await vi.advanceTimersByTimeAsync(PAUSE_IDLE_MS + 100);
+      await tick();
+      return { ...t, dimmed: () => root?.classList.contains('is-dimmed') === true };
+    }
+
+    it(`after ${String(PAUSE_IDLE_MS / 1000)} s paused: OSD hidden, picture dimmed; the screensaver stays allowed`, async () => {
+      const t = await pausedAndIdle();
+      expect(t.dimmed()).toBe(true);
+      expect(osdVisible(t.host)).toBe(false);
+      expect(t.q('player-dim')).not.toBeNull();
+      expect(t.screensaver).toHaveBeenLastCalledWith(true);
+    });
+
+    it('an arrow key only reveals the controls (no seek, no panel), then idles again', async () => {
+      const t = await pausedAndIdle();
+      await press('ArrowRight');
+      expect(t.dimmed()).toBe(false);
+      expect(osdVisible(t.host)).toBe(true);
+      expect(t.controller.seek).not.toHaveBeenCalled();
+      expect(t.controller.scrubStep).not.toHaveBeenCalled();
+      await press('ArrowDown'); // no longer dimmed: Down opens the panel …
+      await tick();
+      expect(t.q('player-panel')).not.toBeNull();
+      // … and with the panel open nothing dims.
+      await vi.advanceTimersByTimeAsync(PAUSE_IDLE_MS * 2);
+      await tick();
+      expect(t.dimmed()).toBe(false);
+      await press('Escape');
+      await tick(400);
+      expect(t.q('player-panel')).toBeNull();
+      await vi.advanceTimersByTimeAsync(PAUSE_IDLE_MS + 100);
+      await tick();
+      expect(t.dimmed()).toBe(true);
+    });
+
+    it('Down while dimmed does not open the panel', async () => {
+      const t = await pausedAndIdle();
+      await press('ArrowDown');
+      await tick();
+      expect(t.q('player-panel')).toBeNull();
+      expect(t.dimmed()).toBe(false);
+    });
+
+    it('Back while dimmed only reveals; the next Back leaves', async () => {
+      const t = await pausedAndIdle();
+      await press('Escape');
+      await tick();
+      expect(t.top()).toBe('player');
+      expect(t.dimmed()).toBe(false);
+      expect(osdVisible(t.host)).toBe(true);
+      expect(t.controller.stop).not.toHaveBeenCalled();
+      await press('Escape');
+      await tick();
+      expect(t.top()).toBe('home');
+    });
+
+    it('OK resumes directly', async () => {
+      const t = await pausedAndIdle();
+      await press('Enter');
+      await tick();
+      expect(t.controller.togglePlay).toHaveBeenCalledTimes(2);
+      expect(t.controller.play).toHaveBeenCalledTimes(1);
+      expect(t.dimmed()).toBe(false);
+      expect(t.q('screen-player')?.getAttribute('data-status')).toBe('playing');
+    });
+
+    it('a real pointer movement only reveals', async () => {
+      const t = await pausedAndIdle();
+      t.q('screen-player')?.dispatchEvent(
+        new MouseEvent('mousemove', { bubbles: true, clientX: 500, clientY: 500 }),
+      );
+      await tick();
+      expect(t.dimmed()).toBe(false);
+      expect(osdVisible(t.host)).toBe(true);
+      expect(t.controller.play).not.toHaveBeenCalled();
+    });
+
+    it('never dims while buffering, with a skip offer or the "still watching?" prompt', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const t = await mount();
+      await t.playing();
+      const root = t.q('screen-player');
+      const idle = async (): Promise<void> => {
+        await vi.advanceTimersByTimeAsync(PAUSE_IDLE_MS * 2);
+        await tick();
+      };
+      t.set({ status: 'buffering', playWhenReady: false });
+      await idle();
+      expect(root?.classList.contains('is-dimmed')).toBe(false);
+      expect(osdVisible(t.host)).toBe(true);
+      t.set({ status: 'paused', stillWatchingPrompt: true });
+      await idle();
+      expect(root?.classList.contains('is-dimmed')).toBe(false);
+      t.set({ stillWatchingPrompt: false, status: 'error' });
+      await idle();
+      expect(root?.classList.contains('is-dimmed')).toBe(false);
+    });
   });
 
   it('turns the screensaver off while playing', async () => {
