@@ -1,8 +1,8 @@
-import { getUserAvatarUrl } from '@cleanfin/core';
 import { FocusGroup, useFocusManager, useInputMode } from '@cleanfin/focus';
 import { IconSearch, IconSettings, IconUser, TopBar, type TopBarItem } from '@cleanfin/ui';
 import { Show, type JSX } from 'solid-js';
 import { useI18n } from '../i18n';
+import { Avatar } from '../screens/profiles/Avatar';
 import { useRouter } from '../router';
 import { useProfiles, useSession } from '../session';
 import './shell.css';
@@ -42,26 +42,34 @@ export function TopNav(props: TopNavProps): JSX.Element {
   const session = useSession();
   const inputMode = useInputMode();
 
-  const avatar = (): string | undefined => {
-    const s = session();
-    if (!s) return undefined;
-    return getUserAvatarUrl(
-      s.api,
-      { id: s.profile.user.id, primaryImageTag: s.profile.user.primaryImageTag },
-      { maxWidth: 96, maxHeight: 96, quality: 85 },
-    );
-  };
+  /**
+   * The profile's avatar in the pill (its colour and initials, or the server
+   * image). Reads the profile itself, so a rename or new colour updates the
+   * pill without rebuilding the bar.
+   */
+  const profileArt = (): JSX.Element => (
+    <Show when={session()}>
+      {(s) => (
+        <Avatar
+          address={s().profile.server.address}
+          user={s().profile.user}
+          appearance={s().profile.appearance}
+          size={40}
+        />
+      )}
+    </Show>
+  );
 
   const items = (): TopBarItem[] => {
-    const image = avatar();
+    const signedIn = session() !== null;
     return [
       { key: 'home', label: t('nav.home') },
       { key: 'movies', label: t('nav.movies') },
       { key: 'shows', label: t('nav.shows') },
       { key: 'search', label: t('nav.search'), icon: IconSearch, iconOnly: true },
       { key: 'settings', label: t('nav.settings'), icon: IconSettings, iconOnly: true },
-      image
-        ? { key: 'profile', label: t('nav.profile'), image, iconOnly: true }
+      signedIn
+        ? { key: 'profile', label: t('nav.profile'), art: profileArt, iconOnly: true }
         : { key: 'profile', label: t('nav.profile'), icon: IconUser, iconOnly: true },
     ];
   };

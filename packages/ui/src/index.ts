@@ -115,6 +115,8 @@ export type {
 } from './focusable/cards';
 export { Button, ButtonRow, IconButton, Pill } from './focusable/controls';
 export type { ButtonProps, ButtonRowProps, IconButtonProps, PillProps } from './focusable/controls';
+export { Swatch } from './focusable/Swatch';
+export type { SwatchProps } from './focusable/Swatch';
 
 // Virtualized collections
 export { RAIL_TITLE_HEIGHT, Rail, railHeight } from './collections/Rail';

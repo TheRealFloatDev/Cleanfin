@@ -202,3 +202,103 @@
   justify-content: center;
   color: var(--cf-color-text-secondary);
 }
+
+/* ---- Edit profile ------------------------------------------------------------------ */
+
+.pf-edit {
+  display: flex;
+  align-items: flex-start;
+  padding: 0 8px 8px;
+}
+
+.pf-edit__form {
+  flex: none;
+  width: 860px;
+}
+
+.pf-edit__identity {
+  display: flex;
+  align-items: flex-end;
+}
+
+.pf-edit__preview {
+  flex: none;
+  width: 168px;
+  height: 168px;
+  margin-right: 44px;
+}
+
+/* Focusable name field: a white rim fades in around the box on focus. */
+.pf-edit__field {
+  position: relative;
+  flex: none;
+  transform: scale(1);
+  transition: transform var(--cf-duration-focus) var(--cf-easing-spring);
+  cursor: pointer;
+}
+
+.pf-edit__field[data-focused] {
+  transform: scale(1.02);
+}
+
+.pf-edit__field-ring {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 640px;
+  height: 80px;
+  border-radius: var(--cf-radius-l);
+  box-shadow: var(--cf-shadow-glow);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+  pointer-events: none;
+}
+
+.pf-edit__field[data-focused] .pf-edit__field-ring {
+  opacity: 1;
+}
+
+.pf-edit__label {
+  margin-top: 48px;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  font-weight: var(--cf-font-weight-medium);
+  color: var(--cf-color-text-secondary);
+}
+
+/* Room for the focus lift and rim; no clipping. */
+.pf-edit__swatches {
+  display: flex;
+  padding: 16px 0;
+}
+
+.pf-edit__swatches > * + * {
+  margin-left: 14px;
+}
+
+.pf-edit__swatch-initials {
+  font-size: 20px;
+  font-weight: var(--cf-font-weight-semibold);
+  color: var(--cf-color-text-secondary);
+}
+
+.pf-edit__note {
+  margin: 16px 0 0;
+  font-size: var(--cf-type-caption-size);
+  line-height: var(--cf-type-caption-line);
+  color: var(--cf-color-text-tertiary);
+}
+
+.pf-edit__actions {
+  margin-top: 40px;
+}
+
+.pf-edit__keyboard {
+  flex: none;
+  margin-left: 72px;
+  padding-top: 8px;
+}
+
+:root[data-cf-motion='reduced'] .pf-edit__field[data-focused] {
+  transform: none;
+}

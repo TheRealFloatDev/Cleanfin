@@ -113,7 +113,7 @@ describe('settings screen', () => {
     );
     await settle();
     await step('ArrowDown');
-    expect(focusedText(host)).toBe('settings-row-switchProfile');
+    expect(focusedText(host)).toBe('settings-row-editProfile');
     // Hovering (Magic Remote) focuses, too; the first action shows the profile card.
     row(host, 'switchProfile').dispatchEvent(
       new MouseEvent('mousemove', { bubbles: true, clientX: 1200, clientY: 700 }),

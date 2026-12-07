@@ -54,6 +54,7 @@ export interface PagesContext {
   push(page: SettingsPage): void;
   pop(): void;
   switchProfile(): void;
+  editProfile(): void;
   askSignOut(): void;
   askReset(): void;
   restart(): void;
@@ -350,6 +351,15 @@ export function mainPage(ctx: PagesContext): SettingsPage {
       label: () => ctx.profile()?.userName ?? '',
       value: () => ctx.profile()?.serverName,
       valueIcon: () => (ctx.profile()?.insecure ? IconUnlocked : undefined),
+    },
+    {
+      key: 'editProfile',
+      label: () => t('settingsScreen.profile.edit'),
+      description: () => t('settingsScreen.profile.editDescription'),
+      aside: ctx.profileAside,
+      onSelect: () => {
+        ctx.editProfile();
+      },
     },
     {
       key: 'switchProfile',

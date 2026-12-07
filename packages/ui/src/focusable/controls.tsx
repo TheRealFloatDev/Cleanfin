@@ -92,6 +92,8 @@ export interface PillProps extends FocusableControlProps {
   label: string;
   icon?: IconComponent;
   image?: string;
+  /** Custom artwork instead of icon/image, see `PillViewProps.art`. */
+  art?: () => JSX.Element;
   iconOnly?: boolean;
   /** Current section / active filter (not the focus). */
   selected?: boolean;
@@ -106,6 +108,7 @@ export function Pill(props: PillProps): JSX.Element {
       label={props.label}
       icon={props.icon}
       image={props.image}
+      art={props.art}
       iconOnly={props.iconOnly}
       selected={props.selected}
       class={props.class}

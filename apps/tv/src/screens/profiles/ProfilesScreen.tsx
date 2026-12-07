@@ -1,7 +1,21 @@
-import { createUserSession, logout, type Profile, type ServerInfo } from '@cleanfin/core';
+import {
+  createUserSession,
+  logout,
+  profileDisplayName,
+  type Profile,
+  type ServerInfo,
+} from '@cleanfin/core';
 import { useFocusManager } from '@cleanfin/focus';
 import { animate, Dialog, IconPlus, MenuItem, MenuList, Sheet } from '@cleanfin/ui';
-import { createMemo, createSignal, createUniqueId, For, onCleanup, type JSX } from 'solid-js';
+import {
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  onCleanup,
+  untrack,
+  type JSX,
+} from 'solid-js';
 import { CLIENT_INFO } from '../../bootstrap';
 import { useI18n } from '../../i18n';
 import { usePlatformServices } from '../../platform/context';
@@ -10,6 +24,7 @@ import { useProfiles } from '../../session';
 import { IconUnlocked, isInsecureAddress } from '../onboarding/insecure';
 import { displayAddress } from '../onboarding/services';
 import { Avatar } from './Avatar';
+import { ProfileEditSheet } from './ProfileEditSheet';
 import { ProfileTile, TileRow } from './ProfileTile';
 import { useExpiredProfiles } from './session-expiry';
 import './profiles.css';
@@ -50,6 +65,7 @@ export function ProfilesScreen(): JSX.Element {
 
   const [menuFor, setMenuFor] = createSignal<Profile | null>(null);
   const [confirmFor, setConfirmFor] = createSignal<Profile | null>(null);
+  const [editFor, setEditFor] = createSignal<Profile | null>(null);
   const [adding, setAdding] = createSignal(false);
   // Keep the last subject while a sheet animates out.
   const [menuSubject, setMenuSubject] = createSignal<Profile | null>(null);
@@ -61,12 +77,26 @@ export function ProfilesScreen(): JSX.Element {
   });
 
   const list = (): readonly Profile[] => profiles.profiles();
+  /**
+   * Tiles are keyed by profile id: a changed profile (renamed, recoloured)
+   * updates its tile in place instead of replacing it, so focus stays on it.
+   */
+  const ids = createMemo(() => list().map((p) => p.id), [], {
+    equals: (a, b) => a.length === b.length && a.every((id, i) => id === b[i]),
+  });
   const servers = createMemo(() => knownServers(list()));
   /** Most recently used first: the store keeps that order, so index 0. */
   const preferred = (): number => {
     const active = profiles.activeProfile();
     const index = active ? list().findIndex((p) => p.id === active.id) : 0;
     return Math.max(0, index);
+  };
+
+  /** Display name of the menu's profile, as stored now (it may have been renamed). */
+  const subjectName = (): string => {
+    const subject = menuSubject();
+    if (!subject) return '';
+    return profileDisplayName(list().find((p) => p.id === subject.id) ?? subject);
   };
 
   const openMenu = (profile: Profile): void => {
@@ -140,6 +170,16 @@ export function ProfilesScreen(): JSX.Element {
     }, 0);
   };
 
+  /** Same as {@link askRemove}: the editor replaces the menu, never on top of it. */
+  const askEdit = (): void => {
+    const profile = menuFor();
+    setMenuFor(null);
+    if (!profile) return;
+    setTimeout(() => {
+      setEditFor(profile);
+    }, 0);
+  };
+
   const remove = (profile: Profile): void => {
     setConfirmFor(null);
     setMenuFor(null);
@@ -164,29 +204,47 @@ export function ProfilesScreen(): JSX.Element {
           testId="profile-row"
           onBack={backToPrevious}
         >
-          <For each={list()}>
-            {(profile) => (
-              <ProfileTile
-                size={AVATAR}
-                name={profile.user.name}
-                detail={profile.server.name}
-                insecureLabel={
-                  isInsecureAddress(profile.server.address)
-                    ? t('recovery.unencryptedHint')
-                    : undefined
-                }
-                note={expired.has(profile.id) ? t('profiles.expired') : undefined}
-                dimmed={expired.has(profile.id)}
-                testId={`profile-${profile.id}`}
-                art={<Avatar address={profile.server.address} user={profile.user} size={AVATAR} />}
-                onSelect={(art) => {
-                  choose(profile, art);
-                }}
-                onLongSelect={() => {
-                  openMenu(profile);
-                }}
-              />
-            )}
+          <For each={ids()}>
+            {(id) => {
+              // Rendered for ids of the list only, so the profile exists; the
+              // last one found is kept while a removed tile is disposed.
+              const first = untrack(list).find((p) => p.id === id);
+              if (!first) return null;
+              let last: Profile = first;
+              const profile = (): Profile => {
+                last = list().find((p) => p.id === id) ?? last;
+                return last;
+              };
+              return (
+                <ProfileTile
+                  size={AVATAR}
+                  name={profileDisplayName(profile())}
+                  detail={profile().server.name}
+                  insecureLabel={
+                    isInsecureAddress(profile().server.address)
+                      ? t('recovery.unencryptedHint')
+                      : undefined
+                  }
+                  note={expired.has(id) ? t('profiles.expired') : undefined}
+                  dimmed={expired.has(id)}
+                  testId={`profile-${id}`}
+                  art={
+                    <Avatar
+                      address={profile().server.address}
+                      user={profile().user}
+                      appearance={profile().appearance}
+                      size={AVATAR}
+                    />
+                  }
+                  onSelect={(art) => {
+                    choose(profile(), art);
+                  }}
+                  onLongSelect={() => {
+                    openMenu(profile());
+                  }}
+                />
+              );
+            }}
           </For>
           <ProfileTile
             size={AVATAR}
@@ -206,11 +264,18 @@ export function ProfilesScreen(): JSX.Element {
       <Sheet
         open={menuFor() !== null}
         onClose={() => setMenuFor(null)}
-        title={menuSubject()?.user.name}
+        title={subjectName()}
         subtitle={menuSubject()?.server.name}
         id={`pf-menu-${uid}`}
       >
         <MenuList checkColumn={false}>
+          <MenuItem
+            label={t('profiles.edit')}
+            id={`pf-menu-edit-${uid}`}
+            onSelect={() => {
+              askEdit();
+            }}
+          />
           <MenuItem
             label={t('profiles.removeAction')}
             id={`pf-menu-remove-${uid}`}
@@ -223,8 +288,8 @@ export function ProfilesScreen(): JSX.Element {
 
       <Dialog
         open={confirmFor() !== null}
-        title={t('profiles.removeConfirmTitle', { name: menuSubject()?.user.name ?? '' })}
-        message={t('profiles.removeConfirmBody', { name: menuSubject()?.user.name ?? '' })}
+        title={t('profiles.removeConfirmTitle', { name: subjectName() })}
+        message={t('profiles.removeConfirmBody', { name: subjectName() })}
         onClose={() => setConfirmFor(null)}
         id={`pf-confirm-${uid}`}
         actions={[
@@ -237,6 +302,16 @@ export function ProfilesScreen(): JSX.Element {
             },
           },
         ]}
+      />
+
+      <ProfileEditSheet
+        profile={editFor()}
+        onClose={() => setEditFor(null)}
+        onSave={(profile, patch) => {
+          setEditFor(null);
+          profiles.updateAppearance(profile.id, patch);
+        }}
+        id={`pf-edit-${uid}`}
       />
 
       <Sheet
