@@ -37,10 +37,3 @@ export function LibraryScreen(props: ScreenProps<ScreenParams['library']>): JSX.
     />
   );
 }
-
-export function SettingsScreen(): JSX.Element {
-  const { t } = useI18n();
-  return (
-    <SectionPlaceholder active="settings" title={t('nav.settings')} testId="screen-settings" />
-  );
-}

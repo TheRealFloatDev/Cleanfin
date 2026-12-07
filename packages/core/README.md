@@ -180,6 +180,8 @@ getFavorites(s, query?); searchItems(s, term, query?); getCollectionItems(s, box
 getGenres(s, { parentId?, includeItemTypes? }): Promise<string[]>
 setFavorite(s, itemId, isFavorite): Promise<UserData>
 setPlayed(s, itemId, played): Promise<UserData>
+getThemeSongs(s, itemId, { signal? }): Promise<ThemeSong[]>   // { id, name, durationSeconds? }; inherits from the series
+themeSongUrl(api, songId, userId): string                     // /Audio/{id}/universal (mp3 fallback, 320 kbit/s)
 ```
 
 - `Page<T> = { items, startIndex, totalCount }`

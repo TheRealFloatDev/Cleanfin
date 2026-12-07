@@ -59,3 +59,4 @@ export {
 } from './webos-capabilities';
 export { createMediaProbe, type MediaProbe } from './probe';
 export { normalizeDolbyVision } from './capabilities';
+export { applyCodecOverrides, withCodecOverrides, type CodecOverrides } from './codec-overrides';

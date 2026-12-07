@@ -51,6 +51,7 @@ platform.exit(); // after own exit dialog
 | `WEBOS_CAPABILITY_TABLE`, `resolveWebosCapabilities`, `capabilityEntryFor`                | Capability data per webOS version                                          |
 | `WebosCapabilityOverrides`, `DEFAULT_WEBOS_CAPABILITY_OVERRIDES`                          | Switches for unverifiable claims (DTS, passthrough, DV P8, audio tracks)   |
 | `normalizeDolbyVision`, `supportsAudioTrackSwitching`                                     | Capability post-processing / feature detection used by the adapters        |
+| `applyCodecOverrides(caps, o)`, `withCodecOverrides(platform, o)`, `CodecOverrides`       | Per-codec force on/off (settings → Advanced → Codecs), see Overrides       |
 | `mapKeyEvent`, `editableKind`, `WEBOS_KEY_CODES`, `TIZEN_KEY_CODES`                       | Key mapping building blocks                                                |
 | `createValue`, `createWebStorage`, `createLocalStorage`, `createMediaProbe`               | Small helpers                                                              |
 
@@ -231,6 +232,13 @@ Capabilities are cached per adapter: re-create it after a change.
 | `passthrough`          | `true`  | Report AC3/EAC3 passthrough (product spec sheet; documented assumption)         |
 | `dolbyVisionProfile8`  | `true`  | Report DV profile 8 without a probe (jellyfin-web; documented assumption)       |
 | `canSwitchAudioTracks` | `true`  | Report audio-track switching from webOS 4 (jellyfin-web; documented assumption) |
+
+Per-codec overrides work on any adapter: `withCodecOverrides(platform, { video: { hevc: true },
+audio: { dts: true, ac3: false } })` returns a platform whose `getMediaCapabilities()` passes
+through `applyCodecOverrides` (same platform when nothing is overridden). Forcing a codec off
+removes it from decoding and passthrough and drops the Dolby Vision profiles it carries;
+forcing a video codec on adds a conservative 4K entry (HDR10 for 10-bit). The result is
+normalized again (`normalizeDolbyVision`).
 
 Result for **webOS 6 / OLED55A19LA**:
 

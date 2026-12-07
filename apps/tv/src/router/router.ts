@@ -352,7 +352,16 @@ export function createRouter<P extends ScreenParamsMap>(
     navigate: NavigateOptions | undefined,
   ): boolean => {
     if (running) {
-      if (running.direction === 'forward' && kind !== 'reset') return false;
+      // The same screen again (double OK on one tile, a double click): ignored.
+      // Anything else – e.g. "Play" on the page that is still flying in – jumps
+      // the running transition to its end and goes on at once.
+      if (
+        running.direction === 'forward' &&
+        kind !== 'reset' &&
+        sameTarget(running.entering, screen, params)
+      ) {
+        return false;
+      }
       complete(running);
     }
     const previousStack = untrack(stack);
@@ -543,6 +552,25 @@ function safeCancel(handle: TransitionHandle | null, holdCurrent: boolean): void
   } catch (error) {
     console.error('[router] cancelling a transition failed', error);
   }
+}
+
+/** Same screen with shallow-equal params (a repeated request for what is already opening). */
+function sameTarget<P extends ScreenParamsMap>(
+  entry: InternalEntry<P> | null,
+  screen: keyof P,
+  params: P[keyof P] | undefined,
+): boolean {
+  if (entry?.screen !== screen) return false;
+  const a: unknown = entry.params;
+  const b: unknown = params;
+  if (Object.is(a, b)) return true;
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.is(a[key], b[key]));
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
 }
 
 function isElement(el: HTMLElement | null): el is HTMLElement {

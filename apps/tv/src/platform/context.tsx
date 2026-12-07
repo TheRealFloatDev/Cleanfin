@@ -1,4 +1,5 @@
 import type { Platform, PlatformDeviceInfo, Subscribable } from '@cleanfin/platform';
+import type { CapabilitySettings } from '../settings';
 import {
   createContext,
   createSignal,
@@ -14,7 +15,7 @@ export interface PlatformServices {
   /** Resolved once during bootstrap (Jellyfin auth header). */
   readonly device: PlatformDeviceInfo;
   /** webOS capability overrides the platform was created with (change needs a restart). */
-  readonly capabilityOverrides: { readonly dts: boolean; readonly passthrough: boolean };
+  readonly capabilityOverrides: CapabilitySettings;
 }
 
 const PlatformContext = createContext<PlatformServices>();

@@ -16,7 +16,7 @@ import {
 
 /** Reactive, persisted settings. Read `store.settings.x` inside JSX/effects. */
 export interface SettingsStore {
-  /** Solid store (read-only): fine-grained, `settings.advanced.dts` tracks only that field. */
+  /** Solid store (read-only): fine-grained, `settings.advanced.statsOverlay` tracks only that field. */
   readonly settings: Settings;
   /** How the stored data was found at startup. */
   readonly status: SettingsStatus;
@@ -24,7 +24,7 @@ export interface SettingsStore {
   readonly persisted: Accessor<boolean>;
   /** Sets one top-level field. Invalid values are ignored. */
   set<K extends keyof Settings>(key: K, value: Settings[K]): void;
-  /** Deep-merges a patch (`{ advanced: { dts: true } }`). Invalid values are ignored. */
+  /** Deep-merges a patch (`{ advanced: { statsOverlay: true } }`). Invalid values are ignored. */
   update(patch: SettingsPatch): void;
   /** Back to the defaults. */
   reset(): void;
@@ -102,5 +102,9 @@ export function peekSettings(
 }
 
 function cloneSettings(s: Settings): Settings {
-  return { ...s, subtitleStyle: { ...s.subtitleStyle }, advanced: { ...s.advanced } };
+  return {
+    ...s,
+    subtitleStyle: { ...s.subtitleStyle },
+    advanced: { ...s.advanced, codecs: { ...s.advanced.codecs } },
+  };
 }

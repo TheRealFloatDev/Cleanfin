@@ -73,9 +73,12 @@ export interface ScreenEntry<
 
 export interface Router<P extends ScreenParamsMap> {
   /**
-   * Opens a screen on top. Returns `false` (and does nothing) while another
-   * forward transition (push/replace/reset) is still running – double OK
-   * presses never push twice. A running pop is completed first.
+   * Opens a screen on top. During a running forward transition
+   * (push/replace/reset), a request for the very screen that is opening
+   * (same name, shallow-equal params – a double OK on one tile) returns
+   * `false` and does nothing; any other request completes the running
+   * transition at once and goes on (OK on "Play" of a page still flying in
+   * acts immediately). A running pop is completed first.
    */
   push<K extends keyof P>(screen: K, ...args: NavigateArgs<P, K>): boolean;
   /** Replaces the top screen. Same rules as `push`. */

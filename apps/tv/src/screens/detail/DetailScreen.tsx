@@ -62,6 +62,7 @@ import {
 } from '../../router';
 import { useActiveSession } from '../../session';
 import { useToast } from '../../shell/layers';
+import { useThemeMusic } from '../../theme-music/useThemeMusic';
 import type { ScreenParams } from '../params';
 import { DetailBackdrop } from './DetailBackdrop';
 import { ItemMenu } from './ItemMenu';
@@ -164,6 +165,7 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
   onScreenDeactivate(() => {
     toast.hide();
   });
+  useThemeMusic(() => params.itemId);
 
   // ---- Sections (structure follows the data; content follows the key) --------------------
   const people = createMemo(() =>

@@ -144,6 +144,7 @@ export {
   type QueryOptions,
 } from './library/queries';
 export { getUserData, setFavorite, setPlayed } from './library/user-data';
+export { getThemeSongs, themeSongUrl, type ThemeSong } from './library/theme-media';
 export { toMediaItem, toLibrary, toTrickplay } from './library/mapping';
 
 // Images

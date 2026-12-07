@@ -176,6 +176,23 @@
   top: 72px;
 }
 
+/* Vertical position setting (bottom cues only). */
+.subs--middle .subs__block--bottom {
+  bottom: 150px;
+}
+
+.subs--high .subs__block--bottom {
+  bottom: 220px;
+}
+
+.subs--yellow {
+  color: #ffe14d;
+}
+
+.subs--grey {
+  color: #c8c8c8;
+}
+
 .subs--raised .subs__block--bottom {
   transform: translate3d(0, -200px, 0);
 }
