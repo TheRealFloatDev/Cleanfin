@@ -58,7 +58,33 @@ describe('settings model', () => {
       autoSelectBurnIn: false,
       statsOverlay: false,
       rebufferSeconds: 0,
+      uiSoundBackend: 'auto',
     });
+  });
+
+  it('accepts only the offered sound backends (default auto)', () => {
+    const read = (value: unknown) =>
+      parseSettings(
+        JSON.stringify({ version: 2, settings: { advanced: { uiSoundBackend: value } } }),
+      );
+    for (const ok of ['auto', 'webaudio', 'element'] as const) {
+      expect(read(ok)).toMatchObject({
+        status: 'ok',
+        settings: { advanced: { uiSoundBackend: ok } },
+      });
+    }
+    for (const bad of ['html', 1, null, true]) {
+      expect(read(bad)).toMatchObject({
+        status: 'repaired',
+        settings: { advanced: { uiSoundBackend: 'auto' } },
+      });
+    }
+    const patched = applyPatch(DEFAULT_SETTINGS, { advanced: { uiSoundBackend: 'element' } });
+    expect(patched.advanced.uiSoundBackend).toBe('element');
+    expect(
+      applyPatch(patched, { advanced: { uiSoundBackend: 'nope' as 'auto' } }).advanced
+        .uiSoundBackend,
+    ).toBe('element');
   });
 
   it('accepts only the offered buffer-after-stall values', () => {

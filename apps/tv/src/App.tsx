@@ -11,7 +11,7 @@ import type { AppServices } from './bootstrap';
 import { DebugOverlay } from './dev/DebugOverlay';
 import { DevPlayerStart } from './dev/DevPlayerStart';
 import { I18nProvider, resolveLocale } from './i18n';
-import { PlatformProvider } from './platform/context';
+import { fromSubscribable, PlatformProvider } from './platform/context';
 import {
   createRouter,
   defaultTransitionDriver,
@@ -135,11 +135,14 @@ export function App(props: AppProps): JSX.Element {
     },
   });
 
+  const visibility = fromSubscribable(platform.visibility);
   sounds.controller = bindUiSounds({
     // eslint-disable-next-line solid/reactivity -- read once
     engine: props.uiSounds ?? uiSounds(),
     settings,
     isPlayerActive: () => isPlayerScreen(router),
+    isHidden: () => visibility() === 'hidden',
+    platformId: platform.id,
   });
 
   /** Back that nothing in the focus tree handled (focus outside screens, or none). */

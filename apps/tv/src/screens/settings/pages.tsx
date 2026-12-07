@@ -4,6 +4,7 @@
  * store at once (persisted, applied live); there is no "Save".
  */
 import type { MediaCapabilities, Platform } from '@cleanfin/platform';
+import type { UiSoundDiagnostics } from '@cleanfin/ui';
 import type { JSX } from 'solid-js';
 import type { I18n } from '../../i18n';
 import {
@@ -11,17 +12,20 @@ import {
   CODEC_OVERRIDE_KEYS,
   REBUFFER_OPTIONS,
   STILL_WATCHING_OPTIONS,
+  UI_SOUND_BACKEND_OPTIONS,
   type CodecOverrideKey,
   type CodecOverrideMode,
   type LanguageSetting,
   type ReduceMotionSetting,
   type SettingsStore,
   type SubtitleStyle,
+  type UiSoundBackendSetting,
   type UiSoundVolumeSetting,
 } from '../../settings';
-import { previewUiSoundVolume } from '../../ui-sounds/ui-sounds';
+import { playUiTestTone, previewUiSoundVolume } from '../../ui-sounds/ui-sounds';
 import { IconUnlocked } from '../onboarding/insecure';
 import { summarizeCapabilities } from './device-info';
+import { soundOutputDetails, soundOutputSummary } from './sound-info';
 import type { SettingsPage, SettingsRow } from './types';
 
 /** Languages offered for audio and subtitles (ISO 639-2, as Jellyfin labels streams). */
@@ -51,6 +55,8 @@ export interface PagesContext {
   readonly restartPending: () => boolean;
   readonly profile: () => ProfileInfo | undefined;
   readonly device: () => DeviceDetails;
+  /** State of the navigation sounds' audio paths (refreshed while Advanced is open). */
+  readonly uiSound: () => UiSoundDiagnostics | undefined;
   /** Left pane for profile rows and subtitle-style rows. */
   readonly profileAside: () => JSX.Element;
   readonly subtitleAside: () => JSX.Element;
@@ -594,6 +600,7 @@ export function advancedPage(ctx: PagesContext): SettingsPage {
         description: () => t('settingsScreen.device.description'),
         page: () => devicePage(ctx),
       }),
+      ...uiSoundRows(ctx),
       {
         key: 'reset',
         spaced: true,
@@ -605,6 +612,60 @@ export function advancedPage(ctx: PagesContext): SettingsPage {
       },
     ],
   };
+}
+
+/**
+ * Navigation sounds, for finding out on a TV which audio path works: the
+ * path, what it reports, and a test tone per path.
+ */
+function uiSoundRows(ctx: PagesContext): SettingsRow[] {
+  const { t } = ctx.i18n;
+  const s = ctx.settings;
+  return [
+    choiceRow<UiSoundBackendSetting>(ctx, {
+      key: 'uiSoundBackend',
+      section: () => t('settingsScreen.uiSoundBackend.section'),
+      label: () => t('settingsScreen.uiSoundBackend.label'),
+      description: () => t('settingsScreen.uiSoundBackend.description'),
+      options: UI_SOUND_BACKEND_OPTIONS.map((value) => ({
+        value,
+        label: () => t(`settingsScreen.uiSoundBackend.${value}`),
+        hint: () => t(`settingsScreen.uiSoundBackend.${value}Hint`),
+      })),
+      current: () => s.settings.advanced.uiSoundBackend,
+      set: (value) => {
+        s.update({ advanced: { uiSoundBackend: value } });
+      },
+    }),
+    {
+      key: 'uiSoundOutput',
+      label: () => t('settingsScreen.uiSoundOutput.label'),
+      value: () => {
+        const d = ctx.uiSound();
+        return d ? soundOutputSummary(t, d) : undefined;
+      },
+      description: () => {
+        const d = ctx.uiSound();
+        return d ? soundOutputDetails(t, d) : undefined;
+      },
+    },
+    {
+      key: 'uiSoundTestWebAudio',
+      label: () => t('settingsScreen.uiSoundTest.webaudio'),
+      description: () => t('settingsScreen.uiSoundTest.description'),
+      onSelect: () => {
+        playUiTestTone('webaudio');
+      },
+    },
+    {
+      key: 'uiSoundTestElement',
+      label: () => t('settingsScreen.uiSoundTest.element'),
+      description: () => t('settingsScreen.uiSoundTest.description'),
+      onSelect: () => {
+        playUiTestTone('element');
+      },
+    },
+  ];
 }
 
 function codecsPage(ctx: PagesContext): SettingsPage {

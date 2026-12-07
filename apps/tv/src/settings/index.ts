@@ -13,6 +13,7 @@ export {
   SETTINGS_STORAGE_KEY,
   SETTINGS_VERSION,
   STILL_WATCHING_OPTIONS,
+  UI_SOUND_BACKEND_OPTIONS,
   type AdvancedSettings,
   type CapabilitySettings,
   type CodecOverrideKey,
@@ -33,6 +34,7 @@ export {
   type SubtitlePosition,
   type SubtitleSize,
   type SubtitleStyle,
+  type UiSoundBackendSetting,
   type UiSoundVolumeSetting,
 } from './model';
 export {

@@ -372,3 +372,32 @@ describe('navigation sounds', () => {
     play.mockRestore();
   });
 });
+
+describe('navigation sound diagnostics (Advanced)', () => {
+  it('chooses the sound backend, shows the output state and plays both test tones', async () => {
+    const { host } = await openSettings();
+    const engine = uiSounds();
+    const testTone = vi.spyOn(engine, 'testTone');
+    await click(row(host, 'advanced'));
+    expect(label(host, 'uiSoundBackend')).toBe('Play Sounds Via');
+    expect(value(host, 'uiSoundBackend')).toBe('Automatic');
+    // jsdom has no WebAudio: `auto` plays through audio elements.
+    expect(label(host, 'uiSoundOutput')).toBe('Sound Output');
+    expect(value(host, 'uiSoundOutput')).toMatch(/^Audio Element/);
+
+    await click(row(host, 'uiSoundBackend'));
+    await click(row(host, 'uiSoundBackend-webaudio'));
+    expect(stored().advanced).toMatchObject({ uiSoundBackend: 'webaudio' });
+    expect(engine.backend).toBe('webaudio');
+    await new Promise((resolve) => setTimeout(resolve, 600)); // the row refreshes
+    expect(value(host, 'uiSoundOutput')).toMatch(/^WebAudio/);
+
+    await click(row(host, 'uiSoundTestWebAudio'));
+    await click(row(host, 'uiSoundTestElement'));
+    expect(testTone.mock.calls).toEqual([['webaudio'], ['element']]);
+    testTone.mockRestore();
+    await click(row(host, 'uiSoundBackend'));
+    await click(row(host, 'uiSoundBackend-auto'));
+    expect(engine.backend).toBe('auto');
+  });
+});
