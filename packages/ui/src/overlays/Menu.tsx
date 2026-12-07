@@ -1,5 +1,5 @@
 import { createFocusable, FocusGroup, useFocusManager, type FocusReason } from '@cleanfin/focus';
-import { createSignal, Show, type JSX } from 'solid-js';
+import { createSignal, onCleanup, Show, type JSX } from 'solid-js';
 import { IconCheck, type IconComponent } from '../icons/icons';
 import { cx } from '../util/cx';
 import './menu.css';
@@ -73,11 +73,18 @@ function ScrollingMenu(local: { rows: number; props: MenuListProps; class: strin
   const [first, setFirst] = createSignal(0);
   let group: HTMLElement | undefined;
   let lastWheel = -Infinity;
+  let observer: MutationObserver | undefined;
   const measure = (): number => {
     const n = group ? group.children.length : 0;
-    if (n !== count()) setCount(n);
+    if (n !== count()) {
+      setCount(n);
+      // Rows can arrive (or go) while the menu is open, e.g. genres that load
+      // after the sheet opened: keep the window inside the list.
+      setFirst((current) => Math.max(0, Math.min(current, n - local.rows)));
+    }
     return n;
   };
+  onCleanup(() => observer?.disconnect());
   const visible = (): number => Math.min(local.rows, Math.max(count(), 1));
   return (
     <div
@@ -98,6 +105,9 @@ function ScrollingMenu(local: { rows: number; props: MenuListProps; class: strin
           ref={(el: HTMLElement) => {
             group = el;
             queueMicrotask(measure);
+            observer?.disconnect();
+            observer = new MutationObserver(() => measure());
+            observer.observe(el, { childList: true });
           }}
           orientation="vertical"
           role="menu"
@@ -127,6 +137,8 @@ export interface MenuItemProps {
   label: string;
   /** Secondary text on the right (e.g. "Dolby Digital 5.1", "Default"). */
   detail?: string;
+  /** Small icon after the detail (e.g. the direction of the current sort). */
+  detailIcon?: IconComponent;
   icon?: IconComponent;
   /** Active choice: check mark. */
   checked?: boolean;
@@ -172,6 +184,12 @@ export function MenuItem(props: MenuItemProps): JSX.Element {
       <span class="cf-menu__label cf-truncate">{props.label}</span>
       <Show when={props.detail}>
         <span class="cf-menu__detail cf-truncate">{props.detail}</span>
+      </Show>
+      <Show when={props.detailIcon}>
+        {(Icon) => {
+          const I = Icon();
+          return <I size={26} class="cf-menu__detail-icon" />;
+        }}
       </Show>
     </>
   );

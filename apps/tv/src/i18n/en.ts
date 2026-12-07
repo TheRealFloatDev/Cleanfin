@@ -153,6 +153,7 @@ export const en = {
     items: { one: '{count} item', other: '{count} items' },
     // ---- Library grids and collection pages ----
     sortTitle: 'Sort By',
+    sortHint: 'Choose the current sort again to reverse the order.',
     sortField: {
       title: 'Title',
       dateAdded: 'Date Added',

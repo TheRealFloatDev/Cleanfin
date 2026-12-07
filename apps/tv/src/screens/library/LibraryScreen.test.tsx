@@ -153,6 +153,13 @@ describe('LibraryScreen', () => {
     await step('ArrowDown');
     await step('Enter');
     expect(focusedText(host)).toBe('Title');
+    // The direction is visible on the checked row, and the sheet says how to flip it.
+    expect(host.querySelector('.cf-sheet__subtitle')?.textContent).toBe(
+      'Choose the current sort again to reverse the order.',
+    );
+    const rows = [...host.querySelectorAll('.cf-menu__item')];
+    expect(rows[0]?.querySelector('.cf-icon--arrow-up')).not.toBeNull();
+    expect(rows[1]?.querySelector('.cf-menu__detail-icon')).toBeNull();
     await step('ArrowDown');
     expect(focusedText(host)).toBe('Date Added');
     await step('Enter');

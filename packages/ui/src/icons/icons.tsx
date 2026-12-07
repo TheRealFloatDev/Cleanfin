@@ -87,6 +87,9 @@ export const IconChevronDown = createIcon('chevron-down', () => (
   <path d="M5.5 9.5L12 16l6.5-6.5" />
 ));
 
+export const IconArrowUp = createIcon('arrow-up', () => <path d="M12 19V5.5M6 11l6-6 6 6" />);
+export const IconArrowDown = createIcon('arrow-down', () => <path d="M12 5v13.5M6 13l6 6 6-6" />);
+
 export const IconSettings = createIcon('settings', () => (
   <>
     <path d="M18.83 9.74L21.02 10.17V13.83L18.83 14.26A7.2 7.2 0 0 1 18.43 15.23L19.67 17.08L17.08 19.67L15.23 18.43A7.2 7.2 0 0 1 14.26 18.83L13.83 21.02H10.17L9.74 18.83A7.2 7.2 0 0 1 8.77 18.43L6.92 19.67L4.33 17.08L5.57 15.23A7.2 7.2 0 0 1 5.17 14.26L2.98 13.83V10.17L5.17 9.74A7.2 7.2 0 0 1 5.57 8.77L4.33 6.92L6.92 4.33L8.77 5.57A7.2 7.2 0 0 1 9.74 5.17L10.17 2.98H13.83L14.26 5.17A7.2 7.2 0 0 1 15.23 5.57L17.08 4.33L19.67 6.92L18.43 8.77A7.2 7.2 0 0 1 18.83 9.74Z" />
@@ -172,6 +175,8 @@ export const icons = {
   chevronRight: IconChevronRight,
   chevronUp: IconChevronUp,
   chevronDown: IconChevronDown,
+  arrowUp: IconArrowUp,
+  arrowDown: IconArrowDown,
   settings: IconSettings,
   user: IconUser,
   info: IconInfo,

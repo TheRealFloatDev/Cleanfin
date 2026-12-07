@@ -138,6 +138,13 @@ describe('SearchScreen', () => {
     expect(focusedKey()).toBe('a');
     // Before typing: the quiet suggestions rail.
     expect(railTitles(h)).toEqual(['Recently Added']);
+    // Newest first: only the date runs descending (ties in A–Z order).
+    expect(
+      vi.mocked(core.getItems).mock.calls.find(([, q]) => q.includeItemTypes?.includes('Movie'))?.[1],
+    ).toMatchObject({
+      sortBy: ['DateCreated', 'SortName'],
+      sortOrder: ['Descending', 'Ascending'],
+    });
     await step('Escape');
     expect(topScreen(h.host)).toBe('search');
     expect(focusedEl()?.closest('.cf-topbar')).not.toBeNull();

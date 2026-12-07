@@ -155,4 +155,30 @@ describe('MenuList maxRows', () => {
     expect(track?.style.transform).toBe(`translate3d(0px, ${String(-7 * MENU_ROW_PITCH)}px, 0px)`);
     expect(scroll?.classList.contains('has-below')).toBe(false);
   });
+
+  it('follows rows that arrive after the menu opened (height and edge fades)', async () => {
+    const [items, setItems] = createSignal(ITEMS.slice(0, 2));
+    h = mountWithFocus(() => (
+      <MenuList maxRows={5}>
+        <For each={items()}>{(item) => <MenuItem label={item.name} />}</For>
+      </MenuList>
+    ));
+    await tick();
+    const scroll = document.querySelector<HTMLElement>('.cf-menu-scroll');
+    expect(scroll?.style.height).toBe(`${String(2 * MENU_ROW_PITCH - 4)}px`);
+    expect(scroll?.classList.contains('has-below')).toBe(false);
+    setItems(ITEMS.slice(0, 12));
+    await tick();
+    expect(scroll?.style.height).toBe(`${String(5 * MENU_ROW_PITCH - 4)}px`);
+    expect(scroll?.classList.contains('has-below')).toBe(true);
+    await pressN('ArrowDown', 6);
+    expect(focusedElement()?.textContent).toContain('Film 6');
+    // The list shrinks under the focus: the window stays inside it.
+    setItems(ITEMS.slice(0, 3));
+    await tick();
+    expect(scroll?.style.height).toBe(`${String(3 * MENU_ROW_PITCH - 4)}px`);
+    const track = document.querySelector<HTMLElement>('.cf-menu-scroll__track');
+    expect(track?.style.transform).toBe('translate3d(0px, 0px, 0px)');
+    expect(scroll?.classList.contains('has-below')).toBe(false);
+  });
 });

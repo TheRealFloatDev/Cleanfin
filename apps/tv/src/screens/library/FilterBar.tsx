@@ -1,5 +1,5 @@
 import { FocusGroup } from '@cleanfin/focus';
-import { MenuItem, MenuList, Pill, Sheet } from '@cleanfin/ui';
+import { IconArrowDown, IconArrowUp, MenuItem, MenuList, Pill, Sheet } from '@cleanfin/ui';
 import { createMemo, For, Show, type JSX } from 'solid-js';
 import { useI18n, type I18n } from '../../i18n';
 import {
@@ -195,6 +195,7 @@ export function FilterMenu(props: FilterMenuProps): JSX.Element {
         props.onClose();
       }}
       title={title()}
+      subtitle={shown() === 'sort' ? t('library.sortHint') : undefined}
       width={600}
       id="library-menu"
     >
@@ -208,6 +209,13 @@ export function FilterMenu(props: FilterMenuProps): JSX.Element {
                 detail={
                   props.filters.sort.field === field
                     ? t(`library.sortDirection.${sortLabelKey(props.filters.sort)}`)
+                    : undefined
+                }
+                detailIcon={
+                  props.filters.sort.field === field
+                    ? props.filters.sort.direction === 'asc'
+                      ? IconArrowUp
+                      : IconArrowDown
                     : undefined
                 }
                 checked={props.filters.sort.field === field}

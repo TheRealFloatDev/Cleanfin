@@ -148,6 +148,7 @@ export const de: Translation = {
     items: { one: '{count} Titel', other: '{count} Titel' },
     // ---- Library grids and collection pages ----
     sortTitle: 'Sortieren nach',
+    sortHint: 'Wähle die aktuelle Sortierung noch einmal, um die Reihenfolge umzukehren.',
     sortField: {
       title: 'Titel',
       dateAdded: 'Hinzugefügt',
