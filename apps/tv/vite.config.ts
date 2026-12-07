@@ -38,21 +38,54 @@ function classicScript(): Plugin {
 }
 
 /**
- * `vite build --mode webos`: the bundle the webOS package ships, in
- * `build/webos/`. TVs play HLS in their native pipeline (`hlsFactory` is
- * `null` there), so hls.js is replaced by a stub whose `isSupported()` is
- * false: much less script to parse on a weak SoC. The default build
- * (`dist/`, browser/dev hosting) keeps hls.js.
+ * TV builds: `vite build --mode webos` (`build/webos/`, shipped in the .ipk)
+ * and `vite build --mode tizen` (`build/tizen/`, shipped in the .wgt). TVs
+ * play HLS in their native pipeline (`hlsFactory` is `null` there), so hls.js
+ * is replaced by a stub whose `isSupported()` is false: much less script to
+ * parse on a weak SoC. The default build (`dist/`, browser/dev hosting) keeps
+ * hls.js.
+ *
+ * TV builds target Chromium 68 (webOS 5, best effort) instead of 79 and get
+ * `scripts/tv-polyfills.js` (globalThis, queueMicrotask, Array#flat/flatMap)
+ * prepended; the polyfills do nothing on newer engines.
  */
-const WEBOS_MODE = 'webos';
+const TV_OUT_DIRS: Readonly<Partial<Record<string, string>>> = {
+  webos: 'build/webos',
+  tizen: 'build/tizen',
+};
 
-export default defineConfig(({ mode }) => ({
-  base: './',
-  define: appDefines,
-  plugins: [solid(), classicScript()],
-  resolve: {
-    alias:
-      mode === WEBOS_MODE
+const tvPolyfills = readFileSync(new URL('./scripts/tv-polyfills.js', import.meta.url), 'utf8');
+
+/**
+ * Tizen only: Samsung's product API (`webapis.appcommon`, used for the
+ * screensaver) is loaded from `$WEBAPIS`, a path that only resolves on the TV.
+ * The platform adapter feature-detects `webapis`, so a failed load is harmless.
+ */
+function tizenWebapis(): Plugin {
+  return {
+    name: 'cleanfin:tizen-webapis',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        return html.replace(
+          '</head>',
+          '  <script src="$WEBAPIS/webapis/webapis.js"></script>\n  </head>',
+        );
+      },
+    },
+  };
+}
+
+export default defineConfig(({ mode }) => {
+  const tvOutDir = TV_OUT_DIRS[mode];
+  const tv = tvOutDir !== undefined;
+  return {
+    base: './',
+    define: appDefines,
+    plugins: [solid(), classicScript(), ...(mode === 'tizen' ? [tizenWebapis()] : [])],
+    resolve: {
+      alias: tv
         ? [
             {
               find: /^hls\.js\/dist\/hls\.light\.mjs$/,
@@ -60,25 +93,27 @@ export default defineConfig(({ mode }) => ({
             },
           ]
         : [],
-  },
-  build: {
-    outDir: mode === WEBOS_MODE ? 'build/webos' : 'dist',
-    target: 'chrome79',
-    cssTarget: 'chrome79',
-    modulePreload: false,
-    cssCodeSplit: false,
-    assetsInlineLimit: 0,
-    sourcemap: true,
-    rolldownOptions: {
-      output: {
-        format: 'iife',
-        codeSplitting: false,
-        entryFileNames: 'assets/app-[hash].js',
-        assetFileNames: 'assets/[name]-[hash][extname]',
+    },
+    build: {
+      outDir: tvOutDir ?? 'dist',
+      target: tv ? 'chrome68' : 'chrome79',
+      cssTarget: tv ? 'chrome68' : 'chrome79',
+      modulePreload: false,
+      cssCodeSplit: false,
+      assetsInlineLimit: 0,
+      sourcemap: true,
+      rolldownOptions: {
+        output: {
+          format: 'iife',
+          codeSplitting: false,
+          entryFileNames: 'assets/app-[hash].js',
+          assetFileNames: 'assets/[name]-[hash][extname]',
+          ...(tv ? { banner: tvPolyfills } : {}),
+        },
       },
     },
-  },
-  server: {
-    host: true,
-  },
-}));
+    server: {
+      host: true,
+    },
+  };
+});

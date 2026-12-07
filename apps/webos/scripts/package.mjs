@@ -6,12 +6,24 @@
 //
 // Output: apps/webos/dist/dev.cleanfin.app_<version>_all.ipk
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const appId = /** @type {{ id: string }} */ (
+  JSON.parse(readFileSync(join(root, 'appinfo.json'), 'utf8'))
+).id;
 // The webOS build of apps/tv (`vite build --mode webos`: without hls.js).
 const tvDist = join(root, '..', 'tv', 'build', 'webos');
 const appDir = join(root, 'build', 'app');
@@ -49,4 +61,77 @@ if (ipks.length !== 1) {
   console.error(`Expected one .ipk in ${outDir}, found: ${ipks.join(', ') || 'none'}`);
   process.exit(1);
 }
-console.log(`webOS package: ${join(outDir, ipks[0] ?? '')}`);
+const ipk = join(outDir, ipks[0] ?? '');
+
+// --- Inspect the .ipk: an `ar` archive (debian-binary, control.tar.gz,
+// data.tar.gz). List the app files and fail on anything that must not ship.
+
+/** @param {Buffer} buf @returns {Map<string, Buffer>} */
+function readAr(buf) {
+  if (buf.subarray(0, 8).toString('latin1') !== '!<arch>\n') throw new Error('not an ar archive');
+  const members = new Map();
+  let pos = 8;
+  while (pos + 60 <= buf.length) {
+    const name = buf
+      .subarray(pos, pos + 16)
+      .toString('latin1')
+      .trim()
+      .replace(/\/$/, '');
+    const size = parseInt(
+      buf
+        .subarray(pos + 48, pos + 58)
+        .toString('latin1')
+        .trim(),
+      10,
+    );
+    members.set(name, buf.subarray(pos + 60, pos + 60 + size));
+    pos += 60 + size + (size % 2);
+  }
+  return members;
+}
+
+/** @param {Buffer} buf @returns {{ name: string, size: number }[]} regular files of a tar */
+function readTar(buf) {
+  const files = [];
+  let pos = 0;
+  let longName = '';
+  while (pos + 512 <= buf.length) {
+    const header = buf.subarray(pos, pos + 512);
+    if (header.every((b) => b === 0)) break;
+    const field = (/** @type {number} */ start, /** @type {number} */ len) =>
+      header
+        .subarray(start, start + len)
+        .toString('utf8')
+        .replace(/\0.*$/s, '');
+    const size = parseInt(field(124, 12).trim() || '0', 8);
+    const type = field(156, 1);
+    const prefix = field(345, 155);
+    const name = longName || (prefix ? `${prefix}/${field(0, 100)}` : field(0, 100));
+    longName = '';
+    const body = buf.subarray(pos + 512, pos + 512 + size);
+    if (type === 'L') longName = body.toString('utf8').replace(/\0.*$/s, '');
+    else if (type === '0' || type === '') files.push({ name: name.replace(/^\.\//, ''), size });
+    pos += 512 + Math.ceil(size / 512) * 512;
+  }
+  return files;
+}
+
+const members = readAr(readFileSync(ipk));
+const data = members.get('data.tar.gz');
+if (!members.has('control.tar.gz') || !data) {
+  console.error(`${ipk}: unexpected structure: ${[...members.keys()].join(', ')}`);
+  process.exit(1);
+}
+const files = readTar(gunzipSync(data));
+const forbidden = files.filter((f) => /\.map$|\.md$|screenshots\//.test(f.name));
+const appPrefix = `usr/palm/applications/${appId}/`;
+for (const required of ['appinfo.json', 'index.html', 'icon.png', 'largeIcon.png', 'splash.png']) {
+  if (!files.some((f) => f.name === appPrefix + required))
+    forbidden.push({ name: `missing ${appPrefix}${required}`, size: 0 });
+}
+console.log(`webOS package: ${ipk} (${String(statSync(ipk).size)} B)`);
+for (const f of files) console.log(`  ${String(f.size).padStart(9)}  ${f.name}`);
+if (forbidden.length > 0) {
+  console.error(`Package check failed:\n  ${forbidden.map((f) => f.name).join('\n  ')}`);
+  process.exit(1);
+}

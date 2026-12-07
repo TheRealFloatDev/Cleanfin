@@ -20,7 +20,10 @@
     "test": "vitest run",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "package:webos": "pnpm build && pnpm --filter @cleanfin/webos package"
+    "package": "pnpm build && pnpm --filter @cleanfin/webos package && pnpm --filter @cleanfin/tizen package",
+    "package:webos": "pnpm build && pnpm --filter @cleanfin/webos package",
+    "package:tizen": "pnpm build && pnpm --filter @cleanfin/tizen package",
+    "version:stamp": "node scripts/stamp-version.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

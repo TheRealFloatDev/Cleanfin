@@ -50,7 +50,7 @@ export const WEBOS_KEY_CODES: KeyCodeMap = {
 /**
  * Samsung Tizen remote (Back 10009, MediaPlayPause 10252). Media keys only
  * arrive after `tizen.tvinputdevice.registerKey()`, which the Tizen adapter
- * does not do yet.
+ * does at start (see tizen.ts).
  */
 export const TIZEN_KEY_CODES: KeyCodeMap = {
   37: 'left',

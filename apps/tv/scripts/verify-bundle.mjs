@@ -1,10 +1,16 @@
-// Verifies that `dist/` and `build/webos/` are loadable by webOS 6 (Chromium 79)
-// from file://:
-// - index.html has exactly one classic <script> (no type="module", no crossorigin)
+// Verifies that `dist/`, `build/webos/` and `build/tizen/` are loadable by the
+// TV engines from file://:
+// - index.html has exactly one classic app <script> (no type="module", no
+//   crossorigin); `build/tizen/` additionally loads Samsung's `$WEBAPIS` script
 // - exactly one JS bundle, no dynamic import(), no import.meta
 // - no syntax newer than Chromium 79 (optional chaining, nullish coalescing,
 //   logical assignment, private methods/accessors, static blocks, `#x in obj`)
-// - `build/webos/` (what the .ipk ships) contains no hls.js; `dist/` does
+// - TV builds (`build/webos/`, `build/tizen/`): additionally no syntax newer than
+//   Chromium 68 (class fields, numeric separators), the polyfill prelude
+//   (scripts/tv-polyfills.js) is the first statement, and no hls.js; `dist/`
+//   keeps hls.js
+// - no source maps or docs/screenshots leak into what the TV packages copy
+//   (maps are excluded by the packaging scripts; anything else is an error)
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,24 +24,39 @@ const errors = [];
 const summary = [];
 /** A string from hls.js's config defaults: survives minification, nothing else has it. */
 const HLS_MARKER = 'abrEwmaDefaultEstimate';
+const WEBAPIS_SCRIPT = '<script src="$WEBAPIS/webapis/webapis.js">';
 
-for (const [name, expectHls] of /** @type {const} */ ([
-  ['dist', true],
-  ['build/webos', false],
-])) {
-  verify(join(root, name), name, expectHls);
+/** @typedef {{ name: string, tv: boolean, webapis: boolean }} Target */
+/** @type {Target[]} */
+const targets = [
+  { name: 'dist', tv: false, webapis: false },
+  { name: 'build/webos', tv: true, webapis: false },
+  { name: 'build/tizen', tv: true, webapis: true },
+];
+for (const target of targets) verify(join(root, target.name), target);
+
+/** @param {string} dir @returns {string[]} paths relative to `dir` */
+function listFiles(dir, prefix = '') {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory()
+      ? listFiles(join(dir, entry.name), `${prefix}${entry.name}/`)
+      : [`${prefix}${entry.name}`],
+  );
 }
 
 /**
  * @param {string} dist
- * @param {string} name
- * @param {boolean} expectHls
+ * @param {Target} target
  */
-function verify(dist, name, expectHls) {
-  const html = readFileSync(join(dist, 'index.html'), 'utf8');
+function verify(dist, { name, tv, webapis }) {
+  let html = readFileSync(join(dist, 'index.html'), 'utf8');
+  if (webapis) {
+    if (!html.includes(WEBAPIS_SCRIPT)) errors.push(`${name}/index.html: webapis.js missing`);
+    html = html.replace(WEBAPIS_SCRIPT, '');
+  }
   const scripts = html.match(/<script\b[^>]*>/g) ?? [];
   if (scripts.length !== 1)
-    errors.push(`${name}/index.html: expected 1 <script>, found ${scripts.length}`);
+    errors.push(`${name}/index.html: expected 1 app <script>, found ${scripts.length}`);
   for (const tag of scripts) {
     if (/type\s*=\s*["']?module/.test(tag))
       errors.push(`${name}/index.html: module script: ${tag}`);
@@ -43,7 +64,12 @@ function verify(dist, name, expectHls) {
     if (!/src="\.\//.test(tag))
       errors.push(`${name}/index.html: script src is not relative: ${tag}`);
   }
-  if (/modulepreload/.test(html)) errors.push('index.html: contains modulepreload link');
+  if (/modulepreload/.test(html)) errors.push(`${name}/index.html: contains modulepreload link`);
+
+  for (const file of listFiles(dist)) {
+    if (!/^(index\.html|assets\/[^/]+\.(js|css|map|woff2?|svg|png|jpe?g|webp))$/.test(file))
+      errors.push(`${name}: unexpected file ${file}`);
+  }
 
   const jsFiles = readdirSync(join(dist, 'assets')).filter((f) => f.endsWith('.js'));
   if (jsFiles.length !== 1)
@@ -52,8 +78,8 @@ function verify(dist, name, expectHls) {
   for (const file of jsFiles) {
     const code = readFileSync(join(dist, 'assets', file), 'utf8');
     const hasHls = code.includes(HLS_MARKER);
-    if (hasHls !== expectHls) {
-      errors.push(`${name}/${file}: ${expectHls ? 'hls.js missing' : 'contains hls.js'}`);
+    if (hasHls === tv) {
+      errors.push(`${name}/${file}: ${tv ? 'contains hls.js' : 'hls.js missing'}`);
     }
     summary.push(`${name}/assets/${file} (${String(Buffer.byteLength(code))} B)`);
     let ast;
@@ -61,8 +87,14 @@ function verify(dist, name, expectHls) {
       // Classic script, not module: top-level import/export would fail here.
       ast = parse(code, { ecmaVersion: 'latest', sourceType: 'script' });
     } catch (error) {
-      errors.push(`${file}: not parseable as classic script: ${String(error)}`);
+      errors.push(`${name}/${file}: not parseable as classic script: ${String(error)}`);
       continue;
+    }
+    if (tv) {
+      const first = ast.body[0];
+      const prelude = first ? code.slice(first.start, first.end) : '';
+      if (!prelude.includes('queueMicrotask') || !prelude.includes('globalThis'))
+        errors.push(`${name}/${file}: polyfill prelude is not the first statement`);
     }
     const found = new Set();
     full(ast, (node) => {
@@ -92,12 +124,22 @@ function verify(dist, name, expectHls) {
         case 'BinaryExpression':
           if (node.left.type === 'PrivateIdentifier') found.add('#x in obj');
           break;
+        case 'PropertyDefinition':
+          if (tv) found.add('class field (Chromium 72)');
+          break;
+        case 'Literal':
+          if (
+            tv &&
+            typeof node.raw === 'string' &&
+            /^[\d.]/.test(node.raw) &&
+            node.raw.includes('_')
+          )
+            found.add('numeric separator (Chromium 75)');
+          break;
       }
     });
     for (const feature of found)
-      errors.push(
-        `${file}: contains ${feature} (not allowed: Chromium 79 / single classic bundle)`,
-      );
+      errors.push(`${name}/${file}: contains ${feature} (not allowed in this build)`);
   }
 }
 
@@ -106,5 +148,5 @@ if (errors.length > 0) {
   process.exit(1);
 }
 console.log(
-  `Bundles verified (single classic scripts targeting Chromium 79):\n  ${summary.join('\n  ')}`,
+  `Bundles verified (single classic scripts; browser: Chromium 79, TV: Chromium 68 + polyfills):\n  ${summary.join('\n  ')}`,
 );

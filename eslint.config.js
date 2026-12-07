@@ -102,5 +102,16 @@ export default defineConfig(
     },
   },
 
+  // Polyfill prelude of the TV bundles: plain ES5 classic script for the TV engines.
+  {
+    files: ['apps/tv/scripts/tv-polyfills.js'],
+    languageOptions: {
+      ecmaVersion: 5,
+      sourceType: 'script',
+      // Promise exists on every TV engine (ES2015); the prelude only uses it.
+      globals: { ...globals.browser, Promise: 'readonly' },
+    },
+  },
+
   prettier,
 );

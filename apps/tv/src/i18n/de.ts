@@ -34,7 +34,6 @@ export const de: Translation = {
     search: 'Suche',
     profile: 'Profil',
     settings: 'Einstellungen',
-    comingSoon: 'Folgt in Kürze',
   },
 
   onboarding: {
@@ -124,7 +123,6 @@ export const de: Translation = {
     episode: 'S{season} · E{episode}',
     episodeTitle: 'S{season} · E{episode} {title}',
     episodeNumber: '{number}. {title}',
-    playerComingSoon: 'Der Player folgt.',
   },
 
   library: {

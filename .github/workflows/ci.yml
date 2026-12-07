@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -10,16 +10,20 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      # Version from `packageManager` in package.json.
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -45,13 +49,22 @@ jobs:
       - name: Package webOS (.ipk)
         run: pnpm --filter @cleanfin/webos package
 
-      - uses: actions/upload-artifact@v4
+      - name: Package Tizen (unsigned .wgt)
+        run: pnpm --filter @cleanfin/tizen package
+
+      - uses: actions/upload-artifact@v7
         with:
           name: cleanfin-webos-ipk
           path: apps/webos/dist/*.ipk
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cleanfin-tizen-wgt-unsigned
+          path: apps/tizen/dist/*.wgt
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
         with:
           name: cleanfin-web
           path: apps/tv/dist

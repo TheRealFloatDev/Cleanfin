@@ -6,9 +6,46 @@ is a single classic script: no dynamic imports, no code splitting.
 
 ```sh
 pnpm --filter @cleanfin/tv dev        # Vite dev server
-pnpm --filter @cleanfin/tv build      # dist/ + bundle verification
+pnpm --filter @cleanfin/tv build      # dist/, build/webos/, build/tizen/ + bundle verification
 pnpm --filter @cleanfin/tv test       # Vitest (jsdom)
 ```
+
+## Builds
+
+| Output         | Command                   | For                   | hls.js | Syntax target          |
+| -------------- | ------------------------- | --------------------- | ------ | ---------------------- |
+| `dist/`        | `vite build`              | browsers, dev hosting | yes    | Chromium 79            |
+| `build/webos/` | `vite build --mode webos` | `.ipk` (`apps/webos`) | stub   | Chromium 68 + polyfill |
+| `build/tizen/` | `vite build --mode tizen` | `.wgt` (`apps/tizen`) | stub   | Chromium 68 + polyfill |
+
+TV builds replace hls.js with `src/player/hls-stub.ts` (TVs play HLS natively) and
+prepend `scripts/tv-polyfills.js`. The Tizen build also loads
+`$WEBAPIS/webapis/webapis.js` (Samsung product API). `scripts/verify-bundle.mjs`
+checks all three: one classic script, no syntax newer than the target, polyfills first,
+hls.js only in `dist/`, no unexpected files (docs/screenshots never reach a package).
+
+### Older engines (webOS 5 / Chromium 68, best effort)
+
+webOS 6 (Chromium 79) is the target; the TV builds additionally aim to load on
+Chromium 68. Fixed in the build:
+
+- syntax is lowered to Chromium 68 (class fields would be transpiled; currently the
+  bundle has none);
+- polyfills for `globalThis` (TanStack Query reads it at load time), `queueMicrotask`
+  (focus manager, many screens) and `Array.prototype.flat/flatMap` (device profile).
+
+Known limitations on Chromium 68 (not fixed, nothing verified on a webOS 5 TV):
+
+- CSS `backdrop-filter` (Chromium 76) is ignored: `Glass`/`TopBar` with `blur` (off by
+  default, currently not used by any screen) would show their plain translucent
+  background.
+- `structuredClone` is missing: TanStack Query's `replaceEqualDeep` path catches the
+  error and keeps the data (no effect visible).
+- `eslint-plugin-compat` and `check-css.mjs` still check against Chromium 79 only; new
+  code can break webOS 5 without a lint error. A one-off check with
+  `browsers: ['chrome 68']` found only `queueMicrotask` in our own code.
+- Media capabilities for webOS 5 come from the same table (`WEBOS_CAPABILITY_TABLE`);
+  performance on the older SoCs is unknown.
 
 ## Architecture
 

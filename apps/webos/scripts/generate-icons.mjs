@@ -1,11 +1,18 @@
-// Generates placeholder PNGs for the webOS package (no dependencies):
-// a white "C" ring on true black. Re-run with `pnpm --filter @cleanfin/webos icons`.
+// Generates the launcher icons and the splash screen for the TV packages
+// (no dependencies): a white "C" ring with round caps on true black, with a
+// faint top light like the app's own screens. Grayscale PNGs, deterministic.
+//
+//   pnpm --filter @cleanfin/webos icons
+//
+// Writes apps/webos/assets/{icon,largeIcon,splash}.png (webOS: 80×80, 130×130,
+// 1920×1080 per LG's appinfo.json reference) and apps/tizen/assets/icon.png
+// (512×423, Samsung TV launcher icon).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 
-const assets = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets');
+const apps = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const CRC_TABLE = new Uint32Array(256).map((_, n) => {
   let c = n;
@@ -30,31 +37,63 @@ function chunk(type, data) {
   return Buffer.concat([len, body, crc]);
 }
 
+/** @param {number} v */
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+
+/** 4×4 Bayer matrix: ordered dithering against banding, compresses well. */
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+/** Dither offset in [-0.5, 0.5) for pixel (x, y). */
+function noise(/** @type {number} */ x, /** @type {number} */ y) {
+  return ((BAYER[(y % 4) * 4 + (x % 4)] ?? 0) + 0.5) / 16 - 0.5;
+}
+
 /**
- * Renders a grayscale image: coverage of a ring with a gap facing right.
- * @param {number} width @param {number} height @param {number} ringSize diameter in px
+ * Signed distance (px) to a ring of mid-radius `r` and stroke `w`, open on the
+ * right by the half-angle `gap`, with round caps.
  */
-function render(width, height, ringSize) {
+function ringDistance(
+  /** @type {number} */ dx,
+  /** @type {number} */ dy,
+  /** @type {number} */ r,
+  /** @type {number} */ w,
+  /** @type {number} */ gap,
+) {
+  const angle = Math.abs(Math.atan2(dy, dx));
+  if (angle >= gap) return Math.abs(Math.hypot(dx, dy) - r) - w / 2;
+  const capX = r * Math.cos(gap);
+  const capY = r * Math.sin(gap) * Math.sign(dy || 1);
+  return Math.hypot(dx - capX, dy - capY) - w / 2;
+}
+
+/**
+ * @param {number} width
+ * @param {number} height
+ * @param {{ mark: number, glow: number }} opts mark = ring diameter in px;
+ *   glow = peak gray level (0–255) of the light from the top edge
+ */
+function render(width, height, { mark, glow }) {
   const cx = width / 2;
   const cy = height / 2;
-  const outer = ringSize / 2;
-  const inner = outer * 0.62;
-  const gap = Math.PI / 4; // half-angle of the opening
-  const ss = 4; // supersampling
+  const w = mark * 0.17; // stroke width
+  const r = mark / 2 - w / 2;
+  const gap = (38 * Math.PI) / 180;
   const raw = Buffer.alloc((width + 1) * height);
   for (let y = 0; y < height; y++) {
     raw[y * (width + 1)] = 0; // filter: none
     for (let x = 0; x < width; x++) {
-      let hits = 0;
-      for (let sy = 0; sy < ss; sy++) {
-        for (let sx = 0; sx < ss; sx++) {
-          const dx = x + (sx + 0.5) / ss - cx;
-          const dy = y + (sy + 0.5) / ss - cy;
-          const r = Math.hypot(dx, dy);
-          if (r <= outer && r >= inner && Math.abs(Math.atan2(dy, dx)) > gap) hits++;
-        }
-      }
-      raw[y * (width + 1) + 1 + x] = Math.round((255 * hits) / (ss * ss));
+      // Background: elliptic light from the top centre, falling off to black.
+      const gx = (x + 0.5 - cx) / (width * 0.75);
+      const gy = (y + 0.5) / (height * 1.1);
+      const light = glow * Math.pow(clamp01(1 - Math.hypot(gx, gy)), 2);
+      // Mark: analytic anti-aliasing from the distance, slight vertical shading.
+      const d = ringDistance(x + 0.5 - cx, y + 0.5 - cy, r, w, gap);
+      const coverage = clamp01(0.5 - d);
+      const shade = 255 - 22 * clamp01((y + 0.5 - (cy - mark / 2)) / mark);
+      const v = light + (shade - light) * coverage;
+      raw[y * (width + 1) + 1 + x] = Math.round(
+        Math.min(255, Math.max(0, v + (coverage < 1 ? noise(x, y) : 0))),
+      );
     }
   }
   const ihdr = Buffer.alloc(13);
@@ -70,14 +109,16 @@ function render(width, height, ringSize) {
   ]);
 }
 
-mkdirSync(assets, { recursive: true });
-/** @type {Array<[name: string, width: number, height: number, ringSize: number]>} */
+/** @type {Array<[file: string, width: number, height: number, mark: number, glow: number]>} */
 const outputs = [
-  ['icon.png', 80, 80, 56],
-  ['largeIcon.png', 130, 130, 92],
-  ['splash.png', 1920, 1080, 240],
+  ['webos/assets/icon.png', 80, 80, 50, 34],
+  ['webos/assets/largeIcon.png', 130, 130, 80, 34],
+  ['webos/assets/splash.png', 1920, 1080, 168, 22],
+  ['tizen/assets/icon.png', 512, 423, 236, 34],
 ];
-for (const [name, w, h, ring] of outputs) {
-  writeFileSync(join(assets, name), render(w, h, ring));
-  console.log(`assets/${name} ${String(w)}x${String(h)}`);
+for (const [file, w, h, mark, glow] of outputs) {
+  const path = join(apps, file);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, render(w, h, { mark, glow }));
+  console.log(`apps/${file} ${String(w)}x${String(h)}`);
 }

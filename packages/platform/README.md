@@ -3,11 +3,11 @@
 Platform interface and adapters: key mapping, back/exit, storage, device info,
 media capabilities, pointer state and app lifecycle. One adapter per platform:
 
-| Platform        | Adapter                 | Status                                                  |
-| --------------- | ----------------------- | ------------------------------------------------------- |
-| Browser/desktop | `createBrowserPlatform` | complete                                                |
-| LG webOS        | `createWebosPlatform`   | complete, target webOS 6 (Chromium 79), table up to 25  |
-| Samsung Tizen   | `createTizenPlatform`   | **not implemented** – browser adapter + Tizen key codes |
+| Platform        | Adapter                 | Status                                                                  |
+| --------------- | ----------------------- | ----------------------------------------------------------------------- |
+| Browser/desktop | `createBrowserPlatform` | complete                                                                |
+| LG webOS        | `createWebosPlatform`   | complete, target webOS 6 (Chromium 79), table up to 25                  |
+| Samsung Tizen   | `createTizenPlatform`   | browser adapter + Tizen keys/exit/screensaver, **untested on a device** |
 
 No dependency on other `@cleanfin/*` packages. Everything that touches globals
 takes an injectable `window` (and `userAgent`, Luna client, media probe) so it is
@@ -180,10 +180,21 @@ id never changes.
 | `luna://com.webos.service.tv.systemproperty/getSystemInfo` `{keys: [modelName, firmwareVersion, sdkVersion, UHD]}` | model, UHD flag  | `webOSSystem.deviceInfo`, generic name |
 | `luna://com.webos.service.sm/deviceid/getIDs` `{idType: ['LGUDID']}`                                               | stable device id | random id                              |
 
-Both are public webOS TV APIs; their LG reference pages list no
-`requiredPermissions`/ACG entries, and the `appinfo.json` reference documents no such
-field for TV apps, so `apps/webos/appinfo.json` is unchanged. **Verify on the TV**
-that both calls succeed for a Developer-Mode app (see checklist).
+Both are public webOS TV APIs (no special permission for Developer-Mode apps is
+documented). LG's ACG guide assigns them to the groups `systemconfig.query`
+(`getSystemInfo`) and `deviceinfo.query` (`deviceid/getIDs`), so
+`apps/webos/appinfo.json` declares `"requiredACG": ["systemconfig.query",
+"deviceinfo.query"]` (a test in `apps/webos` keeps it in sync). Per the guide the field
+is ignored up to webOS 25, honoured on webOS 26 and required for store submission from
+webOS 27; `ares-package` warns without it. LG's Device Unique ID page asks for user
+consent before reading the LGUDID. Both calls are guarded (timeout, fallback), so a
+refusal only costs the hardware-derived id / the model name. **Verify on the TV** that
+both succeed for a Developer-Mode app (`docs/geraetetest-a1.md`).
+
+No other Luna service is called. Not needed and therefore not used: `webOSTV.js`
+(`webOS.deviceInfo` would need four more ACG groups), Wake Lock / screensaver services,
+the system keyboard (the app renders its own; there are no `<input>` elements, so the
+system IME never opens).
 
 Both calls start when the adapter is created. Every call has a 3 s timeout
 (`lunaTimeoutMs`) and the bridge is cancelled after the answer or the timeout.
@@ -203,6 +214,22 @@ later only refines subsequent calls (capabilities are cached once Luna has answe
   on Chromium 79), re-acquired after the tab becomes visible again or after the
   system released it (`release` event). No lock is requested after `dispose()`; a
   lock granted after `dispose()` is released immediately.
+
+## Tizen
+
+`createTizenPlatform` is the browser adapter (probed capabilities, pointer, storage,
+Wake Lock fallback) with the Tizen key table plus, all feature-detected:
+
+- `tizen.tvinputdevice.registerKey()` at start for `TIZEN_MEDIA_KEYS` (MediaPlayPause,
+  MediaPlay, MediaPause, MediaStop, MediaFastForward, MediaRewind; only keys listed by
+  `getSupportedKeys()`), unregistered on `dispose()`. `registeredKeys` lists what worked.
+- `exit()`: `tizen.application.getCurrentApplication().exit()`, else `window.close()`.
+- `setScreensaverEnabled()`: `webapis.appcommon.setScreenSaver(SCREEN_SAVER_OFF/ON)`
+  (needs `$WEBAPIS/webapis/webapis.js`, which the Tizen build includes), else Wake Lock.
+
+Device name stays `Samsung Tizen TV` (`webapis.productinfo` is not used). No Tizen
+capability table: HEVC/HDR/DV/passthrough are only reported if `canPlayType`/MSE say so.
+Tested only against fakes; nothing is verified on a Samsung TV.
 
 ## Media capabilities (webOS)
 
@@ -270,6 +297,9 @@ Protocol and DRM", "Magic Remote", "System UI Visibility", "Back Button",
 OLED55A19LA; jellyfin-web `src/scripts/browserDeviceProfile.js` (reference only).
 
 ## Testing on the TV
+
+The full checklist for the first test on the OLED55A19LA is
+[docs/geraetetest-a1.md](../../docs/geraetetest-a1.md).
 
 1. Install via `pnpm package:webos` and `ares-install`, open DevTools with
    `ares-inspect --app dev.cleanfin.app`.

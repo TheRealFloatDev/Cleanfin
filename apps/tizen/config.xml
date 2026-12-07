@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="https://cleanfin.dev/tv" version="0.0.1" viewmodes="maximized">
+    <tizen:application id="CleanfinTV.Cleanfin" package="CleanfinTV" required_version="3.0"/>
+    <tizen:profile name="tv-samsung"/>
+    <name>Cleanfin</name>
+    <description>Jellyfin client for TVs</description>
+    <author>Cleanfin</author>
+    <license href="https://www.gnu.org/licenses/gpl-3.0.html">GPL-3.0-only</license>
+    <content src="index.html"/>
+    <icon src="icon.png"/>
+    <feature name="http://tizen.org/feature/screen.size.normal.1080.1920"/>
+    <!-- Network: Jellyfin server on any host (LAN IP or public name). -->
+    <access origin="*" subdomains="true"/>
+    <tizen:allow-navigation>*</tizen:allow-navigation>
+    <tizen:privilege name="http://tizen.org/privilege/internet"/>
+    <!-- tizen.tvinputdevice.registerKey() for the media keys. -->
+    <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+    <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>

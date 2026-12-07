@@ -32,7 +32,12 @@ export {
   type WebosPlatformOptions,
   type WebosSystemInfo,
 } from './webos';
-export { createTizenPlatform, TIZEN_NOT_IMPLEMENTED } from './tizen';
+export {
+  createTizenPlatform,
+  TIZEN_MEDIA_KEYS,
+  type TizenPlatform,
+  type TizenPlatformOptions,
+} from './tizen';
 export { createLocalStorage, createWebStorage, type WebStorage } from './storage';
 export { createValue, type WritableValue } from './value';
 export {

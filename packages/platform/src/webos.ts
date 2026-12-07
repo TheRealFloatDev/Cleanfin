@@ -39,7 +39,10 @@ export const FALLBACK_WEBOS_VERSION = 6;
  */
 export const DEFAULT_STARTUP_TIMEOUT_MS = 600;
 
-/** Luna services used by this adapter. */
+/**
+ * Luna services used by this adapter. Keep `requiredACG` in apps/webos/appinfo.json
+ * in sync (getSystemInfo → `systemconfig.query`, deviceid/getIDs → `deviceinfo.query`).
+ */
 export const LUNA_SYSTEM_PROPERTY = 'luna://com.webos.service.tv.systemproperty';
 export const LUNA_SECURITY_MANAGER = 'luna://com.webos.service.sm';
 

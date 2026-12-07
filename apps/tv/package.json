@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && vite build --mode webos && node scripts/verify-bundle.mjs",
+    "build": "vite build && vite build --mode webos && vite build --mode tizen && node scripts/verify-bundle.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"

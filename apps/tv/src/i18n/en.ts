@@ -40,7 +40,6 @@ export const en = {
     search: 'Search',
     profile: 'Profile',
     settings: 'Settings',
-    comingSoon: 'Coming soon',
   },
 
   onboarding: {
@@ -129,7 +128,6 @@ export const en = {
     episode: 'S{season} · E{episode}',
     episodeTitle: 'S{season} · E{episode} {title}',
     episodeNumber: '{number}. {title}',
-    playerComingSoon: 'The player is coming soon.',
   },
 
   library: {
