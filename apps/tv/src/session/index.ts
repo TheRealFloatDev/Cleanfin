@@ -22,6 +22,9 @@ export {
 } from './profile-data';
 export {
   decideStartScreen,
+  takeRestartResume,
+  writeRestartResume,
+  type RestartResume,
   rootScreenFor,
   rootScreenForChange,
   type ProfileState,

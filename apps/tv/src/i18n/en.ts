@@ -147,7 +147,7 @@ export const en = {
       genre: 'Genre',
       year: 'Year',
       unwatched: 'Unwatched',
-      favorites: 'Favorites',
+      favorites: 'My List',
       all: 'All',
     },
     items: { one: '{count} item', other: '{count} items' },
@@ -621,6 +621,7 @@ export const en = {
   settingsScreen: {
     title: 'Settings',
     intro: 'Changes apply right away.',
+    saveFailed: 'This change couldn’t be saved and will be lost when Cleanfin restarts.',
     sections: {
       general: 'General',
       playback: 'Playback',
@@ -718,6 +719,7 @@ export const en = {
     advanced: {
       label: 'Advanced',
       description: 'Technical options for special setups.',
+      restartPending: 'Restart required',
     },
     dolbyVision: {
       label: 'Dolby Vision in MKV',
@@ -758,7 +760,7 @@ export const en = {
     burnIn: {
       label: 'Burn In Subtitles Automatically',
       description:
-        'Image subtitles (PGS, ASS) have to be burned into the picture, which makes the server convert the video. When off, Cleanfin picks a text version or none.',
+        'Image-based subtitles (PGS) and styled subtitles (ASS) are burned into the picture by the server, which converts the video for it. When off, Cleanfin picks a plain text version or none.',
     },
     statsOverlay: {
       label: 'Playback Info',
@@ -783,7 +785,7 @@ export const en = {
       label: 'Reset All Settings',
       description: 'Everything goes back to the defaults. Your profiles stay.',
       title: 'Reset all settings?',
-      body: 'Language, playback and subtitles go back to the defaults. Your profiles stay.',
+      body: 'Language, playback, subtitles and the codec settings go back to the defaults – codec changes take effect after a restart. Your profiles stay.',
       confirm: 'Reset',
     },
   },

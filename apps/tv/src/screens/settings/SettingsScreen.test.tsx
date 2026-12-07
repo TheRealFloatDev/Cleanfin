@@ -2,6 +2,7 @@ import { logout } from '@cleanfin/core';
 import type * as Core from '@cleanfin/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pendingStopsKey } from '../../player/services';
+import { RESTART_RESUME_KEY } from '../../session/start-screen';
 import { makeProfile } from '../../test-utils';
 import { libraryStorageKey } from '../library/persistence';
 import { expiredProfilesFor } from '../profiles/session-expiry';
@@ -195,6 +196,59 @@ describe('settings screen', () => {
     await click(row(host, 'codec-dts'));
     await click(row(host, 'codec-dts-auto'));
     expect(byTestId(host, 'settings-row-restart')).toBeNull();
+  });
+
+  it('says "Restart required" on the main list while codec changes wait; restarting comes back here', async () => {
+    const { host, services } = await openSettings();
+    expect(value(host, 'advanced')).toBe('');
+    await click(row(host, 'advanced'));
+    await click(row(host, 'codecs'));
+    await click(row(host, 'codec-dts'));
+    await click(row(host, 'codec-dts-on'));
+    await step('Escape');
+    await step('Escape');
+    expect(value(host, 'advanced')).toBe('Restart required');
+    // "Restart Now" leaves a one-shot marker for the restarted app …
+    const reload = vi.fn();
+    const original = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...original, reload },
+    });
+    try {
+      await click(row(host, 'advanced'));
+      await click(row(host, 'restart'));
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original });
+    }
+    expect(reload).toHaveBeenCalledTimes(1);
+    const marker = services.platform.storage.get(RESTART_RESUME_KEY);
+    stopApp();
+    // … which opens Settings › Advanced for the same profile (not "Who's watching?").
+    const again = await startApp({
+      profiles: [ANNA],
+      storage: { [RESTART_RESUME_KEY]: marker ?? '' },
+    });
+    await settle(5);
+    expect(topScreen(again.host)).toBe('settings');
+    expect(again.services.profileStore.get().activeProfileId).toBe(ANNA.id);
+    expect(page(again.host, 'advanced')).not.toBeNull();
+    expect(again.services.platform.storage.get(RESTART_RESUME_KEY)).toBeNull();
+  });
+
+  it('tells when a change cannot be saved', async () => {
+    const { host, services } = await openSettings();
+    const storage = services.platform.storage;
+    const set = vi.spyOn(storage, 'set').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    try {
+      await click(row(host, 'themeMusic'));
+      await settle();
+      expect(document.querySelector('.cf-toast')?.textContent).toContain('couldn’t be saved');
+    } finally {
+      set.mockRestore();
+    }
   });
 
   it('stores the advanced switches', async () => {

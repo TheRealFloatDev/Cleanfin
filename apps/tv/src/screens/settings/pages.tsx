@@ -374,6 +374,8 @@ export function mainPage(ctx: PagesContext): SettingsPage {
       spaced: true,
       label: () => t('settingsScreen.advanced.label'),
       description: () => t('settingsScreen.advanced.description'),
+      // Codec changes wait for a restart: say so where they were made.
+      value: () => (ctx.restartPending() ? t('settingsScreen.advanced.restartPending') : undefined),
       page: () => advancedPage(ctx),
     }),
   ];
@@ -464,7 +466,7 @@ function restartRow(ctx: PagesContext): SettingsRow {
   };
 }
 
-function advancedPage(ctx: PagesContext): SettingsPage {
+export function advancedPage(ctx: PagesContext): SettingsPage {
   const { t } = ctx.i18n;
   const s = ctx.settings;
   const advanced = (): typeof s.settings.advanced => s.settings.advanced;

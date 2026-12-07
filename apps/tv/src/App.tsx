@@ -27,6 +27,7 @@ import {
   decideStartScreen,
   rootScreenForChange,
   SessionProvider,
+  takeRestartResume,
   useProfiles,
 } from './session';
 import { SettingsProvider } from './settings';
@@ -93,14 +94,22 @@ export function App(props: AppProps): JSX.Element {
     );
   };
 
+  // Restarted from Settings (codec changes): back to that profile and page.
+  const resume = takeRestartResume(
+    platform.storage,
+    profileStore.get().profiles.map((p) => p.id),
+  );
+  if (resume) profileStore.setActiveProfile(resume.profileId);
   const snapshot = profileStore.get();
   const router = createRouter<ScreenParams>({
-    initial: {
-      screen: decideStartScreen({
-        profileCount: snapshot.profiles.length,
-        activeProfileId: snapshot.activeProfileId,
-      }),
-    },
+    initial: resume
+      ? { screen: 'settings', params: { page: resume.page } }
+      : {
+          screen: decideStartScreen({
+            profileCount: snapshot.profiles.length,
+            activeProfileId: snapshot.activeProfileId,
+          }),
+        },
     maxDepth: tuning.maxDepth,
     driver: tuning.driver ?? defaultTransitionDriver,
     schedule: tuning.schedule,
