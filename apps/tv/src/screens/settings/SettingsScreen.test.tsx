@@ -401,33 +401,3 @@ describe('navigation sound diagnostics (Advanced)', () => {
     expect(engine.backend).toBe('auto');
   });
 });
-
-describe('sound lab (Advanced → Navigation Sounds)', () => {
-  it('opens the ten variants, turns the engine off while open and back on afterwards', async () => {
-    const { host } = await openSettings();
-    const engine = uiSounds();
-    await click(row(host, 'advanced'));
-    expect(label(host, 'soundLab')).toBe('Sound Lab');
-    await click(row(host, 'soundLab'));
-    expect(page(host, 'soundLab')).not.toBeNull();
-    expect(engine.inLab).toBe(true);
-    const labels = Array.from({ length: 10 }, (_, i) => label(host, `soundLab-${String(i + 1)}`));
-    expect(labels[0]).toBe('1 · Plain (Blob)');
-    expect(labels[4]).toBe('5 · After a release cycle');
-    expect(labels[9]).toBe('10 · With 10 more loaded elements');
-    const note = (n: number): string =>
-      row(host, `soundLab-${String(n)}`).querySelector('.st-row__content .st-row__note')
-        ?.textContent ?? '';
-    expect(note(1)).toBe('not played yet');
-    await click(row(host, 'soundLab-1'));
-    expect(note(1)).toBe('waiting');
-    // Navigation sounds stay off in the lab.
-    await step('ArrowDown');
-    expect(engine.diagnostics().silence).toBe('lab');
-    await step('Escape');
-    await settle(3);
-    expect(page(host, 'soundLab')).toBeNull();
-    expect(engine.inLab).toBe(false);
-    expect(engine.diagnostics().silence).toBeNull();
-  });
-});

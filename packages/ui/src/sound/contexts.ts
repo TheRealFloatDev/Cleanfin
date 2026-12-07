@@ -1,6 +1,6 @@
 /**
  * Every `AudioContext` the sound code creates goes through one registry, so
- * that switching the sound backend (or opening the sound lab) can CLOSE them
+ * that switching the sound backend can CLOSE them
  * – a suspended context that merely exists may already hold or mute the
  * page's audio output on a TV – and so that the diagnostics can say whether
  * one exists at all.
@@ -75,5 +75,5 @@ export function createAudioContextRegistry(): AudioContextRegistry {
   };
 }
 
-/** The registry the app's engine and the sound lab share. */
+/** The app's registry (the default of `createUiSoundEngine`). */
 export const sharedAudioContexts: AudioContextRegistry = createAudioContextRegistry();

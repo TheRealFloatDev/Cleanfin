@@ -283,54 +283,27 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
       nach 1,5 s leise (Autoplay ohne Nutzergeste muss auf webOS erlaubt sein), blendet
       beim Verlassen aus, bricht beim Player-Start sofort ab. _Notieren:_ ob Autoplay
       blockiert wird (Konsole: `NotAllowedError`).
-- [ ] **Navigationstöne: Klassisch und Ton-Labor (zuerst).** Bisherige Befunde am
-      A1: nur der Stand von Commit `883ff75` war hörbar (Töne und beide Testtöne); alle
-      späteren Stände blieben stumm, obwohl der Browser „spielt“ meldete. Deshalb gilt
-      jetzt: _Automatisch_ = _Klassisch_ auf dem TV – genau die Ton-Engine von
-      `883ff75` (10 vorgeladene Audio-Elemente, Dauer-Wachhaltesignal, im Player nur
-      pausiert, kein AudioContext, solange niemand den WebAudio-Testton drückt). Das
-      Ton-Labor spielt einen Testton in zehn einzelnen Varianten, damit ein Durchgang
-      die Ursache eingrenzt. _Tun:_
-  1. „Töne abspielen über“ auf _Automatisch_ lassen (= _Klassisch_), Lautstärke
-     _Laut_. Auf der Startseite navigieren (Bewegen, Rand, OK, Zurück). Dann
-     Einstellungen → Erweitert, Zeile „Tonausgabe“ fokussieren und den Text links
-     fotografieren. _Erwartet:_ Töne hörbar; „Aktiv: Klassisch (automatisch
-     gewählt)“, „AudioContext: keiner“, „Klassisch: 4 von 4 Tönen geladen“,
-     „Wachhalte-Signal spielt“. _Notieren:_ ob die Navigationstöne hörbar sind (TV-
-     Lautsprecher und Soundbar), Foto der Zeile.
-  2. Einstellungen → Erweitert → Abschnitt „Navigationstöne“ → „Ton-Labor“ öffnen.
-     Solange es offen ist, sind die Navigationstöne aus (die Engine ist abgebaut, jeder
-     AudioContext geschlossen). Die Knöpfe **1 bis 10 der Reihe nach** mit OK drücken,
-     nach jedem etwa 2 s warten. Jeder spielt 1 s einen deutlich hörbaren, ansteigenden
-     Ton (440 → 660 Hz, etwa −10 dBFS); vor jedem Knopf wird der Ausgangszustand
-     wiederhergestellt:
-     1 · Einfach (Blob) – `new Audio(Blob-URL).play()`;
-     2 · data:-URI – dasselbe mit `data:`-URI;
-     3 · Im Dokument – wie 1, Element in die Seite eingehängt;
-     4 · createElement + load() – `src` setzen, explizit `load()`, dann `play()`;
-     5 · Nach Freigabe-Zyklus – wie 1, Element lädt erst, gibt die Quelle frei
-     (`src` entfernt, `load()`) und bekommt sie neu;
-     6 · Bei angehaltenem AudioContext – wie 1, während ein angehaltener Kontext
-     existiert;
-     7 · Bei laufendem AudioContext – wie 1, während ein laufender Kontext existiert;
-     8 · WebAudio allein – der Ton über WebAudio, kein Audio-Element;
-     9 · WebAudio + spielendes Audio-Element – wie 8, während ein Audio-Element (das
-     Wachhaltesignal) spielt;
-     10 · Mit 10 weiteren geladenen Elementen – wie 1, daneben zehn geladene Elemente
-     wie in der Engine.
-     Unter jedem Knopf steht, was der Browser meldet (wartet / spielt / beendet /
-     Fehler: Name, bei 6–9 der Zustand des AudioContext). _Notieren (bitte vollständig
-     zurückmelden):_ **welche Nummern hörbar waren**; Foto der Liste nach Knopf 10;
-     bei stummen Nummern, was darunter steht. Danach mit Zurück das Labor verlassen:
-     die gewählte Engine kommt zurück – kurz navigieren und notieren, ob die Töne
-     wieder hörbar sind.
-  3. Einen Film starten: Bild und Ton müssen normal anlaufen (Klassisch pausiert seine
-     Elemente im Player nur). 30 s laufen lassen, mit Zurück verlassen und sofort
-     wieder navigieren. _Notieren:_ ob der Film normal startet (Bild, Ton, Startzeit),
-     ob die Navigationstöne danach wieder hörbar sind.
+- [ ] **Navigationstöne hörbar (zuerst).** Befund aus dem Ton-Labor am A1 (webOS 6,
+      Chromium 79): hörbar war **nur** ein Audio-Element, dessen Quelle eine
+      `data:audio/wav;base64,…`-URI ist. Mit einer Blob-URL (`URL.createObjectURL`)
+      blieb dasselbe WAV stumm, obwohl der Browser „lädt/spielt/beendet“ meldete;
+      WebAudio blieb ebenfalls stumm. Deshalb spielt die App alle Töne, das
+      Wachhaltesignal und den Testton „Audio-Element“ nur noch über `data:`-URIs;
+      _Automatisch_ = _Audio-Element_ auf dem TV, ohne AudioContext. Im Player werden
+      die Elemente nur pausiert (Quellen bleiben). _Tun:_
+  1. „Töne abspielen über“ auf _Automatisch_ lassen, Lautstärke _Laut_. Auf der
+     Startseite navigieren (Bewegen, Rand, OK, Zurück). _Erwartet:_ Töne hörbar.
+  2. Einstellungen → Erweitert → „Testton (Audio-Element)“. _Erwartet:_ 1 s deutlich
+     hörbarer, ansteigender Ton. Zeile „Tonausgabe“ fokussieren und den Text links
+     fotografieren: „Aktiv: Audio-Element (automatisch gewählt)“, „AudioContext:
+     keiner“, „4 von 4 Tönen bereit“, „Wachhalte-Signal spielt“.
+  3. Einen Film starten: Bild und Ton laufen normal an. 30 s laufen lassen, mit Zurück
+     verlassen und sofort wieder navigieren. _Erwartet:_ die Navigationstöne sind
+     sofort wieder da.
 
-  Bleibt mit _Klassisch_ alles still: einmal _Audio-Element_ und einmal _WebAudio_
-  wählen, navigieren, Zeile „Tonausgabe“ fotografieren, zurück auf _Automatisch_.
+  _Notieren:_ ob die Töne in 1 und 3 hörbar sind (TV-Lautsprecher und Soundbar), ob
+  der Testton hörbar ist, ob der Film normal startet (Bild, Ton, Startzeit), Foto der
+  Zeile „Tonausgabe“.
 
 - [ ] **Navigationstöne: Klang und Latenz.** _Tun:_ mit dem Weg, der in der Prüfung oben
       hörbar war: auf der Startseite mit dem Steuerkreuz durch eine Reihe gehen, am
@@ -363,10 +336,8 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
       Nach „Navigationstöne: Aus" ist auch das Steuerkreuz still.
 - [ ] **Navigationstöne blockieren kein Video (wichtig).** Auf webOS kann jedes
       geladene Audio-/Video-Element eine der wenigen Medien-Pipelines des TVs belegen.
-      _Klassisch_ (Standard auf dem TV) pausiert seine 11 Elemente beim Öffnen des
-      Players und im Hintergrund nur, wie bei `883ff75` – sie behalten ihre Quelle.
-      _Audio-Element_ gibt dagegen alle Elemente vollständig frei (Quelle entfernt) und
-      lädt beim Verlassen alle wieder. _Tun:_ _Automatisch_, Navigationstöne an, eine
+      Die Navigationstöne (11 Audio-Elemente) werden beim Öffnen des Players und im
+      Hintergrund nur pausiert – sie behalten ihre Quelle (`data:`-URI). _Tun:_ _Automatisch_, Navigationstöne an, eine
       Minute auf Start- und Detailseiten navigieren (alle Töne auslösen, auch Rand und
       Zurück). Dann
   1. einen Film starten: Bild und Ton müssen normal anlaufen (Startzeit wie ohne
@@ -378,7 +349,7 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
      starten: Musik bricht ab, Film läuft normal an;
   4. App mit der Home-Taste verlassen und wieder öffnen: Töne wieder da;
   5. Gegenprobe: Zeile „Tonausgabe“ ablesen, einen Film starten, zurück, sofort
-     wieder ablesen: wieder „Klassisch: 4 von 4 Tönen geladen“, „Wachhalte-Signal
+     wieder ablesen: wieder „4 von 4 Tönen bereit“, „Wachhalte-Signal
      spielt“, kein „Stumm: …“, App „im Vordergrund“.
 
   _Notieren:_ ob Film, Trailer oder Musik verzögert, stumm oder gar nicht starten
@@ -388,8 +359,7 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
   wiederholen – startet es dann, liegt es an den Tönen.
 
 - [ ] **Navigationstöne und Titelmusik.** _Tun:_ Titelmusik an, M8-Detailseite öffnen,
-      während die Musik läuft mit dem Steuerkreuz navigieren (Weg _Klassisch_,
-      _Audio-Element_ und _WebAudio_). _Erwartet:_ Musik läuft ungestört weiter, Töne liegen darüber.
+      während die Musik läuft mit dem Steuerkreuz navigieren (Weg _Automatisch_). _Erwartet:_ Musik läuft ungestört weiter, Töne liegen darüber.
       _Notieren:_ ob die Musik stockt, abbricht oder leiser wird (auf webOS spielen hier
       mehrere `<audio>`-Elemente gleichzeitig – das ist nur am Gerät prüfbar).
 

@@ -183,7 +183,7 @@ export { whenIdle } from './util/schedule';
 export { createSettler } from './util/settle';
 export type { Settler } from './util/settle';
 
-// UI sounds (synthesised; the classic engine, WebAudio or <audio> elements)
+// UI sounds (synthesised; WebAudio or <audio> elements fed from data: URIs)
 export {
   UI_SOUNDS,
   UI_SOUND_SPECS,
@@ -202,11 +202,9 @@ export type {
 } from './sound/engine';
 export { UI_SOUND_BACKEND_CHOICES, createUiSoundEngine } from './sound/selector';
 export type {
-  LegacyDiagnostics,
   UiSoundBackendChoice,
   UiSoundDiagnostics,
   UiSoundEngine,
-  UiSoundEngineKind,
   UiSoundEngineOptions,
   UiSoundSilence,
   UiSoundTestPath,
@@ -214,14 +212,6 @@ export type {
 export type { UiSoundBackendId } from './sound/engine';
 export { createAudioContextRegistry, sharedAudioContexts } from './sound/contexts';
 export type { AudioContextPresence, AudioContextRegistry } from './sound/contexts';
-export { SOUND_LAB_POOL, SOUND_LAB_VARIANTS, createSoundLab } from './sound/lab';
-export type {
-  SoundLab,
-  SoundLabOptions,
-  SoundLabPhase,
-  SoundLabStatus,
-  SoundLabVariant,
-} from './sound/lab';
 export { decodeWav, encodeWav, renderTestTone, renderUiSound } from './sound/synth';
 export { createUiSoundController } from './sound/controller';
 export type { UiSoundController, UiSoundControllerOptions } from './sound/controller';

@@ -17,13 +17,13 @@ export type ReduceMotionSetting = 'system' | 'on' | 'off';
 export type UiSoundVolumeSetting = 'low' | 'medium' | 'high';
 /**
  * How the navigation sounds are played: `auto` picks per platform (TVs: the
- * classic engine; browser: WebAudio if it really runs), or forced: `legacy`
- * („Klassisch", the engine as last heard on the LG A1), `element`, `webaudio`.
+ * audio elements; browser: WebAudio if it really runs), or forced:
+ * `element`, `webaudio`. A stored `legacy` (the former „Klassisch") reads as
+ * `auto`.
  */
-export type UiSoundBackendSetting = 'auto' | 'legacy' | 'element' | 'webaudio';
+export type UiSoundBackendSetting = 'auto' | 'element' | 'webaudio';
 export const UI_SOUND_BACKEND_OPTIONS: readonly UiSoundBackendSetting[] = [
   'auto',
-  'legacy',
   'element',
   'webaudio',
 ];
@@ -256,7 +256,9 @@ export function sanitize(
   };
   const f = fallback;
   const style = section(data, 'subtitleStyle');
-  const advanced = section(data, 'advanced');
+  let advanced = section(data, 'advanced');
+  // The former „Klassisch" engine is gone: `auto` picks the same path now.
+  if (advanced.uiSoundBackend === 'legacy') advanced = { ...advanced, uiSoundBackend: 'auto' };
   const codecs = section(advanced, 'codecs');
   const codecMode = oneOf<CodecOverrideMode>(['auto', 'on', 'off']);
   const codec = (key: CodecOverrideKey): CodecOverrideMode =>

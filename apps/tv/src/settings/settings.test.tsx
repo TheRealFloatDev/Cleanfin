@@ -67,7 +67,7 @@ describe('settings model', () => {
       parseSettings(
         JSON.stringify({ version: 2, settings: { advanced: { uiSoundBackend: value } } }),
       );
-    for (const ok of ['auto', 'legacy', 'webaudio', 'element'] as const) {
+    for (const ok of ['auto', 'webaudio', 'element'] as const) {
       expect(read(ok)).toMatchObject({
         status: 'ok',
         settings: { advanced: { uiSoundBackend: ok } },
@@ -79,16 +79,31 @@ describe('settings model', () => {
         settings: { advanced: { uiSoundBackend: 'auto' } },
       });
     }
-    expect(
-      applyPatch(DEFAULT_SETTINGS, { advanced: { uiSoundBackend: 'legacy' } }).advanced
-        .uiSoundBackend,
-    ).toBe('legacy');
     const patched = applyPatch(DEFAULT_SETTINGS, { advanced: { uiSoundBackend: 'element' } });
     expect(patched.advanced.uiSoundBackend).toBe('element');
     expect(
       applyPatch(patched, { advanced: { uiSoundBackend: 'nope' as 'auto' } }).advanced
         .uiSoundBackend,
     ).toBe('element');
+  });
+
+  it('reads a stored `legacy` (the former „Klassisch") as `auto`', () => {
+    const stored = JSON.stringify({
+      version: 2,
+      settings: { uiSounds: true, advanced: { uiSoundBackend: 'legacy' } },
+    });
+    expect(parseSettings(stored)).toMatchObject({
+      status: 'ok',
+      settings: { uiSounds: true, advanced: { uiSoundBackend: 'auto' } },
+    });
+    const patched = applyPatch(
+      {
+        ...DEFAULT_SETTINGS,
+        advanced: { ...DEFAULT_SETTINGS.advanced, uiSoundBackend: 'element' },
+      },
+      { advanced: { uiSoundBackend: 'legacy' as 'auto' } },
+    );
+    expect(patched.advanced.uiSoundBackend).toBe('auto');
   });
 
   it('accepts only the offered buffer-after-stall values', () => {

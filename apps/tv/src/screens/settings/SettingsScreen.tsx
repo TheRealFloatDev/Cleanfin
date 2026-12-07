@@ -7,14 +7,7 @@ import {
 } from '@cleanfin/core';
 import { FocusGroup, useFocusManager } from '@cleanfin/focus';
 import type { WebosPlatform } from '@cleanfin/platform';
-import {
-  animate,
-  Dialog,
-  IconInfo,
-  type MotionKeyframe,
-  type SoundLab,
-  type SoundLabVariant,
-} from '@cleanfin/ui';
+import { animate, Dialog, IconInfo, type MotionKeyframe } from '@cleanfin/ui';
 import { useQuery } from '@tanstack/solid-query';
 import {
   batch,
@@ -44,7 +37,7 @@ import { IconUnlocked, isInsecureAddress } from '../onboarding/insecure';
 import { Avatar } from '../profiles/Avatar';
 import { ProfileEditSheet } from '../profiles/ProfileEditSheet';
 import { useToast } from '../../shell/layers';
-import { openSoundLab, uiSounds } from '../../ui-sounds/ui-sounds';
+import { uiSounds } from '../../ui-sounds/ui-sounds';
 import type { SoundOutputInfo } from './sound-info';
 import type { ScreenParams } from '../params';
 import {
@@ -199,27 +192,6 @@ export function SettingsScreen(props: ScreenProps<ScreenParams['settings']>): JS
     });
   });
 
-  // The sound lab: while its page is open the engine is torn down (contexts
-  // closed, navigation sounds off); leaving the page (or the screen) brings
-  // the selected engine back. Its statuses are read four times a second.
-  const [labTick, setLabTick] = createSignal(0);
-  let soundLab: SoundLab | null = null;
-  const labOpen = createMemo(() => visible().some((entry) => entry.page.key === 'soundLab'));
-  createEffect(() => {
-    if (!labOpen()) return;
-    const handle = openSoundLab(uiSounds(), {
-      onChange: () => setLabTick((n) => n + 1),
-    });
-    soundLab = handle.lab;
-    const timer = setInterval(() => setLabTick((n) => n + 1), 250);
-    onCleanup(() => {
-      clearInterval(timer);
-      soundLab = null;
-      handle.close();
-      setLabTick((n) => n + 1);
-    });
-  });
-
   // A still from the library behind the subtitle preview (loaded when first needed).
   const [previewWanted, setPreviewWanted] = createSignal(false);
   const previewItems = useQuery(() => ({
@@ -302,13 +274,6 @@ export function SettingsScreen(props: ScreenProps<ScreenParams['settings']>): JS
     profile,
     device,
     uiSound,
-    soundLabStatus: (variant: SoundLabVariant) => {
-      labTick();
-      return soundLab?.status(variant);
-    },
-    runSoundLab: (variant: SoundLabVariant) => {
-      soundLab?.run(variant);
-    },
     profileAside,
     subtitleAside,
     push,

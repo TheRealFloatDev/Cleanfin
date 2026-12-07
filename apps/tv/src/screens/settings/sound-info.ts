@@ -5,10 +5,8 @@
 import type {
   AudioContextPresence,
   ElementClipStatus,
-  SoundLabPhase,
-  SoundLabStatus,
+  UiSoundBackendId,
   UiSoundDiagnostics,
-  UiSoundEngineKind,
   UiSoundSilence,
 } from '@cleanfin/ui';
 import type { I18n } from '../../i18n';
@@ -26,15 +24,10 @@ export interface SoundOutputEnvironment {
 /** The engine's diagnostics plus the app's visibility, as the settings screen polls them. */
 export type SoundOutputInfo = UiSoundDiagnostics & { readonly env?: SoundOutputEnvironment };
 
-function backendName(t: T, id: UiSoundEngineKind): string {
-  switch (id) {
-    case 'legacy':
-      return t('settingsScreen.uiSoundBackend.legacy');
-    case 'webaudio':
-      return t('settingsScreen.uiSoundBackend.webaudio');
-    default:
-      return t('settingsScreen.uiSoundBackend.element');
-  }
+function backendName(t: T, id: UiSoundBackendId): string {
+  return id === 'webaudio'
+    ? t('settingsScreen.uiSoundBackend.webaudio')
+    : t('settingsScreen.uiSoundBackend.element');
 }
 
 /** Whether an `AudioContext` exists: keiner / läuft / angehalten / geschlossen. */
@@ -65,8 +58,6 @@ function silenceText(t: T, silence: UiSoundSilence): string {
       return t('settingsScreen.uiSoundOutput.silenceHidden');
     case 'disabled':
       return t('settingsScreen.uiSoundOutput.silenceDisabled');
-    case 'lab':
-      return t('settingsScreen.uiSoundOutput.silenceLab');
     default:
       return t('settingsScreen.uiSoundOutput.silenceMuted');
   }
@@ -93,20 +84,8 @@ function clipName(t: T, name: ElementClipStatus['name']): string {
 export function soundOutputSummary(t: T, d: UiSoundDiagnostics): string {
   const name = backendName(t, d.active);
   let status: string | undefined;
-  if (
-    d.silence === 'player' ||
-    d.silence === 'hidden' ||
-    d.silence === 'muted' ||
-    d.silence === 'lab'
-  ) {
+  if (d.silence === 'player' || d.silence === 'hidden' || d.silence === 'muted') {
     status = t('settingsScreen.uiSoundOutput.muted');
-  } else if (d.active === 'legacy') {
-    const e = d.legacy?.element;
-    if (!e?.created) status = undefined;
-    else if (e.broken || e.lastError) status = t('settingsScreen.uiSoundOutput.failed');
-    else if (e.loaded < e.total) {
-      status = `${t('settingsScreen.uiSoundOutput.loading')} (${String(e.loaded)}/${String(e.total)})`;
-    } else status = t('settingsScreen.uiSoundOutput.ready');
   } else if (d.active === 'element') {
     const e = d.element;
     if (e.broken) status = t('settingsScreen.uiSoundOutput.failed');
@@ -154,8 +133,7 @@ export function soundOutputDetails(
     );
   }
 
-  // The classic engine reports its own WebAudio path (used by its test tone only).
-  const w = d.legacy ? d.legacy.webaudio : d.webaudio;
+  const w = d.webaudio;
   if (w.broken) parts.push(t('settingsScreen.uiSoundOutput.webaudioMissing'));
   else if (w.state === null) parts.push(t('settingsScreen.uiSoundOutput.webaudioOff'));
   else {
@@ -184,30 +162,6 @@ export function soundOutputDetails(
     );
   }
 
-  if (d.legacy) {
-    const l = d.legacy.element;
-    if (l.broken) parts.push(t('settingsScreen.uiSoundOutput.elementMissing'));
-    else if (!l.created) parts.push(t('settingsScreen.uiSoundOutput.legacyElementOff'));
-    else {
-      parts.push(
-        t('settingsScreen.uiSoundOutput.legacyElement', {
-          loaded: l.loaded,
-          total: l.total,
-          kind:
-            l.urlKind === 'data'
-              ? t('settingsScreen.uiSoundOutput.data')
-              : t('settingsScreen.uiSoundOutput.blob'),
-        }),
-      );
-    }
-    if (l.lastError) parts.push(t('settingsScreen.uiSoundOutput.error', { name: l.lastError }));
-    if (l.keepAlive || w.keepAlive) parts.push(t('settingsScreen.uiSoundOutput.keepAlive'));
-    else if (w.state !== null || l.created) {
-      parts.push(t('settingsScreen.uiSoundOutput.keepAliveOff'));
-    }
-    return parts.join(' ');
-  }
-
   const e = d.element;
   if (e.broken) parts.push(t('settingsScreen.uiSoundOutput.elementMissing'));
   else if (!e.created) parts.push(t('settingsScreen.uiSoundOutput.elementOff'));
@@ -217,10 +171,6 @@ export function soundOutputDetails(
         attached: e.attached,
         loaded: e.loaded,
         total: e.total,
-        kind:
-          e.urlKind === 'data'
-            ? t('settingsScreen.uiSoundOutput.data')
-            : t('settingsScreen.uiSoundOutput.blob'),
       }),
     );
   }
@@ -256,43 +206,4 @@ export function soundOutputDetails(
     parts.push(t('settingsScreen.uiSoundOutput.keepAliveOff'));
   }
   return parts.join(' ');
-}
-
-function labPhase(t: T, phase: SoundLabPhase): string {
-  switch (phase) {
-    case 'preparing':
-      return t('settingsScreen.soundLab.preparing');
-    case 'waiting':
-      return t('settingsScreen.soundLab.waiting');
-    case 'playing':
-      return t('settingsScreen.soundLab.playing');
-    case 'ended':
-      return t('settingsScreen.soundLab.ended');
-    case 'error':
-      return t('settingsScreen.soundLab.error', { name: '?' });
-    default:
-      return t('settingsScreen.soundLab.idle');
-  }
-}
-
-/** The line under a sound-lab button, e.g. "ended · AudioContext suspended". */
-export function soundLabStatusText(t: T, status: SoundLabStatus | undefined): string {
-  if (!status) return t('settingsScreen.soundLab.idle');
-  const parts: string[] = [
-    status.phase === 'error' ||
-    (status.error && status.phase !== 'playing' && status.phase !== 'ended')
-      ? t('settingsScreen.soundLab.error', { name: status.error ?? '?' })
-      : labPhase(t, status.phase),
-  ];
-  if (status.loaded !== null)
-    parts.push(t('settingsScreen.soundLab.loaded', { loaded: status.loaded }));
-  if (status.keepAlive !== null) {
-    parts.push(t('settingsScreen.soundLab.keepAlive', { phase: labPhase(t, status.keepAlive) }));
-  }
-  if (status.context !== null) {
-    parts.push(
-      t('settingsScreen.soundLab.context', { state: audioContextText(t, status.context) }),
-    );
-  }
-  return parts.join(' · ');
 }

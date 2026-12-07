@@ -1,28 +1,32 @@
 /**
  * Audio-element backend: the sounds are rendered once (`synth.ts`) into WAV
- * files held in memory (Blob URLs; data URIs if Blob URLs do not load, e.g.
- * from `file://`) and played through a pool of `HTMLAudioElement`s – the
- * same media path as video and the theme music, which TVs route to their
- * speakers or soundbar reliably.
+ * files, addressed as `data:audio/wav;base64,…` URIs, and played through a
+ * pool of `HTMLAudioElement`s – the same media path as video and the theme
+ * music, which TVs route to their speakers or soundbar reliably.
  *
+ * Why data URIs: on the LG OLED A1 (webOS 6, Chromium 79) the same WAV was
+ * only audible from a `data:` URI. Through a Blob URL (`URL.createObjectURL`)
+ * the element loaded, reported `playing` and `ended` – and stayed silent;
+ * WebAudio was silent as well. So there are no Blob URLs here at all.
+ *
+ * - Each WAV is rendered and encoded once; the URI is cached (module-wide,
+ *   so a recreated backend reuses it).
  * - `wake()` creates and loads the WHOLE pool at once (`ELEMENT_POOL_SIZE`)
  *   and, with `keepAlive`, starts a looped WAV of noise at about -90 dBFS
- *   that keeps the TV's audio path open.
+ *   (mono, 8 kHz, so its URI stays short) that keeps the TV's audio path
+ *   open.
  * - An element is played once it is usable: `canplaythrough`, `canplay` or
  *   `loadeddata` fired, or `readyState` >= 2 – or, failing all of these,
- *   1.5 s after its `load()` (then `play()` is simply tried, as the version
- *   confirmed on the LG A1 did; a rejection is counted). Until then a tick
- *   stays silent rather than starting a half-loaded element. The keep-alive
- *   and the test tone start the moment their element becomes usable.
- * - `sleep()` (player active, app hidden, sounds off) RELEASES every element:
- *   pause, remove `src`, `load()` – on webOS each element holding a source
- *   may hold one of the few native media pipelines the video needs. The
- *   next `wake()` loads the whole pool again.
- * - An element that reports a media error is released and dropped; it is
- *   created again on the next wake (or right away when switching to data
- *   URIs). The error stays visible in the diagnostics.
- * - The test tone's element plays once it is usable and is released only
- *   after `ended` (plus a margin), at the latest after 10 s.
+ *   1.5 s after its `load()` (then `play()` is simply tried; a rejection is
+ *   counted). Until then a tick stays silent rather than starting a
+ *   half-loaded element. The keep-alive and the test tone start the moment
+ *   their element becomes usable.
+ * - `sleep()` (player active, app hidden, sounds off) only PAUSES every
+ *   element and stops the keep-alive; the sources stay set, so the next
+ *   `wake()` plays at once without loading anything again.
+ * - An element that reports a media error is dropped (its source removed);
+ *   it is created again on the next wake or play. The error stays visible
+ *   in the diagnostics.
  *
  * Everything is guarded: failures leave it silent.
  */
@@ -70,23 +74,18 @@ export const ELEMENT_POOL_SIZE: Readonly<Record<UiSound, number>> = {
 /** An element counts as usable this long after `load()` even without a ready signal. */
 export const ELEMENT_USABLE_AFTER_MS = 1500;
 
-/** The test tone's element is released this long after `ended` … */
-export const TEST_TONE_RELEASE_AFTER_END_MS = 500;
-/** … or at the latest this long after it was asked for. */
-export const TEST_TONE_MAX_MS = 10_000;
+/** The keep-alive WAV: mono at a low rate – it is only noise at -90 dBFS. */
+export const KEEP_ALIVE_SAMPLE_RATE = 8000;
 
 export interface ElementBackendOptions {
   /** Creates an audio element. Default `new Audio()`. */
   createAudio?: () => AudioElementLike;
-  /** Object URL for WAV bytes; `null` = not available (data URIs are used). */
-  createBlobUrl?: (bytes: Uint8Array, type: string) => string | null;
   volume?: UiSoundVolume;
-  sampleRate?: number;
-  /** Channels of the WAVs (the mono signal duplicated). Default 2. */
-  channels?: number;
 }
 
-const WAV_TYPE = 'audio/wav';
+/** The prefix of every source the backend sets. */
+export const WAV_DATA_URI_PREFIX = 'data:audio/wav;base64,';
+
 const MEDIA_ERRORS: Readonly<Record<number, string>> = {
   1: 'ABORTED',
   2: 'NETWORK',
@@ -98,19 +97,39 @@ function defaultCreateAudio(): AudioElementLike {
   return new Audio();
 }
 
-function defaultCreateBlobUrl(bytes: Uint8Array, type: string): string | null {
-  if (typeof Blob === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
-  return URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }));
-}
-
-/** `data:audio/wav;base64,…` */
+/**
+ * `data:audio/wav;base64,…` – `btoa` over a binary string built in chunks
+ * (works on Chromium 68; no `TextDecoder`/`Buffer` tricks).
+ */
 export function wavDataUri(bytes: Uint8Array): string {
   let binary = '';
-  const chunk = 0x8000;
+  const chunk = 0x2000;
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk) as unknown as number[]);
   }
-  return `data:${WAV_TYPE};base64,${btoa(binary)}`;
+  return WAV_DATA_URI_PREFIX + btoa(binary);
+}
+
+type ClipName = ElementClipStatus['name'];
+
+const uriCache = new Map<ClipName, string>();
+
+/** The data URI of a sound, the keep-alive or the test tone (rendered once, then cached). */
+export function elementClipUri(name: ClipName): string {
+  let uri = uriCache.get(name);
+  if (uri === undefined) {
+    let bytes: Uint8Array;
+    if (name === 'keepAlive') {
+      bytes = encodeWav(renderKeepAlive(KEEP_ALIVE_SAMPLE_RATE), KEEP_ALIVE_SAMPLE_RATE, 1, true);
+    } else if (name === 'testTone') {
+      bytes = encodeWav(renderTestTone(WAV_SAMPLE_RATE), WAV_SAMPLE_RATE, 2);
+    } else {
+      bytes = encodeWav(renderUiSound(name, { sampleRate: WAV_SAMPLE_RATE }), WAV_SAMPLE_RATE, 2);
+    }
+    uri = wavDataUri(bytes);
+    uriCache.set(name, uri);
+  }
+  return uri;
 }
 
 function errorName(error: unknown): string {
@@ -138,13 +157,10 @@ interface Slot {
   ended: number;
 }
 
-type ClipName = ElementClipStatus['name'];
-
-/** A WAV, its current URL and the elements playing it (`undefined`: not created / dropped). */
+/** A WAV's data URI and the elements playing it (`undefined`: not created / dropped). */
 interface Clip {
   readonly name: ClipName;
-  readonly bytes: Uint8Array;
-  url: string;
+  readonly url: string;
   readonly slots: (Slot | undefined)[];
   next: number;
   readonly loop: boolean;
@@ -156,13 +172,9 @@ export function createElementBackend(
   options: ElementBackendOptions = {},
 ): UiSoundBackend<ElementStatus> {
   const createAudio = options.createAudio ?? defaultCreateAudio;
-  const createBlobUrl = options.createBlobUrl ?? defaultCreateBlobUrl;
-  const sampleRate = options.sampleRate ?? WAV_SAMPLE_RATE;
-  const channels = options.channels ?? 2;
   let volume: UiSoundVolume = options.volume ?? 'medium';
 
   let broken = false;
-  let urlKind: 'blob' | 'data' | null = null;
   let lastError: string | null = null;
   let sounds: Record<UiSound, Clip> | null = null;
   let keepAlive: Clip | null = null;
@@ -172,7 +184,6 @@ export function createElementBackend(
   let keepAliveWanted = false;
   /** The test tone waits for its element to be ready. */
   let tonePending = false;
-  let toneTimer: ReturnType<typeof setTimeout> | undefined;
   /** Keep-alive position at an earlier `status()` and when (to see it advance). */
   let keepAliveLast: { time: number; at: number } | null = null;
   let keepAliveVerdict: boolean | null = null;
@@ -185,28 +196,10 @@ export function createElementBackend(
     return list;
   };
 
-  function urlFor(bytes: Uint8Array): string {
-    if (urlKind !== 'data') {
-      try {
-        const url = createBlobUrl(bytes, WAV_TYPE);
-        if (url) {
-          urlKind = 'blob';
-          return url;
-        }
-      } catch {
-        // fall through to a data URI
-      }
-    }
-    urlKind = 'data';
-    return wavDataUri(bytes);
-  }
-
-  function clipOf(name: ClipName, samples: Float32Array, size: number, loop = false): Clip {
-    const bytes = encodeWav(samples, sampleRate, channels, loop);
+  function clipOf(name: ClipName, size: number, loop = false): Clip {
     return {
       name,
-      bytes,
-      url: urlFor(bytes),
+      url: elementClipUri(name),
       slots: new Array<Slot | undefined>(size),
       next: 0,
       loop,
@@ -228,12 +221,19 @@ export function createElementBackend(
     onReady(slot.clip, slot);
   }
 
-  /** Gives the element's media pipeline back: pause, no source, `load()`. */
-  function release(slot: Slot): void {
-    const wasAttached = slot.attached;
+  function pause(slot: Slot | undefined): void {
+    if (!slot) return;
+    try {
+      slot.el.pause();
+    } catch {
+      // unusable anyway
+    }
+  }
+
+  /** Drops a failed element: pause, no source (it is created again later). */
+  function drop(slot: Slot): void {
     slot.attached = false;
     clearUsable(slot);
-    if (!wasAttached) return;
     try {
       slot.el.pause();
       slot.el.removeAttribute('src');
@@ -243,11 +243,11 @@ export function createElementBackend(
     }
   }
 
-  function attach(slot: Slot, url: string): void {
-    if (slot.attached && slot.el.src === url) return;
+  function attach(slot: Slot): void {
+    if (slot.attached) return;
     slot.attached = true;
     clearUsable(slot);
-    slot.el.src = url;
+    slot.el.src = slot.clip.url;
     slot.el.load();
     // Fail-open: no ready signal at all (a TV pipeline may never send one).
     slot.timer = setTimeout(() => {
@@ -268,23 +268,6 @@ export function createElementBackend(
       if (state >= HAVE_CURRENT_DATA) markUsable(slot, 'readyState');
     }
     return slot.via !== null;
-  }
-
-  /** Every clip switches to data URIs (Blob URLs did not load); attached elements follow. */
-  function useDataUris(): void {
-    if (urlKind === 'data') return;
-    urlKind = 'data';
-    for (const clip of allClips()) {
-      clip.url = wavDataUri(clip.bytes);
-      for (const slot of clip.slots) {
-        if (!slot?.attached) continue;
-        try {
-          attach(slot, clip.url);
-        } catch {
-          // stays silent
-        }
-      }
-    }
   }
 
   function start(slot: Slot, gain: number, rewind: boolean): void {
@@ -319,23 +302,11 @@ export function createElementBackend(
     }
   }
 
-  function releaseClip(clip: Clip | null): void {
-    for (const slot of clip?.slots ?? []) if (slot) release(slot);
+  function pauseClip(clip: Clip | null): void {
+    for (const slot of clip?.slots ?? []) pause(slot);
   }
 
-  function releaseTone(): void {
-    if (toneTimer !== undefined) clearTimeout(toneTimer);
-    toneTimer = undefined;
-    tonePending = false;
-    releaseClip(tone);
-  }
-
-  function scheduleToneRelease(ms: number): void {
-    if (toneTimer !== undefined) clearTimeout(toneTimer);
-    toneTimer = setTimeout(releaseTone, ms);
-  }
-
-  /** A clip's element can play through: start what was waiting for it. */
+  /** A clip's element can play: start what was waiting for it. */
   function onReady(clip: Clip, slot: Slot): void {
     if (clip === keepAlive && keepAliveWanted && slot.el.paused) start(slot, 1, false);
     if (clip === tone && tonePending) {
@@ -378,36 +349,23 @@ export function createElementBackend(
       });
       el.addEventListener('ended', () => {
         created.ended++;
-        if (clip === tone) scheduleToneRelease(TEST_TONE_RELEASE_AFTER_END_MS);
       });
       el.addEventListener('error', () => {
-        // Errors of a released element (no source) are not ours to report.
+        // Errors of a dropped element (no source) are not ours to report.
         if (!created.attached) return;
         const code = el.error?.code;
         lastError =
           code === undefined
             ? 'MediaError'
             : `MediaError ${String(code)} (${MEDIA_ERRORS[code] ?? 'UNKNOWN'})`;
-        // Drop it: released now, created again on the next wake.
-        release(created);
+        // Dropped now, created again on the next wake / play.
+        drop(created);
         if (clip.slots[index] === created) clip.slots[index] = undefined;
-        // A Blob URL that cannot be loaded (seen with file:// pages): data
-        // URIs, and the dropped element comes back with one right away.
-        if (urlKind === 'blob') {
-          useDataUris();
-          if (awake && clip !== tone) {
-            try {
-              slotAt(clip, index);
-            } catch {
-              // stays silent
-            }
-          }
-        }
       });
       clip.slots[index] = created;
       slot = created;
     }
-    attach(slot, clip.url);
+    attach(slot);
     return slot;
   }
 
@@ -417,11 +375,7 @@ export function createElementBackend(
     try {
       const created = {} as Record<UiSound, Clip>;
       for (const sound of UI_SOUNDS) {
-        created[sound] = clipOf(
-          sound,
-          renderUiSound(sound, { sampleRate }),
-          Math.max(1, ELEMENT_POOL_SIZE[sound]),
-        );
+        created[sound] = clipOf(sound, Math.max(1, ELEMENT_POOL_SIZE[sound]));
       }
       sounds = created;
       return true;
@@ -433,7 +387,7 @@ export function createElementBackend(
 
   function startKeepAlive(): void {
     try {
-      keepAlive ??= clipOf('keepAlive', renderKeepAlive(sampleRate), 1, true);
+      keepAlive ??= clipOf('keepAlive', 1, true);
       const slot = slotAt(keepAlive, 0);
       // Not usable yet: `markUsable` starts it.
       if (isReady(slot) && slot.el.paused) start(slot, 1, false);
@@ -442,7 +396,7 @@ export function createElementBackend(
     }
   }
 
-  /** Creates and loads every pool element that is missing or released. */
+  /** Creates and loads every pool element that is missing (or was dropped). */
   function loadPool(): void {
     if (!sounds) return;
     try {
@@ -495,14 +449,15 @@ export function createElementBackend(
       loadPool();
       keepAliveWanted = withKeepAlive;
       if (withKeepAlive) startKeepAlive();
-      else releaseClip(keepAlive);
+      else pauseClip(keepAlive);
       return !broken;
     },
     sleep() {
+      // Only paused: the sources stay set (see the file comment).
       awake = false;
       keepAliveWanted = false;
-      for (const clip of allClips()) if (clip !== tone) releaseClip(clip);
-      releaseTone();
+      tonePending = false;
+      for (const clip of allClips()) pauseClip(clip);
     },
     play(sound, gain) {
       if (broken || !awake || !sounds) return;
@@ -530,9 +485,8 @@ export function createElementBackend(
     },
     testTone() {
       try {
-        tone ??= clipOf('testTone', renderTestTone(sampleRate), 1);
+        tone ??= clipOf('testTone', 1);
         const slot = slotAt(tone, 0);
-        scheduleToneRelease(TEST_TONE_MAX_MS);
         if (isReady(slot)) {
           tonePending = false;
           start(slot, 1, true);
@@ -577,7 +531,6 @@ export function createElementBackend(
         loaded,
         total: UI_SOUNDS.length,
         attached,
-        urlKind,
         lastError,
         keepAlive: playing,
         keepAliveAdvancing: advancing,

@@ -7,8 +7,8 @@ export type UiSoundBackendChoice = 'auto' | UiSoundBackendId;
 
 export const UI_SOUND_BACKEND_CHOICES: readonly UiSoundBackendChoice[] = [
   'auto',
-  'webaudio',
   'element',
+  'webaudio',
 ];
 
 /** What a backend reports for the diagnostics row. */
@@ -50,12 +50,10 @@ export interface ElementStatus {
   readonly loaded: number;
   readonly total: number;
   /**
-   * `<audio>` elements that currently hold a source (on webOS each one may
-   * hold a native media pipeline). 0 while muted or disabled.
+   * `<audio>` elements that currently hold a source (a `data:` URI). They
+   * keep it while muted – they are only paused.
    */
   readonly attached: number;
-  /** How the WAVs are addressed: Blob URLs, or data URIs after Blob URLs failed. */
-  readonly urlKind: 'blob' | 'data' | null;
   /**
    * The last `play()` rejection (e.g. `NotAllowedError`) or media error
    * (e.g. `MediaError 4 (SRC_NOT_SUPPORTED)`).
@@ -85,7 +83,10 @@ export interface UiSoundBackend<Status> {
    * backend cannot work.
    */
   wake(keepAlive: boolean, gesture?: boolean): boolean;
-  /** Stops every sound and the keep-alive and releases the output. Creates nothing. */
+  /**
+   * Stops every sound and the keep-alive (audio elements are only paused,
+   * a WebAudio context is suspended). Creates nothing.
+   */
   sleep(): void;
   /** Plays a sound at the current volume, scaled by `gain` (0…1). */
   play(sound: UiSound, gain: number): void;
