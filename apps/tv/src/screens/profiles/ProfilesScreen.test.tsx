@@ -9,6 +9,8 @@ import {
   type ServerInfo,
 } from '@cleanfin/core';
 import type * as Core from '@cleanfin/core';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   byTestId,
@@ -317,6 +319,74 @@ describe('edit profile', () => {
     expect(services.profileStore.getProfile(ANNA.id)?.appearance).toEqual({
       displayName: 'Anna!',
     });
+  });
+
+  it('the selected "Default" swatch shows the check instead of the initials', async () => {
+    const { host } = await openEditor();
+    const swatch = byTestId(host, 'profile-edit-swatch-default');
+    expect(swatch?.classList.contains('is-selected')).toBe(true);
+    // The initials sit in the content layer that gives way to the check mark …
+    const initialsEl = swatch?.querySelector('.pf-edit__swatch-initials');
+    expect(initialsEl?.parentElement?.classList.contains('cf-swatch__content')).toBe(true);
+    // … which the swatch styles hide while selected (no "M✓V").
+    const css = readFileSync(
+      join(__dirname, '../../../../../packages/ui/src/focusable/swatch.css'),
+      'utf8',
+    );
+    expect(css.replace(/\s+/g, ' ')).toContain(
+      '.cf-swatch.is-selected .cf-swatch__content { opacity: 0; }',
+    );
+  });
+
+  it('changing only the colour never writes a name (long or padded server names)', async () => {
+    const LONG = 'Maximilian Alexander von Hohenberg';
+    for (const serverName of [LONG, '  Anna  ']) {
+      const user = { ...ANNA, user: { ...ANNA.user, name: serverName } };
+      const { host, services } = await openEditor([user, BEN]);
+      if (serverName === LONG) {
+        // Longer than can be typed: empty field, the full name as placeholder.
+        expect(nameField(host)).toBe('');
+        expect(byTestId(host, 'profile-edit-name')?.textContent).toContain(LONG);
+      }
+      await step('ArrowLeft');
+      await step('ArrowDown');
+      await step('ArrowRight');
+      await step('Enter'); // a colour
+      await step('ArrowDown');
+      expect(focusedText(host)).toBe('Done');
+      await step('Enter');
+      const appearance = services.profileStore.getProfile(ANNA.id)?.appearance;
+      expect(appearance).not.toHaveProperty('displayName');
+      expect(appearance?.color).toBeDefined();
+      expect(tile(host, ANNA)?.querySelector('.pf-tile__name')?.textContent).toBe(serverName);
+      stopApp();
+    }
+  });
+
+  it('typing over a long server name starts a new name; an existing custom name stays untouched', async () => {
+    const LONG = 'Maximilian Alexander von Hohenberg';
+    const long = { ...ANNA, user: { ...ANNA.user, name: LONG } };
+    const first = await openEditor([long, BEN]);
+    typeText('Max');
+    await settle();
+    expect(nameField(first.host)).toBe('Max');
+    press('Enter');
+    await settle();
+    expect(first.services.profileStore.getProfile(ANNA.id)?.appearance).toEqual({
+      displayName: 'Max',
+    });
+    stopApp();
+
+    const custom = { ...long, appearance: { displayName: 'Opa', color: 'plum' as const } };
+    const second = await openEditor([custom, BEN]);
+    expect(nameField(second.host)).toBe('Opa');
+    await step('ArrowLeft');
+    await step('ArrowDown');
+    await step('ArrowRight');
+    await step('Enter');
+    await step('ArrowDown');
+    await step('Enter');
+    expect(second.services.profileStore.getProfile(ANNA.id)?.appearance?.displayName).toBe('Opa');
   });
 
   it('offers the server picture when the user has one', async () => {
