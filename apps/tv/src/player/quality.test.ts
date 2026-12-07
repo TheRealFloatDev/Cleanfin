@@ -98,6 +98,20 @@ describe('quality options', () => {
     ]);
   });
 
+  it('unknown source bitrate with a global limit: "Original" lifts it', () => {
+    const source = qualitySource({ bitrate: undefined, streams: [videoStream(1920, 1080)] });
+    expect(qualityOptions(source, 10_000_000)[1]).toEqual({
+      kind: 'original',
+      bitrate: ORIGINAL_BITRATE,
+    });
+    expect(labels(source, 10_000_000).slice(0, 2)).toEqual([
+      'Automatisch | Einstellung · 10 Mbit/s',
+      'Original | 1080p',
+    ]);
+    // Without a global limit there is nothing to lift.
+    expect(qualityOptions(source, null).some((o) => o.kind === 'original')).toBe(false);
+  });
+
   it('global limit above the source changes nothing', () => {
     const source = qualitySource({ bitrate: 8_000_000, streams: [videoStream(1920, 1080)] });
     expect(labels(source, 20_000_000)[0]).toBe('Automatisch | Original · 1080p · 8 Mbit/s');
