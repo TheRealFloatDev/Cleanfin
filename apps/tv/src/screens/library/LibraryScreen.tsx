@@ -39,7 +39,7 @@ import { useI18n } from '../../i18n';
 import { usePlatform } from '../../platform/context';
 import { onScreenDeactivate, useRouter, useScreen, type ScreenProps } from '../../router';
 import { useActiveSession } from '../../session';
-import { TOP_NAV_ID, TopNav } from '../../shell/TopNav';
+import { TopNav, useSectionBack } from '../../shell/TopNav';
 import { ItemMenu } from '../detail/ItemMenu';
 import { useMediaNavigation } from '../detail/navigation';
 import type { ScreenParams } from '../params';
@@ -271,17 +271,8 @@ export function LibraryScreen(props: ScreenProps<ScreenParams['library']>): JSX.
   const [menuItem, setMenuItem] = createSignal<MediaItem | null>(null);
 
   // ---- Back -------------------------------------------------------------------------------------
-  // Grid scrolled → back to its first row; at the top → the top bar; on the top bar → Home.
-  const onBack = (): boolean => {
-    if (gridApi?.scrollToTop()) return true;
-    const nav = manager.getById(TOP_NAV_ID);
-    if (nav && !nav.hasFocus) {
-      manager.focus(nav);
-      return true;
-    }
-    router.reset('home', { focusNav: true });
-    return true;
-  };
+  // Grid scrolled → back to its first row; then the top bar; on the top bar → Home.
+  const onBack = useSectionBack(() => gridApi?.scrollToTop() ?? false);
 
   return (
     <div

@@ -132,12 +132,15 @@ async function step(key: string, times = 1): Promise<void> {
 }
 
 describe('SearchScreen', () => {
-  it('opens from the top bar on the keyboard; Back returns to Home and its focus', async () => {
+  it('opens from the top bar on the keyboard; Back: top bar, then Home and its focus', async () => {
     const h = await openSearch();
     expect(topScreen(h.host)).toBe('search');
     expect(focusedKey()).toBe('a');
     // Before typing: the quiet suggestions rail.
     expect(railTitles(h)).toEqual(['Recently Added']);
+    await step('Escape');
+    expect(topScreen(h.host)).toBe('search');
+    expect(focusedEl()?.closest('.cf-topbar')).not.toBeNull();
     await step('Escape');
     await wait(50);
     expect(topScreen(h.host)).toBe('home');

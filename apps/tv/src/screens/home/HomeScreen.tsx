@@ -48,7 +48,7 @@ import { useI18n } from '../../i18n';
 import { usePlatform } from '../../platform/context';
 import { onScreenDeactivate, useRouter, useScreen, type ScreenProps } from '../../router';
 import { useActiveSession, useProfiles } from '../../session';
-import { TopNav } from '../../shell/TopNav';
+import { TopNav, useSectionBack } from '../../shell/TopNav';
 import { reauthenticate } from '../profiles/session-expiry';
 import { ItemMenu } from '../detail/ItemMenu';
 import { useMediaNavigation } from '../detail/navigation';
@@ -340,6 +340,12 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
     reauthenticate({ store: profiles.store, storage: platform.storage, router }, session.profile);
   };
 
+  // Back: rows scrolled → the first row; then the top bar; there → "Exit Cleanfin?".
+  const onBack = useSectionBack(() => {
+    if (atTop() || state() === 'error' || state() === 'empty') return false;
+    return listApi?.scrollToTop() ?? false;
+  });
+
   return (
     <div class="home" data-testid="screen-home">
       <HeroBackdrop src={hero()?.backdrop ?? null} kenBurns={false} scrim="home" />
@@ -363,10 +369,7 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
         orientation="vertical"
         class="home__focus"
         preferredChild={focusNav ? 0 : 1}
-        onBack={() => {
-          if (atTop() || state() === 'error' || state() === 'empty') return false;
-          return listApi?.scrollToTop() ?? false;
-        }}
+        onBack={onBack}
       >
         <TopNav active="home" visible={atTop()} focusable={navReady()} />
         <Switch

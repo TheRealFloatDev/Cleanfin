@@ -22,7 +22,7 @@ import { useI18n } from '../../i18n';
 import { usePlatformServices } from '../../platform/context';
 import { useActiveSession, useProfiles } from '../../session';
 import { capabilitiesDiffer, capabilityOverridesFrom, useSettings } from '../../settings';
-import { TopNav } from '../../shell/TopNav';
+import { TopNav, useSectionBack } from '../../shell/TopNav';
 import { IconUnlocked, isInsecureAddress } from '../onboarding/insecure';
 import { Avatar } from '../profiles/Avatar';
 import { mainPage, type DeviceDetails, type PagesContext, type ProfileInfo } from './pages';
@@ -276,9 +276,12 @@ export function SettingsScreen(): JSX.Element {
     );
   };
 
+  // Back: a sub-page closes first (st-pages); then the top bar; there → Home.
+  const onBack = useSectionBack();
+
   return (
     <div class="st-screen" data-testid="screen-settings">
-      <FocusGroup orientation="vertical" class="st-screen__focus">
+      <FocusGroup orientation="vertical" class="st-screen__focus" onBack={onBack}>
         <TopNav active="settings" visible={depth() <= 1} />
         <div class="st-aside">{aside()}</div>
         <FocusGroup

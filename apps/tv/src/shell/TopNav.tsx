@@ -1,5 +1,5 @@
 import { getUserAvatarUrl } from '@cleanfin/core';
-import { FocusGroup } from '@cleanfin/focus';
+import { FocusGroup, useFocusManager } from '@cleanfin/focus';
 import { IconSearch, IconSettings, IconUser, TopBar, type TopBarItem } from '@cleanfin/ui';
 import type { JSX } from 'solid-js';
 import { useI18n } from '../i18n';
@@ -95,4 +95,37 @@ export function TopNav(props: TopNavProps): JSX.Element {
       />
     </FocusGroup>
   );
+}
+
+/**
+ * Back on the main sections – one model for Home, Movies, Shows, Search and
+ * Settings:
+ *
+ * 1. In the content: the screen's own first step (`content`: scroll the grid
+ *    or rows back to the top, leave a settings sub-page, results → keyboard).
+ * 2. Then the top bar.
+ * 3. On the top bar: Home – the Home screen below (Search opened from Home)
+ *    comes back as it was left; otherwise a fresh Home with focus on its top
+ *    bar. On Home's own top bar, Back asks to exit the app.
+ *
+ * Returns the `onBack` handler for the screen's outermost focus group.
+ */
+export function useSectionBack(content?: () => boolean): () => boolean {
+  const manager = useFocusManager();
+  const router = useRouter();
+  return () => {
+    const nav = manager.getById(TOP_NAV_ID);
+    if (!nav?.hasFocus) {
+      if (content?.()) return true;
+      if (nav && manager.focus(nav)) return true;
+    }
+    const stack = router.stack();
+    const current = stack[stack.length - 1];
+    const below = stack[stack.length - 2];
+    // Home itself (the stack root): "Exit Cleanfin?".
+    if (current?.screen === 'home') return router.back();
+    if (below?.screen === 'home' && stack.length === 2) return router.pop();
+    router.reset('home', { focusNav: true });
+    return true;
+  };
 }
