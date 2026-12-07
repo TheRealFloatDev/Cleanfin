@@ -15,7 +15,7 @@ import {
   useMediaHandler,
   type WheelInput,
 } from '@cleanfin/focus';
-import { Artwork, Dialog, IconPause, IconPlay, Spinner } from '@cleanfin/ui';
+import { Artwork, Dialog, IconPause, IconPlay } from '@cleanfin/ui';
 import { useQueryClient } from '@tanstack/solid-query';
 import {
   createEffect,
@@ -47,6 +47,7 @@ import {
 import { useActiveSession } from '../../session';
 import { useSettings } from '../../settings';
 import type { ScreenParams } from '../params';
+import { BufferIndicator } from './BufferIndicator';
 import { ErrorOverlay } from './ErrorOverlay';
 import { NextUpCard } from './NextUpCard';
 import { Osd } from './Osd';
@@ -312,17 +313,10 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
       : undefined;
   });
 
-  // Under the spinner: a reconnect (same stage, "2 of 3") or a fallback to
-  // the next stage after a failed attempt.
+  // Next to the spinner: a reconnect (same stage, "2 of 3") or a fallback to
+  // the next stage after a failed attempt. (A buffer hold shows its own
+  // progress ring instead, see `BufferIndicator`.)
   const busyText = (): string | undefined => {
-    // Holding after a stall until enough is buffered: show how far it is.
-    const hold = state.rebuffer();
-    if (hold) {
-      return i18n.t('player.bufferingProgress', {
-        ahead: Math.min(Math.floor(hold.aheadSeconds), Math.round(hold.targetSeconds)),
-        target: Math.round(hold.targetSeconds),
-      });
-    }
     const recovery = state.recovery();
     if (recovery) {
       return i18n.t('player.reconnecting', {
@@ -560,19 +554,11 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
           </div>
         )}
       </Show>
-      <div
-        class="player__spinner"
-        classList={{ 'is-visible': (spinner() || reconnecting()) && !failed() }}
-      >
-        <Spinner size={72} label={i18n.t('player.loading')} />
-        <Show when={busyText()}>
-          {(text) => (
-            <div class="player__adjusting" data-testid="player-adjusting">
-              {text()}
-            </div>
-          )}
-        </Show>
-      </div>
+      <BufferIndicator
+        visible={(spinner() || reconnecting()) && !failed()}
+        hold={state.rebuffer()}
+        text={busyText()}
+      />
       <Osd
         state={state}
         visible={osdShown()}
