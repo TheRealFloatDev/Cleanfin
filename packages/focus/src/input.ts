@@ -265,12 +265,13 @@ export function createInputController(
     const e = event as KeyboardEvent;
     if (e.defaultPrevented) return;
     // Text-input mode first: Backspace deletes instead of going back, Space
-    // and letters type instead of being media shortcuts.
+    // and letters type instead of being media shortcuts. A key the handler
+    // does not take (Backspace on an empty query, a full field) goes on as a
+    // normal key – Backspace then means Back, as everywhere else.
     const edit = textEditFromKey(e);
-    if (edit && manager.isTextInputActive()) {
+    if (edit && manager.isTextInputActive() && manager.textInput(edit)) {
       e.preventDefault();
       textKeys.add(e.key);
-      manager.textInput(edit);
       return;
     }
     const action = options.mapKey(e);

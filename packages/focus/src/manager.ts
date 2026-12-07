@@ -82,6 +82,12 @@ export interface FocusNodeOptions {
   /** OK held for the long-press threshold. Bubbles like `onSelect`; suppresses it. */
   onLongSelect?: (target: FocusLeaf) => void;
   /**
+   * Input guard: while this returns `false`, a select or long select of any
+   * leaf in this subtree is swallowed (consumed without running a handler),
+   * e.g. a screen that has only just appeared. Movement is not affected.
+   */
+  canSelect?: () => boolean;
+  /**
    * Called before navigation, from the focused leaf outwards (up to the modal
    * boundary). Return `true` to consume the movement (e.g. a scrub bar
    * handling left/right itself).
@@ -1571,11 +1577,22 @@ class ManagerImpl implements FocusManager {
     return leaf?.alive && this.isInside(leaf, boundary) ? leaf : null;
   }
 
+  /** A `canSelect` guard on the leaf's chain (up to the modal boundary) refuses selects. */
+  private selectBlocked(leaf: LeafImpl, boundary: ContainerImpl): boolean {
+    for (let n: NodeImpl | null = leaf; n; n = n.parent) {
+      const guard = n.options.canSelect;
+      if (guard && !guard()) return true;
+      if (n === boundary) break;
+    }
+    return false;
+  }
+
   select(): boolean {
     if (this.flushQueued) this.flush();
     const boundary = this.modalRoot();
     const leaf = this.activeLeaf(boundary);
     if (!leaf) return false;
+    if (this.selectBlocked(leaf, boundary)) return true;
     for (let n: NodeImpl | null = leaf; n; n = n.parent) {
       const handler = n.options.onSelect;
       if (handler) {
@@ -1592,6 +1609,7 @@ class ManagerImpl implements FocusManager {
     const boundary = this.modalRoot();
     const leaf = this.activeLeaf(boundary);
     if (!leaf) return false;
+    if (this.selectBlocked(leaf, boundary)) return true;
     for (let n: NodeImpl | null = leaf; n; n = n.parent) {
       const handler = n.options.onLongSelect;
       if (handler) {

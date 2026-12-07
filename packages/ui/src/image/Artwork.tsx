@@ -1,4 +1,16 @@
-import { batch, createEffect, createSignal, on, onCleanup, Show, type JSX } from 'solid-js';
+import {
+  batch,
+  createContext,
+  createEffect,
+  createSignal,
+  on,
+  onCleanup,
+  Show,
+  untrack,
+  useContext,
+  type Accessor,
+  type JSX,
+} from 'solid-js';
 import { radius as radii, type RadiusName } from '../tokens/tokens';
 import { cx } from '../util/cx';
 import { whenIdle } from '../util/schedule';
@@ -31,6 +43,15 @@ export interface ArtworkProps {
   ref?: (el: HTMLDivElement) => void;
 }
 
+/**
+ * Whether images may fade in right now. A collection that is scrolling fast
+ * provides `false`: images that arrive meanwhile appear at once instead of
+ * starting dozens of opacity animations (each one a compositing layer) that
+ * would be off screen again before they end.
+ */
+const ArtworkFadeContext = createContext<Accessor<boolean>>(() => true);
+export const ArtworkFadeProvider = ArtworkFadeContext.Provider;
+
 /** Resolves a radius prop to px. */
 export function resolveRadius(
   value: RadiusName | number | undefined,
@@ -54,6 +75,7 @@ export function Artwork(props: ArtworkProps): JSX.Element {
   // (a canvas is a compositing layer of its own on Chromium).
   const [covered, setCovered] = createSignal(false);
   const [canvas, setCanvas] = createSignal<HTMLCanvasElement>();
+  const fadeAllowed = useContext(ArtworkFadeContext);
 
   const preloader = (): ImagePreloader => props.preloader ?? imagePreloader;
   const radiusPx = (): string => `${String(resolveRadius(props.radius))}px`;
@@ -83,7 +105,15 @@ export function Artwork(props: ArtworkProps): JSX.Element {
         const controller = new AbortController();
         loader.load(src, { signal: controller.signal, priority: props.priority ?? 'high' }).then(
           () => {
-            setShown(src);
+            if (untrack(fadeAllowed)) {
+              setShown(src);
+            } else {
+              batch(() => {
+                setInstant(true);
+                setShown(src);
+                setCovered(true);
+              });
+            }
             props.onLoad?.();
           },
           (error: unknown) => {

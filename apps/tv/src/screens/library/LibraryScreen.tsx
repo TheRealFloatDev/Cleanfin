@@ -3,6 +3,7 @@ import { FocusGroup, useFocusManager, type FocusNode, type FocusReason } from '@
 import {
   animate,
   cardArtElement,
+  motionDuration,
   createSettler,
   EmptyState,
   ErrorState,
@@ -13,9 +14,11 @@ import {
   safeArea,
   timing,
   type GridApi,
+  type MotionHandle,
 } from '@cleanfin/ui';
 import { useQueryClient } from '@tanstack/solid-query';
 import {
+  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -36,7 +39,7 @@ import { useI18n } from '../../i18n';
 import { usePlatform } from '../../platform/context';
 import { onScreenDeactivate, useRouter, useScreen, type ScreenProps } from '../../router';
 import { useActiveSession } from '../../session';
-import { TOP_NAV_ID, TopNav } from '../../shell/TopNav';
+import { TopNav, useSectionBack } from '../../shell/TopNav';
 import { ItemMenu } from '../detail/ItemMenu';
 import { useMediaNavigation } from '../detail/navigation';
 import type { ScreenParams } from '../params';
@@ -60,6 +63,8 @@ import './library.css';
 
 /** Focus id of the grid. */
 export const LIBRARY_GRID_ID = 'library-grid';
+/** Focus id of the group around the grid (or its empty / error state). */
+const LIBRARY_BODY_ID = 'library-body';
 
 /**
  * Grid geometry on the 1920×1080 stage: six 248×372 posters (the tile size
@@ -145,24 +150,70 @@ export function LibraryScreen(props: ScreenProps<ScreenParams['library']>): JSX.
   // ---- Cross-fade on a new selection ------------------------------------------------------
   let gridLayer: HTMLDivElement | undefined;
   let swap = 0;
+  /**
+   * A new selection is on its way: the current grid fades out and takes no
+   * input (focus, OK, pointer) – nothing may act on content that is going.
+   */
+  const [swapping, setSwapping] = createSignal(false);
+  let fade: MotionHandle | undefined;
+  /** Fades the grid layer from wherever it is now (never jumps back to 1 or 0 first). */
+  const fadeTo = (target: number, fullMs: number): Promise<unknown> => {
+    const el = gridLayer;
+    if (!el) return Promise.resolve();
+    fade?.cancel(true);
+    fade = undefined;
+    const from = currentOpacity(el);
+    const duration = Math.round(fullMs * Math.abs(target - from));
+    if (duration < 16) {
+      el.style.opacity = target === 1 ? '' : String(target);
+      return Promise.resolve();
+    }
+    const handle = animate(el, [{ opacity: from }, { opacity: target }], 'fade', { duration });
+    fade = handle;
+    return handle.then((result) => {
+      if (result === 'finished' && target === 1 && fade === handle) el.style.opacity = '';
+      return result;
+    });
+  };
+  const focusIn = (id: string): boolean => {
+    const group = manager.getById(id);
+    for (let node: FocusNode | null = manager.focused.get(); node; node = node.parent) {
+      if (node === group) return true;
+    }
+    return false;
+  };
   createEffect(
     on(
       filters,
       (next) => {
-        if (sameFilters(next, untrack(shown))) return;
         const token = ++swap;
+        if (sameFilters(next, untrack(shown))) {
+          // Changed and changed back before the swap finished: keep what is shown.
+          focusGridAfterSwap = false;
+          setSwapping(false);
+          void fadeTo(1, motionDuration('fade'));
+          return;
+        }
+        // Input on the going grid (e.g. "Reset Filters" of the no-match state)
+        // waits on the pills; the new grid takes focus once it is visible.
+        if (focusIn(LIBRARY_BODY_ID)) {
+          const pills = manager.getById(LIBRARY_FILTERS_ID);
+          if (pills) manager.focus(pills);
+          focusGridAfterSwap = true;
+        }
+        setSwapping(true);
         // Start the new first page now; the old grid fades out meanwhile.
         const first = client
           .query(libraryPageQuery(session, kind, next, LIBRARY_PAGE_SIZE, 0))
           .catch(() => undefined);
         const wait = new Promise((resolve) => setTimeout(resolve, SWAP_WAIT_MS));
-        const fadeOut = gridLayer
-          ? animate(gridLayer, [{ opacity: 1 }, { opacity: 0 }], 'fade', { duration: FADE_OUT_MS })
-          : Promise.resolve();
-        void Promise.all([fadeOut, Promise.race([first, wait])]).then(() => {
+        void Promise.all([fadeTo(0, FADE_OUT_MS), Promise.race([first, wait])]).then(() => {
           if (token !== swap) return;
-          setShown(next);
-          if (gridLayer) void animate(gridLayer, [{ opacity: 0 }, { opacity: 1 }], 'fade');
+          batch(() => {
+            setShown(next);
+            setSwapping(false);
+          });
+          void fadeTo(1, motionDuration('fade'));
           if (focusGridAfterSwap) {
             focusGridAfterSwap = false;
             // Only from the pills (or nothing): never pull focus away from elsewhere.
@@ -174,6 +225,9 @@ export function LibraryScreen(props: ScreenProps<ScreenParams['library']>): JSX.
       { defer: true },
     ),
   );
+  onCleanup(() => {
+    fade?.cancel(true);
+  });
 
   // ---- Body state (from the keyed grid) ---------------------------------------------------
   const [info, setInfo] = createSignal<BodyInfo>({ total: undefined, state: 'loading' });
@@ -181,6 +235,8 @@ export function LibraryScreen(props: ScreenProps<ScreenParams['library']>): JSX.
   let gridApi: GridApi | undefined;
 
   const count = (): string => {
+    // The count belongs to the grid on screen: none while it is being replaced.
+    if (swapping()) return '';
     const total = info().total;
     // Nothing to count: the empty / no-match message says it already.
     if (!total || info().state === 'error') return '';
@@ -215,17 +271,8 @@ export function LibraryScreen(props: ScreenProps<ScreenParams['library']>): JSX.
   const [menuItem, setMenuItem] = createSignal<MediaItem | null>(null);
 
   // ---- Back -------------------------------------------------------------------------------------
-  // Grid scrolled → back to its first row; at the top → the top bar; on the top bar → Home.
-  const onBack = (): boolean => {
-    if (gridApi?.scrollToTop()) return true;
-    const nav = manager.getById(TOP_NAV_ID);
-    if (nav && !nav.hasFocus) {
-      manager.focus(nav);
-      return true;
-    }
-    router.reset('home', { focusNav: true });
-    return true;
-  };
+  // Grid scrolled → back to its first row; then the top bar; on the top bar → Home.
+  const onBack = useSectionBack(() => gridApi?.scrollToTop() ?? false);
 
   return (
     <div
@@ -247,12 +294,16 @@ export function LibraryScreen(props: ScreenProps<ScreenParams['library']>): JSX.
           count={count()}
           visible={atTop()}
           pills={showPills()}
+          reset={info().state !== 'noMatches'}
         />
-        <div
+        <FocusGroup
+          id={LIBRARY_BODY_ID}
           ref={(el) => {
             gridLayer = el;
           }}
           class="library__body"
+          classList={{ 'is-swapping': swapping() }}
+          disabled={swapping()}
         >
           <Show when={shown()} keyed>
             {(selection) => (
@@ -281,7 +332,7 @@ export function LibraryScreen(props: ScreenProps<ScreenParams['library']>): JSX.
               />
             )}
           </Show>
-        </div>
+        </FocusGroup>
       </FocusGroup>
       <FilterMenu
         kind={kind}
@@ -454,4 +505,10 @@ function LibraryBody(props: LibraryBodyProps): JSX.Element {
       </Match>
     </Switch>
   );
+}
+
+/** The element's on-screen opacity (inline value of a held animation, else computed). */
+function currentOpacity(el: HTMLElement): number {
+  const value = parseFloat(el.style.opacity || getComputedStyle(el).opacity);
+  return Number.isFinite(value) ? value : 1;
 }

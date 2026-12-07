@@ -160,7 +160,13 @@ export function createUserDataActions(
 
   /** Queries whose content depends on the item's user data (cancelled before, invalidated after). */
   const dependents = (item: MediaItem): QueryKey[] => {
-    const keys: QueryKey[] = [queryKeys.home(session), queryKeys.item(session, item.id)];
+    const keys: QueryKey[] = [
+      queryKeys.home(session),
+      queryKeys.item(session, item.id),
+      // The Movies / TV Shows grids filter by favourite and watched state
+      // ("My List", "Unwatched"): their pages in view refetch, the item leaves.
+      session.key('library'),
+    ];
     const seriesId = item.kind === 'Series' ? item.id : item.seriesId;
     if (seriesId) {
       keys.push(queryKeys.series(session, seriesId));

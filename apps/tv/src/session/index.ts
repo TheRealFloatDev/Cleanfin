@@ -15,7 +15,16 @@ export {
   type VisibilitySource,
 } from './query';
 export {
+  purgeProfileData,
+  registerProfileData,
+  registerProfileKey,
+  type ProfileDataCleanup,
+} from './profile-data';
+export {
   decideStartScreen,
+  takeRestartResume,
+  writeRestartResume,
+  type RestartResume,
   rootScreenFor,
   rootScreenForChange,
   type ProfileState,

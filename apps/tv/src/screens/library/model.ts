@@ -79,8 +79,10 @@ export function clearFilters(filters: LibraryFilters): LibraryFilters {
 }
 
 /**
- * Server sort keys per field. `SortName` always comes last as a stable
- * tie-breaker (ascending), so paging never shows an item twice or skips one.
+ * Server sort keys per field. `SortName` and then `DateCreated` (practically
+ * unique; the API has no sort by id) always follow as ascending tie-breakers,
+ * so the order is stable from page to page and paging never shows an item
+ * twice or skips one.
  */
 const SORT_KEYS: Readonly<Record<SortField, readonly ItemSortField[]>> = {
   title: ['SortName'],
@@ -89,6 +91,8 @@ const SORT_KEYS: Readonly<Record<SortField, readonly ItemSortField[]>> = {
   rating: ['CommunityRating'],
   runtime: ['Runtime'],
 };
+
+const TIE_BREAKERS: readonly ItemSortField[] = ['SortName', 'DateCreated'];
 
 export function decadeYears(decade: number): number[] {
   return Array.from({ length: 10 }, (_, i) => decade + i);
@@ -120,8 +124,9 @@ export function libraryQuery(
   const primary = SORT_KEYS[filters.sort.field];
   const sortBy: ItemSortField[] = [...primary];
   const sortOrder: ('Ascending' | 'Descending')[] = primary.map(() => order);
-  if (!sortBy.includes('SortName')) {
-    sortBy.push('SortName');
+  for (const tieBreaker of TIE_BREAKERS) {
+    if (sortBy.includes(tieBreaker)) continue;
+    sortBy.push(tieBreaker);
     sortOrder.push('Ascending');
   }
   return {

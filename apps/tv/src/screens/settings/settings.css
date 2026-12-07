@@ -18,8 +18,8 @@
 .st-aside {
   position: absolute;
   top: 200px;
-  left: 120px;
-  width: 720px;
+  left: var(--cf-safe-area-x);
+  width: 750px;
   height: 760px;
   display: flex;
   flex-direction: column;
@@ -184,13 +184,15 @@
 
 /* ---- rows ---------------------------------------------------------------------- */
 
+/*
+ * Focus lifts only the white plate behind the row (transform on the plate);
+ * the label stays where it is, so a wide row's text never jumps sideways.
+ */
 .st-row {
   position: relative;
   height: 76px;
   border-radius: var(--cf-radius-l);
   color: var(--cf-color-text-primary);
-  transform: scale(1);
-  transition: transform var(--cf-duration-focus) var(--cf-easing-spring);
   -webkit-user-select: none;
   user-select: none;
 }
@@ -201,10 +203,6 @@
 
 .st-row.st-row--spaced {
   margin-top: 40px;
-}
-
-.st-row[data-focused] {
-  transform: scale(var(--cf-focus-control-scale));
 }
 
 .st-row__content {
@@ -219,22 +217,39 @@
   letter-spacing: var(--cf-type-callout-tracking);
 }
 
-.st-row__fill {
+.st-row__fill,
+.st-row__plate {
   position: absolute;
   top: 0;
   right: 0;
   bottom: 0;
   left: 0;
   border-radius: inherit;
-  background: var(--cf-color-fill);
+}
+
+.st-row__fill {
   color: var(--cf-color-text-inverse);
-  box-shadow: var(--cf-shadow-control);
   opacity: 0;
   transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
 }
 
 .st-row[data-focused] .st-row__fill {
   opacity: 1;
+}
+
+.st-row__plate {
+  background: var(--cf-color-fill);
+  box-shadow: var(--cf-shadow-control);
+  transform: scale(1);
+  transition: transform var(--cf-duration-focus) var(--cf-easing-spring);
+}
+
+.st-row[data-focused] .st-row__plate {
+  transform: scale(1.012, var(--cf-focus-control-scale));
+}
+
+.st-row__fill .st-row__content {
+  position: relative;
 }
 
 .st-row__check {

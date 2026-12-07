@@ -43,9 +43,19 @@ export async function step(key: string): Promise<void> {
 }
 
 export async function startApp(
-  options: { profiles?: readonly Profile[]; active?: string } = {},
+  options: {
+    profiles?: readonly Profile[];
+    active?: string;
+    selectGuardMs?: number;
+    /** Extra entries in the platform storage before the app starts. */
+    storage?: Readonly<Record<string, string>>;
+  } = {},
 ): Promise<Harness> {
   localStorage.clear();
+  if (options.storage) {
+    const storage = createLocalStorage(window);
+    for (const [key, value] of Object.entries(options.storage)) storage.set(key, value);
+  }
   if (options.profiles?.length) {
     const store = createProfileStore(createLocalStorage(window));
     for (const p of options.profiles) store.saveProfile(p);
@@ -64,6 +74,9 @@ export async function startApp(
           schedule: (cb) => {
             cb();
           },
+          // Screen tests press OK right after navigating; the double-OK guard
+          // has its own tests (router, App).
+          selectGuardMs: options.selectGuardMs ?? 0,
         }}
       />
     ),

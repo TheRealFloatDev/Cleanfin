@@ -1,5 +1,5 @@
 import { FocusGroup } from '@cleanfin/focus';
-import { MenuItem, MenuList, Pill, Sheet } from '@cleanfin/ui';
+import { IconArrowDown, IconArrowUp, MenuItem, MenuList, Pill, Sheet } from '@cleanfin/ui';
 import { createMemo, For, Show, type JSX } from 'solid-js';
 import { useI18n, type I18n } from '../../i18n';
 import {
@@ -17,7 +17,8 @@ import {
 /** Id of the filter row's focus group. */
 export const LIBRARY_FILTERS_ID = 'library-filters';
 /** Rows a long choice list (genres, decades) shows before it scrolls. */
-const MENU_ROWS = 8;
+/** Rows of the Genre/Year sheets: the panel stays clear of the pill row above. */
+const MENU_ROWS = 6;
 
 export type FilterMenuKind = 'sort' | 'genre' | 'year';
 
@@ -36,6 +37,11 @@ export interface FilterBarProps {
   visible: boolean;
   /** Show the pills (not for an empty library or a load error). */
   pills: boolean;
+  /**
+   * Offer the Reset pill while filters narrow the list. Off while the
+   * no-match state shows its own "Reset Filters" button: one reset at a time.
+   */
+  reset: boolean;
 }
 
 /**
@@ -113,7 +119,7 @@ export function FilterBar(props: FilterBarProps): JSX.Element {
               props.onChange({ ...props.filters, favorites: !props.filters.favorites });
             }}
           />
-          <Show when={hasActiveFilters(props.filters)}>
+          <Show when={props.reset && hasActiveFilters(props.filters)}>
             <Pill
               id="library-reset"
               label={t('library.reset')}
@@ -190,6 +196,7 @@ export function FilterMenu(props: FilterMenuProps): JSX.Element {
         props.onClose();
       }}
       title={title()}
+      subtitle={shown() === 'sort' ? t('library.sortHint') : undefined}
       width={600}
       id="library-menu"
     >
@@ -203,6 +210,13 @@ export function FilterMenu(props: FilterMenuProps): JSX.Element {
                 detail={
                   props.filters.sort.field === field
                     ? t(`library.sortDirection.${sortLabelKey(props.filters.sort)}`)
+                    : undefined
+                }
+                detailIcon={
+                  props.filters.sort.field === field
+                    ? props.filters.sort.direction === 'asc'
+                      ? IconArrowUp
+                      : IconArrowDown
                     : undefined
                 }
                 checked={props.filters.sort.field === field}

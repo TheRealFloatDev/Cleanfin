@@ -64,6 +64,8 @@ function ScreenHost<P extends ScreenParamsMap>(props: {
     trap: false,
     active: () => entry.phase() === 'active',
     onBack: () => router.back(),
+    // A screen that has only just appeared ignores OK/click (double-OK guard).
+    canSelect: () => router.canSelect(entry),
   });
   onCleanup(registerScreenScope(scope.node));
   // eslint-disable-next-line solid/reactivity -- the registry is static

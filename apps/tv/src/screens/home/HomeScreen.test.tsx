@@ -69,6 +69,7 @@ async function startHome(): Promise<HTMLElement> {
           schedule: (cb) => {
             cb();
           },
+          selectGuardMs: 0,
         }}
       />
     ),
@@ -107,7 +108,7 @@ describe('HomeScreen', () => {
     expect(focused(host)?.textContent).toContain('Home');
   });
 
-  it('hides the top bar below the first row; Back scrolls up, Back at the top asks to exit', async () => {
+  it('hides the top bar below the first row; Back scrolls up, then the top bar, there it asks to exit', async () => {
     const host = await startHome();
     press('ArrowDown');
     await wait();
@@ -124,6 +125,11 @@ describe('HomeScreen', () => {
     await wait(20);
     expect(focusedRow(host)).toBe('Continue Watching');
     expect(topBar(host)?.classList.contains('is-hidden')).toBe(false);
+    expect(host.querySelector('[data-testid="exit-prompt"]')).toBeNull();
+
+    press('Escape');
+    await wait();
+    expect(host.querySelector('[data-focused]')?.closest('.cf-topbar')).not.toBeNull();
     expect(host.querySelector('[data-testid="exit-prompt"]')).toBeNull();
 
     press('Escape');

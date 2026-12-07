@@ -93,6 +93,20 @@ describe('theme music', () => {
     expect(audio.src).toBe('');
   });
 
+  it('reports the start only once the song really starts', async () => {
+    const onStart = vi.fn();
+    const ticket = music.play({ ...song(), onStart });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onStart).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(onStart).toHaveBeenCalledTimes(1);
+    music.stop(ticket);
+    const early = vi.fn();
+    music.stop(music.play({ ...song(), onStart: early }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(early).not.toHaveBeenCalled();
+  });
+
   it('never starts when the page is left before it came to rest', async () => {
     const request = song();
     const ticket = music.play(request);

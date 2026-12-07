@@ -75,8 +75,9 @@ export function useSearchSuggestions(
       (
         await getItems(s, {
           includeItemTypes: ['Movie', 'Series'],
+          // Newest first; titles added together stay in A–Z order.
           sortBy: ['DateCreated', 'SortName'],
-          sortOrder: 'Descending',
+          sortOrder: ['Descending', 'Ascending'],
           limit: SUGGESTIONS_LIMIT,
           signal,
         })

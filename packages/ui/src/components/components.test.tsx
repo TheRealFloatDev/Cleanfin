@@ -177,6 +177,23 @@ describe('cards', () => {
     const fill = card.querySelector<HTMLElement>('.cf-progress__fill');
     expect(fill?.style.transform).toBe('scaleX(0.4)');
   });
+
+  it('a tile without artwork shows its title on the quiet surface (not while loading)', () => {
+    const [image, setImage] = createSignal<string | null>(null);
+    const [loading, setLoading] = createSignal(false);
+    const { host } = mount(() => (
+      <PosterCardView title="Untitled Home Video" image={{ src: image() }} loading={loading()} />
+    ));
+    const card = host.firstElementChild as HTMLElement;
+    expect(card.classList.contains('cf-card--no-art')).toBe(true);
+    expect(card.querySelector('.cf-card__fallback')?.textContent).toBe('Untitled Home Video');
+    setImage('poster.jpg');
+    expect(card.classList.contains('cf-card--no-art')).toBe(false);
+    expect(card.querySelector('.cf-card__fallback')).toBeNull();
+    setImage(null);
+    setLoading(true);
+    expect(card.querySelector('.cf-card__fallback')).toBeNull();
+  });
 });
 
 describe('controls and misc', () => {

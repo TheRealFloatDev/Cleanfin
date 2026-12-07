@@ -42,6 +42,47 @@
   position: relative;
 }
 
+/* A hairline keeps dark artwork (and empty tiles) from melting into the black ground. */
+.cf-card__art::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--cf-color-surface1);
+  pointer-events: none;
+}
+
+/* No artwork: the title, centred on the quiet placeholder surface. */
+.cf-card__fallback {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 24px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.cf-card__fallback-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  font-weight: var(--cf-font-weight-semibold);
+  letter-spacing: var(--cf-type-callout-tracking);
+  color: var(--cf-color-text-secondary);
+  word-break: break-word;
+}
+
 .cf-card__shadow {
   box-shadow: var(--cf-shadow-focus);
   opacity: 0;

@@ -9,6 +9,7 @@ import {
   type VideoBackend,
 } from '@cleanfin/core';
 import type { Platform } from '@cleanfin/platform';
+import { registerProfileData } from '../session/profile-data';
 import { hlsJsFactory } from './hls-engine';
 import { createHtmlVideoBackend, type PlaybackEngine } from './html-video-backend';
 
@@ -42,6 +43,16 @@ export interface PlayerServices {
 
 const outboxes = new Map<string, StopReportOutbox>();
 
+/** Playback stop reports not delivered yet (sent on the next start). */
+export function pendingStopsKey(profileId: string): string {
+  return `cleanfin.player.pendingStops.${profileId}`;
+}
+// A removed profile's reports can never be sent any more (its token is gone).
+registerProfileData((storage, profileId) => {
+  outboxes.delete(profileId);
+  storage.remove(pendingStopsKey(profileId));
+});
+
 export const defaultPlayerServices: PlayerServices = {
   createBackend: (video, platform) =>
     createHtmlVideoBackend(video, {
@@ -56,7 +67,7 @@ export const defaultPlayerServices: PlayerServices = {
     if (!outbox) {
       outbox = createStopReportOutbox({
         storage,
-        key: `cleanfin.player.pendingStops.${profileId}`,
+        key: pendingStopsKey(profileId),
         // The first controller's API sends for all (same profile, same server).
         send,
         log: (message, detail) => {

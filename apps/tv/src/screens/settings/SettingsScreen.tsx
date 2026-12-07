@@ -1,14 +1,16 @@
 import { createUserSession, getItems, logout, type MediaItem } from '@cleanfin/core';
 import { FocusGroup, useFocusManager } from '@cleanfin/focus';
 import type { WebosPlatform } from '@cleanfin/platform';
-import { animate, Dialog, type MotionKeyframe } from '@cleanfin/ui';
+import { animate, Dialog, IconInfo, type MotionKeyframe } from '@cleanfin/ui';
 import { useQuery } from '@tanstack/solid-query';
 import {
   batch,
+  createEffect,
   createMemo,
   createSignal,
   createUniqueId,
   For,
+  on,
   onMount,
   Show,
   untrack,
@@ -20,12 +22,21 @@ import { CLIENT_INFO } from '../../bootstrap';
 import { backdropUrl } from '../../data/images';
 import { useI18n } from '../../i18n';
 import { usePlatformServices } from '../../platform/context';
-import { useActiveSession, useProfiles } from '../../session';
+import type { ScreenProps } from '../../router';
+import { useActiveSession, useProfiles, writeRestartResume } from '../../session';
 import { capabilitiesDiffer, capabilityOverridesFrom, useSettings } from '../../settings';
-import { TopNav } from '../../shell/TopNav';
+import { TopNav, useSectionBack } from '../../shell/TopNav';
 import { IconUnlocked, isInsecureAddress } from '../onboarding/insecure';
 import { Avatar } from '../profiles/Avatar';
-import { mainPage, type DeviceDetails, type PagesContext, type ProfileInfo } from './pages';
+import { useToast } from '../../shell/layers';
+import type { ScreenParams } from '../params';
+import {
+  advancedPage,
+  mainPage,
+  type DeviceDetails,
+  type PagesContext,
+  type ProfileInfo,
+} from './pages';
 import { SettingsList } from './SettingsList';
 import { SubtitlePreview } from './SubtitlePreview';
 import type { SettingsPage, SettingsRow } from './types';
@@ -56,7 +67,7 @@ const OUT_TO_LEFT: MotionKeyframe[] = [
  * the left. Choices open in place as a sub-list; Back returns to the row.
  * Every change is applied and stored at once.
  */
-export function SettingsScreen(): JSX.Element {
+export function SettingsScreen(props: ScreenProps<ScreenParams['settings']>): JSX.Element {
   const i18n = useI18n();
   const { t } = i18n;
   const settings = useSettings();
@@ -64,6 +75,7 @@ export function SettingsScreen(): JSX.Element {
   const profiles = useProfiles();
   const session = useActiveSession();
   const manager = useFocusManager();
+  const toast = useToast();
   const uid = createUniqueId();
 
   // ---- page stack -------------------------------------------------------------------
@@ -228,11 +240,34 @@ export function SettingsScreen(): JSX.Element {
     askSignOut: () => setConfirm('signOut'),
     askReset: () => setConfirm('reset'),
     restart: () => {
+      // Come back to this profile and this page after the restart.
+      writeRestartResume(services.platform.storage, {
+        profileId: session.profileId,
+        page: 'advanced',
+      });
       window.location.reload();
     },
   };
 
-  setStack([makeEntry(mainPage(ctx))]);
+  // Back after a restart: the Advanced page is open again (Back leads to the main list).
+  // eslint-disable-next-line solid/reactivity -- the start page is read once
+  const startPage = props.params?.page;
+  setStack(
+    startPage === 'advanced'
+      ? [makeEntry(mainPage(ctx)), makeEntry(advancedPage(ctx))]
+      : [makeEntry(mainPage(ctx))],
+  );
+
+  // A change that could not be stored (storage full or unavailable) is said once per change.
+  createEffect(
+    on(
+      settings.saveFailures,
+      () => {
+        toast.show(t('settingsScreen.saveFailed'), { icon: IconInfo });
+      },
+      { defer: true },
+    ),
+  );
 
   const signOut = (): void => {
     setConfirm(null);
@@ -276,9 +311,12 @@ export function SettingsScreen(): JSX.Element {
     );
   };
 
+  // Back: a sub-page closes first (st-pages); then the top bar; there → Home.
+  const onBack = useSectionBack();
+
   return (
     <div class="st-screen" data-testid="screen-settings">
-      <FocusGroup orientation="vertical" class="st-screen__focus">
+      <FocusGroup orientation="vertical" class="st-screen__focus" onBack={onBack}>
         <TopNav active="settings" visible={depth() <= 1} />
         <div class="st-aside">{aside()}</div>
         <FocusGroup

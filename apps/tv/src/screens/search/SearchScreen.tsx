@@ -36,7 +36,7 @@ import { usePlatform } from '../../platform/context';
 import { onScreenDeactivate, useScreen } from '../../router';
 import { useActiveSession } from '../../session';
 import { useToast } from '../../shell/layers';
-import { TopNav } from '../../shell/TopNav';
+import { TopNav, useSectionBack } from '../../shell/TopNav';
 import { ItemMenu } from '../detail/ItemMenu';
 import { useMediaNavigation } from '../detail/navigation';
 import { createSearchController, type SearchSnapshot } from './controller';
@@ -242,7 +242,9 @@ export function SearchScreen(): JSX.Element {
   // ---- Physical keyboard (anywhere on the screen) -------------------------------------
   let typedPhysically = false;
   useTextInput((change: TextEdit) => {
-    typedPhysically = true;
+    // Remotes type digits too (number keys) – that proves no physical keyboard,
+    // so the next OK still presses the focused on-screen key.
+    if (change.type !== 'insert' || !/^[0-9]$/.test(change.text)) typedPhysically = true;
     if (change.type === 'delete') {
       const parts = Array.from(text());
       if (parts.length === 0) return false;
@@ -563,9 +565,12 @@ export function SearchScreen(): JSX.Element {
 
   const queryEmpty = (): boolean => text() === '';
 
+  // Back: results → keyboard (results group); then the top bar; there → Home.
+  const onBack = useSectionBack();
+
   return (
     <div class="search" data-testid="screen-search">
-      <FocusGroup orientation="vertical" class="search__focus" preferredChild={1}>
+      <FocusGroup orientation="vertical" class="search__focus" preferredChild={1} onBack={onBack}>
         <TopNav active="search" />
         <FocusGroup orientation="horizontal" class="search__body">
           <div class="search__left">

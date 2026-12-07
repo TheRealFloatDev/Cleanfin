@@ -55,7 +55,8 @@
   opacity: 1;
 }
 
-.cf-menu__fill .cf-menu__detail {
+.cf-menu__fill .cf-menu__detail,
+.cf-menu__fill .cf-menu__detail-icon {
   color: rgba(10, 10, 10, 0.6);
 }
 
@@ -87,6 +88,13 @@
   margin-left: 24px;
   color: var(--cf-color-text-secondary);
   font-weight: var(--cf-font-weight-regular);
+}
+
+.cf-menu__detail-icon {
+  flex: none;
+  margin-left: 10px;
+  margin-right: -4px;
+  color: var(--cf-color-text-secondary);
 }
 
 /* ---- Scrolling menu (MenuList maxRows) ------------------------------------ */

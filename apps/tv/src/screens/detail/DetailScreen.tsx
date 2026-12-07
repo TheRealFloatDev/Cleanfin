@@ -98,7 +98,14 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
   const navigation = useMediaNavigation();
   const actions = useUserDataActions();
   const toast = useToast();
-  const enabled = screen.isActive;
+  const active = screen.isActive;
+  /**
+   * Network work runs while the page is on top – and from mount until the
+   * details answered once: a page covered at once (OK on "Play" while it still
+   * flew in) loads behind the player, so Back does not reveal a bare page.
+   */
+  const [answered, setAnswered] = createSignal(false);
+  const enabled = (): boolean => active() || !answered();
   const sharedTarget = useSharedElementTarget(DETAIL_SHARED, { radius: 0 });
 
   // eslint-disable-next-line solid/reactivity -- params are fixed per screen instance
@@ -122,6 +129,9 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
       overlay.data,
       details.data && !details.isPlaceholderData ? details.dataUpdatedAt : 0,
     );
+  createEffect(() => {
+    if (details.isFetched) setAnswered(true);
+  });
   /** The details failed and only the list item (or nothing) is shown. */
   const detailsFailed = (): boolean => details.isError && !details.data;
   const ofItem = <R,>(fn: (value: MediaItem) => R): R | undefined => {
@@ -304,6 +314,15 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
           <PosterRail
             title={key === 'similar' ? t('details.similar') : t('details.inCollection')}
             items={() => (key === 'similar' ? similar.data : collection.data) ?? []}
+            // The collection rail starts on the title the main button plays.
+            initialIndex={
+              key === 'collection'
+                ? Math.max(
+                    0,
+                    (collection.data ?? []).findIndex((m) => m.id === collectionTarget()?.item.id),
+                  )
+                : undefined
+            }
           />
         );
       case 'file':
@@ -311,10 +330,15 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
     }
   };
 
-  function PosterRail(rail: { title: string; items: Accessor<readonly MediaItem[]> }): JSX.Element {
+  function PosterRail(rail: {
+    title: string;
+    items: Accessor<readonly MediaItem[]>;
+    initialIndex?: number;
+  }): JSX.Element {
     return (
       <Rail<MediaItem>
         title={rail.title}
+        initialIndex={rail.initialIndex}
         kind="poster"
         items={rail.items()}
         imageUrl={(m) => posterImage(session.api, m).src}
@@ -434,6 +458,15 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
           </div>
         </Show>
         <Actions />
+        <Show when={collectionTarget()}>
+          {(next) => (
+            <p class="detail-header__target" data-testid="detail-collection-target">
+              {t(next().resume ? 'library.resumeFrom' : 'library.playFrom', {
+                title: next().item.name,
+              })}
+            </p>
+          )}
+        </Show>
       </div>
     );
   }
@@ -465,18 +498,15 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
       if (!playWhenReady() || waiting()) return;
       setPlayWhenReady(false);
       const current = target();
-      if (current && enabled()) start(current);
+      if (current && active()) start(current);
     });
     const mainLabel = (): string => {
       const current = item();
       if (isCollection()) {
         if (collection.isError && !collection.data) return t('common.retry');
         if (waiting()) return t('common.loading');
-        const next = collectionTarget();
-        if (!next) return t('details.play');
-        return t(next.resume ? 'library.resumeFrom' : 'library.playFrom', {
-          title: next.item.name,
-        });
+        // A generic label: the title it plays is named below the buttons.
+        return collectionTarget()?.resume ? t('details.resume') : t('details.play');
       }
       if (isSeries()) {
         if (nextEpisode.isError && nextEpisodeValue() === undefined) return t('common.retry');

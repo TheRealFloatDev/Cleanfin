@@ -54,7 +54,8 @@ export interface ScreenParams {
    */
   library: { readonly kind: 'movies' | 'shows'; readonly focusNav?: boolean };
   search: undefined;
-  settings: undefined;
+  /** `page`: open that sub-page right away (back after a restart). */
+  settings: { readonly page?: 'advanced' } | undefined;
 }
 
 export type ScreenName = keyof ScreenParams;

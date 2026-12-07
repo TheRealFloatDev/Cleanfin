@@ -602,6 +602,26 @@ describe('handlers', () => {
     expect(onLongSelect).toHaveBeenCalledTimes(1);
   });
 
+  it('swallows select and long select while an ancestor guard refuses them', () => {
+    const fm = setup();
+    let ready = false;
+    const onSelect = vi.fn();
+    const onLongSelect = vi.fn();
+    const box = fm.createContainer(null, { orientation: 'vertical', canSelect: () => ready });
+    leaf(fm, box, 'a', undefined, { onSelect, onLongSelect });
+    leaf(fm, box, 'b');
+    fm.flush();
+    expect(fm.select()).toBe(true); // consumed, but no handler ran
+    expect(fm.longSelect()).toBe(true);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onLongSelect).not.toHaveBeenCalled();
+    expect(fm.move('down')).toBe(true); // movement is never guarded
+    fm.move('up');
+    ready = true;
+    expect(fm.select()).toBe(true);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
   it('dispatches media actions to the handler stack, top first', () => {
     const fm = setup();
     const calls: string[] = [];

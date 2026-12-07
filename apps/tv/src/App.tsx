@@ -27,6 +27,7 @@ import {
   decideStartScreen,
   rootScreenForChange,
   SessionProvider,
+  takeRestartResume,
   useProfiles,
 } from './session';
 import { SettingsProvider } from './settings';
@@ -48,6 +49,8 @@ export interface AppProps {
     driver?: TransitionDriver;
     schedule?: (cb: () => void) => void;
     maxDepth?: number;
+    /** See `RouterOptions.selectGuardMs`. */
+    selectGuardMs?: number;
   };
   /** Created by the app if not given (tests may pass their own). */
   focusManager?: FocusManager;
@@ -91,17 +94,26 @@ export function App(props: AppProps): JSX.Element {
     );
   };
 
+  // Restarted from Settings (codec changes): back to that profile and page.
+  const resume = takeRestartResume(
+    platform.storage,
+    profileStore.get().profiles.map((p) => p.id),
+  );
+  if (resume) profileStore.setActiveProfile(resume.profileId);
   const snapshot = profileStore.get();
   const router = createRouter<ScreenParams>({
-    initial: {
-      screen: decideStartScreen({
-        profileCount: snapshot.profiles.length,
-        activeProfileId: snapshot.activeProfileId,
-      }),
-    },
+    initial: resume
+      ? { screen: 'settings', params: { page: resume.page } }
+      : {
+          screen: decideStartScreen({
+            profileCount: snapshot.profiles.length,
+            activeProfileId: snapshot.activeProfileId,
+          }),
+        },
     maxDepth: tuning.maxDepth,
     driver: tuning.driver ?? defaultTransitionDriver,
     schedule: tuning.schedule,
+    selectGuardMs: tuning.selectGuardMs,
     onExitRequest: () => {
       if (props.onExitRequest) props.onExitRequest();
       else openExitPrompt();
@@ -141,6 +153,7 @@ export function App(props: AppProps): JSX.Element {
               device={services.device}
               client={services.client}
               queryClient={services.queryClient}
+              profileStorage={platform.storage}
               onUnauthorized={(profile) => {
                 handleUnauthorized({ store: profileStore, storage: platform.storage }, profile.id);
               }}

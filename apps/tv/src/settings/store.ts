@@ -22,6 +22,8 @@ export interface SettingsStore {
   readonly status: SettingsStatus;
   /** Whether the last write reached the storage (false after a storage error / newer version). */
   readonly persisted: Accessor<boolean>;
+  /** Counts changes that could not be stored (storage error, read-only newer data). */
+  readonly saveFailures: Accessor<number>;
   /** Sets one top-level field. Invalid values are ignored. */
   set<K extends keyof Settings>(key: K, value: Settings[K]): void;
   /** Deep-merges a patch (`{ advanced: { statsOverlay: true } }`). Invalid values are ignored. */
@@ -58,17 +60,25 @@ export function createSettingsStore(
   let current = parsed.settings;
   const [settings, setSettings] = createStore<Settings>(cloneSettings(current));
   const [persisted, setPersisted] = createSignal(!readOnly && !readFailed);
+  const [saveFailures, setSaveFailures] = createSignal(0);
+  const failed = (): void => {
+    setPersisted(false);
+    setSaveFailures((n) => n + 1);
+  };
 
   const commit = (next: Settings): void => {
     if (serializeSettings(next) === serializeSettings(current)) return;
     current = next;
     setSettings(reconcile(cloneSettings(next)));
-    if (readOnly) return;
+    if (readOnly) {
+      failed();
+      return;
+    }
     try {
       storage.set(key, serializeSettings(next, version));
       setPersisted(true);
     } catch {
-      setPersisted(false);
+      failed();
     }
   };
 
@@ -76,6 +86,7 @@ export function createSettingsStore(
     settings,
     status: parsed.status,
     persisted,
+    saveFailures,
     set: (field, value) => {
       commit(applyPatch(current, { [field]: value }));
     },

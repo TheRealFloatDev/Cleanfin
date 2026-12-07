@@ -82,7 +82,7 @@ export type {
   LoadableImage,
   PreloadOptions,
 } from './image/preloader';
-export { Artwork, resolveRadius } from './image/Artwork';
+export { Artwork, ArtworkFadeProvider, resolveRadius } from './image/Artwork';
 export type { ArtworkProps } from './image/Artwork';
 
 // Views
