@@ -166,6 +166,28 @@ describe('stats overlay data', () => {
     expect(method?.warn).toBe(true);
   });
 
+  it('does not show a remux arrow for a direct play of a multi-name container', () => {
+    // Jellyfin reports MP4 files as `mov,mp4,m4a,…`; the plan names the one it plays.
+    const mp4 = plan({
+      url: 'http://srv/Videos/i/stream.mp4?static=true',
+      container: 'mp4',
+      mediaSource: { container: 'mov,mp4,m4a,3gp,3g2,mj2', bitrate: 8_000_000, streams: [] },
+    } as unknown as Partial<PlaybackPlan>);
+    const rows = flat(buildStats(input({ snapshot: { ...input().snapshot, plan: mp4 } }), i18n));
+    expect(rows['Playback › Container']).toBe('MP4');
+  });
+
+  it('does not show a remux arrow for a direct play of a file the server calls `mov`', () => {
+    // PlaybackInfo can report an MP4 file as just `mov`; it is fetched as `.mp4` unchanged.
+    const mov = plan({
+      url: 'http://srv/Videos/i/stream.mp4?static=true',
+      container: 'mp4',
+      mediaSource: { container: 'mov', bitrate: 8_000_000, streams: [] },
+    } as unknown as Partial<PlaybackPlan>);
+    const rows = flat(buildStats(input({ snapshot: { ...input().snapshot, plan: mov } }), i18n));
+    expect(rows['Playback › Container']).toBe('MP4');
+  });
+
   it('shows the subtitle method and track', () => {
     const track = { index: 4, codec: 'SRT', language: 'deu' } as unknown as TrackOption;
     const rows = flat(

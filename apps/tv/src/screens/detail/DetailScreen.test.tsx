@@ -6,7 +6,7 @@ import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../App';
 import { bootstrap, type AppServices } from '../../bootstrap';
-import { episode, item, library, userData } from '../../data/fixtures';
+import { episode, item, library, source, userData } from '../../data/fixtures';
 import { makeProfile } from '../../test-utils';
 
 /**
@@ -15,6 +15,8 @@ import { makeProfile } from '../../test-utils';
  */
 const state = {
   tile: item('show', { kind: 'Series', name: 'The Show' }),
+  /** What `getItem` returns, if not the tile (the full item behind a list item). */
+  full: undefined as MediaItem | undefined,
   s1e2Played: false,
   itemFails: false,
   seasonsFail: false,
@@ -45,7 +47,9 @@ vi.mock('@cleanfin/core', async (importOriginal) => {
     getItems: vi.fn(() => page([])),
     getCollectionItems: vi.fn(() => page(state.collection)),
     getItem: vi.fn(() =>
-      state.itemFails ? Promise.reject(new Error('offline')) : Promise.resolve(state.tile),
+      state.itemFails
+        ? Promise.reject(new Error('offline'))
+        : Promise.resolve(state.full ?? state.tile),
     ),
     getSimilarItems: vi.fn(() => Promise.resolve([])),
     getLocalTrailers: vi.fn(() => Promise.resolve(state.trailers)),
@@ -72,6 +76,7 @@ let services: AppServices | undefined;
 beforeEach(() => {
   localStorage.clear();
   state.tile = item('show', { kind: 'Series', name: 'The Show' });
+  state.full = undefined;
   state.s1e2Played = false;
   state.itemFails = false;
   state.seasonsFail = false;
@@ -215,6 +220,29 @@ describe('DetailScreen', () => {
     await settle();
     expect(document.querySelector('[data-testid=episodes-error]')).toBeNull();
     expect(selectedPill()).toContain('1');
+  });
+
+  it('shows each section once when the cast arrives after the list item', async () => {
+    // The list item (home row) has no people; the full item adds the cast above the file info.
+    state.tile = item('movie', { kind: 'Movie', name: 'A Movie', mediaSources: [source()] });
+    const full = item('movie', {
+      kind: 'Movie',
+      name: 'A Movie',
+      mediaSources: [source()],
+      people: [{ serverId: 'srv1', id: 'p1', name: 'Ada Actor', type: 'Actor', role: 'Hero' }],
+    });
+    vi.mocked(core.getItem).mockImplementationOnce(async () => {
+      await wait(50);
+      return full;
+    });
+    await openDetail();
+    await wait(100);
+    await settle();
+    const titles = [...document.querySelectorAll('[data-testid=screen-detail] .cf-list__section')]
+      .map((s) => s.querySelector('h2, .cf-rail__title, .detail-file__title')?.textContent ?? '')
+      .filter(Boolean);
+    expect(titles.filter((t) => t === 'Cast & Crew')).toHaveLength(1);
+    expect(titles).toContain('File Info');
   });
 
   it('plays the first local trailer from its start; no button without one', async () => {

@@ -5,10 +5,14 @@ import type { MediaItem, MediaSource, MediaStream } from '@cleanfin/core';
  * i18n inside: callers pass the formatted strings they need.
  */
 
-/** Playback progress 0…1 of a partially watched item; `undefined` if not started or done. */
+/**
+ * Playback progress 0…1 of a partially watched item; `undefined` if not
+ * started or done. A watched item that is being watched again (Jellyfin keeps
+ * `Played` and stores a new position) counts as started: the player resumes it.
+ */
 export function itemProgress(item: MediaItem): number | undefined {
   const data = item.userData;
-  if (!data || data.played) return undefined;
+  if (!data || (data.played && !(data.positionSeconds > 0))) return undefined;
   if (data.playedPercentage !== undefined && data.playedPercentage > 0) {
     return Math.min(1, data.playedPercentage / 100);
   }
@@ -17,10 +21,10 @@ export function itemProgress(item: MediaItem): number | undefined {
   return undefined;
 }
 
-/** Resume position in seconds (0 = start from the beginning). */
+/** Resume position in seconds (0 = start from the beginning), also for a watched item seen again. */
 export function resumePosition(item: MediaItem): number {
   const data = item.userData;
-  if (!data || data.played) return 0;
+  if (!data) return 0;
   return data.positionSeconds > 0 ? data.positionSeconds : 0;
 }
 

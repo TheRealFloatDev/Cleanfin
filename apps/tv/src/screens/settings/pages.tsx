@@ -404,7 +404,7 @@ function subtitleStylePage(ctx: PagesContext): SettingsPage {
     choiceRow<SubtitleStyle[K]>(ctx, {
       key: `subtitle-${key}`,
       label,
-      description: () => t('settingsScreen.subtitleStyle.description'),
+      description: () => t('settingsScreen.subtitleStyle.rowDescription'),
       options: values.map((value) => ({
         value,
         label: () => name(value),

@@ -666,6 +666,7 @@ export const en = {
       label: 'Subtitle Style',
       description: 'How subtitles look in the player.',
       preview: 'This is how your subtitles will look.',
+      rowDescription: 'The preview shows every change right away.',
       size: 'Size',
       sizes: { small: 'Small', medium: 'Medium', large: 'Large' },
       color: 'Color',

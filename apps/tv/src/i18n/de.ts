@@ -664,6 +664,7 @@ export const de: Translation = {
       label: 'Untertitelstil',
       description: 'So sehen Untertitel im Player aus.',
       preview: 'So sehen deine Untertitel aus.',
+      rowDescription: 'Die Vorschau zeigt jede Änderung sofort.',
       size: 'Größe',
       sizes: { small: 'Klein', medium: 'Mittel', large: 'Groß' },
       color: 'Farbe',

@@ -361,6 +361,43 @@ describe('Grid (positioning, window, api)', () => {
     expect(grid.scrollToTop()).toBe(false);
   });
 
+  it('scrolls back to the very top when the wheel returns to the first row', async () => {
+    let api: GridApi | undefined;
+    h = mountWithFocus(() => (
+      <Grid
+        id="grid"
+        items={items(300)}
+        columns={6}
+        paddingTop={400}
+        anchor={600}
+        apiRef={(a) => {
+          api = a;
+        }}
+        renderItem={(item, index) => (
+          <PosterCard index={index()} title={item()?.name ?? ''} loading={!item()} />
+        )}
+      />
+    ));
+    await tick();
+    const grid = must(api, 'api');
+    const node = must(h.fm.getById('grid'), 'grid node');
+    const track = trackOf(h.host, '.cf-grid__track');
+    const wheel = async (deltaY: number): Promise<void> => {
+      expect(h?.fm.wheel(node, { deltaX: 0, deltaY, deltaMode: 0 })).toBe(true);
+      await tick();
+      // Past the wheel throttle.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    };
+    await wheel(120);
+    expect(grid.focusedIndex()).toBe(6);
+    expect(translateY(track)).toBeLessThan(0);
+    // The first row is still fully in view, below the scrolled-away header.
+    await wheel(-120);
+    expect(grid.focusedIndex()).toBe(0);
+    // The header above the first row (top bar, filters) is back in view.
+    expect(translateY(track)).toBe(0);
+  });
+
   it('preloads the row ahead while moving down', async () => {
     const preload = vi.spyOn(imagePreloader, 'preload').mockImplementation(() => undefined);
     h = mountWithFocus(() => (

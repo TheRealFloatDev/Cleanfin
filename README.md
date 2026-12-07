@@ -25,11 +25,11 @@ Fernseher geprüft werden kann, steht in [docs/geraetetest-a1.md](docs/geraetete
 - **Einstellungen:** Sprache, Wiedergabe, Untertitelstil mit Vorschau, Codec-Overrides,
   Dolby-Vision-in-MKV-Strategie, Geräteinfo.
 
-|                                                          |                                                                       |
-| -------------------------------------------------------- | --------------------------------------------------------------------- |
-| ![Startseite](apps/tv/docs/screenshots/home/01-home.png) | ![Detailseite](apps/tv/docs/screenshots/detail/02-film.png)           |
-| ![Player](apps/tv/docs/screenshots/player/03-osd.png)    | ![Bibliothek](apps/tv/docs/screenshots/library/01-filme-raster.png)   |
-| ![Suche](apps/tv/docs/screenshots/search/02-results.png) | ![Einstellungen](apps/tv/docs/screenshots/settings/01-uebersicht.png) |
+|                                                                |                                                                       |
+| -------------------------------------------------------------- | --------------------------------------------------------------------- |
+| ![Startseite](apps/tv/docs/screenshots/home/01-startseite.png) | ![Detailseite](apps/tv/docs/screenshots/detail/01-film.png)           |
+| ![Player](apps/tv/docs/screenshots/player/01-osd.png)          | ![Bibliothek](apps/tv/docs/screenshots/library/01-filme-raster.png)   |
+| ![Suche](apps/tv/docs/screenshots/search/02-ergebnisse.png)    | ![Einstellungen](apps/tv/docs/screenshots/settings/01-uebersicht.png) |
 
 ## Voraussetzungen
 

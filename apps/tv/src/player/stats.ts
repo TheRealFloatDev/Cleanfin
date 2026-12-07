@@ -242,8 +242,11 @@ export function buildStats(input: StatsInput, i18n: StatsI18n): StatsSection[] {
     playback.push({ label: i18n.t('player.stats.engine'), value: engine });
     const sourceContainer = containerLabel(plan.mediaSource.container);
     const target = containerLabel(plan.container);
+    // Direct play sends the file as it is (the server's `mov` is asked for as
+    // `.mp4`), and a list (`mov,mp4,m4a`) names one file format: neither is a remux.
+    const sourceNames = (plan.mediaSource.container ?? '').split(',').map((c) => containerLabel(c));
     const container =
-      target && sourceContainer && target !== sourceContainer
+      plan.method !== 'directPlay' && target && sourceContainer && !sourceNames.includes(target)
         ? `${sourceContainer} → ${target}`
         : (target ?? sourceContainer ?? unknown);
     playback.push({ label: i18n.t('player.stats.container'), value: container });

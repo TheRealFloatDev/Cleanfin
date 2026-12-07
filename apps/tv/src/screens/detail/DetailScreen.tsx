@@ -228,22 +228,16 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
     }
   };
 
+  // The RailList mounts each section once per key and keeps it while sections
+  // above it appear (cast and similar titles arrive after the list item):
+  // the content must follow the key, never the position.
   const sections = createMemo<RailListSection[]>(() =>
-    sectionKeys().map((key, index) => ({
+    sectionKeys().map((key) => ({
       key,
       height: heightOf(key),
-      render: () => <SectionSlot index={index} />,
+      render: () => renderSection(key),
     })),
   );
-
-  function SectionSlot(slot: { index: number }): JSX.Element {
-    const key = createMemo(() => sectionKeys()[slot.index]);
-    return (
-      <Show when={key()} keyed>
-        {(k) => renderSection(k)}
-      </Show>
-    );
-  }
 
   // Opened for one episode (search hit): once its rail is there, the episode gets the
   // focus – unless the user already moved on this page.

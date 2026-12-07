@@ -329,7 +329,11 @@ export function Grid<T>(props: GridProps<T>): JSX.Element {
       if (now - lastWheel >= WHEEL_THROTTLE_MS) {
         lastWheel = now;
         const next = focusedIndex + Math.sign(input.deltaY) * columns();
-        if (next >= 0 && next < count()) group.focusIndex(next);
+        // Scrolls like a D-pad step: back on the first row the grid returns to
+        // the top, so the header above it (top bar, filters) shows again.
+        if (next >= 0 && next < count() && group.focusIndex(next)) {
+          scrollTo(rowOffset(Math.floor(next / columns())), true);
+        }
       }
       return true;
     },
