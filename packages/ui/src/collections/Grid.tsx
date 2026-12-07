@@ -13,11 +13,13 @@ import {
   createSignal,
   Index,
   on,
+  onCleanup,
   Show,
   untrack,
   type Accessor,
   type JSX,
 } from 'solid-js';
+import { imagePreloader } from '../image/preloader';
 import { stage, safeArea, tile } from '../tokens/tokens';
 import { cx } from '../util/cx';
 import { CollectionItemContext, createOriginReader } from './context';
@@ -35,6 +37,7 @@ import {
   slotIndex,
   visibleWindow,
   type AxisMetrics,
+  type IndexWindow,
 } from './virtual';
 import './grid.css';
 
@@ -61,6 +64,11 @@ export interface GridProps<T> {
   gapY?: number;
   /** Fixed number of columns; default: as many as fit between the safe-area insets. */
   columns?: number;
+  /**
+   * Left edge of the first column in px (e.g. `safeArea.x`, to line up with
+   * rails). Default: the columns are centred in the viewport.
+   */
+  inset?: number;
   /** Visible size of the grid (default the stage, 1920×1080). */
   viewportWidth?: number;
   viewportHeight?: number;
@@ -74,6 +82,17 @@ export interface GridProps<T> {
   onEndReached?: () => void;
   /** Rows before the loaded end that trigger `onEndReached` (default 3). */
   endThreshold?: number;
+  /**
+   * The rendered index window (whole rows incl. the buffer) changed – for
+   * paging by position (sparse loading) instead of `onEndReached`.
+   */
+  onWindowChange?: (window: IndexWindow) => void;
+  /** Image URL of an item, for preloading the rows ahead in the direction of travel. */
+  imageUrl?: (item: T, index: number) => string | null | undefined;
+  /** Rows beyond the rendered window that are preloaded (default 1). */
+  preloadRows?: number;
+  /** Receives the imperative API once. */
+  apiRef?: (api: GridApi) => void;
   initialIndex?: number;
   /** The grid is scrolled to the very top (e.g. show the top bar) – called on change. */
   onAtTopChange?: (atTop: boolean) => void;
@@ -83,6 +102,17 @@ export interface GridProps<T> {
   onLongSelect?: (item: T, index: number, element: HTMLElement | undefined) => void;
   class?: string;
   style?: JSX.CSSProperties;
+}
+
+/** Imperative helpers of a {@link Grid}. */
+export interface GridApi {
+  /**
+   * Focuses `index` (default: the focused column in the first row) and
+   * scrolls back to the top. `false` if the grid is empty or already at the top.
+   */
+  scrollToTop(index?: number): boolean;
+  /** The focused (or remembered) index. */
+  focusedIndex(): number;
 }
 
 const WHEEL_THROTTLE_MS = 160;
@@ -106,9 +136,9 @@ export function Grid<T>(props: GridProps<T>): JSX.Element {
     props.columns ?? gridColumns(viewportWidth() - 2 * safeArea.x, itemWidth(), gapX());
   const count = (): number => Math.max(props.count ?? 0, props.items.length);
   const buffer = (): number => props.buffer ?? 2;
-  /** Left edge of column 0: the grid is centred on the stage. */
+  /** Left edge of column 0: `inset`, else the grid is centred on the stage. */
   const leadingX = (): number =>
-    Math.round((viewportWidth() - (columns() * pitchX() - gapX())) / 2);
+    props.inset ?? Math.round((viewportWidth() - (columns() * pitchX() - gapX())) / 2);
 
   const rowMetrics = createMemo<AxisMetrics>(() => ({
     count: gridRows(count(), columns()),
@@ -160,9 +190,43 @@ export function Grid<T>(props: GridProps<T>): JSX.Element {
   );
 
   const rowWindow = createMemo(() => renderWindow(rowMetrics(), target(), buffer(), lag()));
-  const indexWindow = createMemo(() => gridIndexWindow(rowWindow(), columns(), count()));
+  const indexWindow = createMemo(
+    () => gridIndexWindow(rowWindow(), columns(), count()),
+    { first: 0, last: -1 },
+    { equals: (a, b) => a.first === b.first && a.last === b.last },
+  );
   const pool = createMemo(() => Math.min(count(), poolSize(rowMetrics(), buffer()) * columns()));
   const slots = createMemo(() => Array.from({ length: pool() }, (_, i) => i));
+
+  createEffect(
+    on(indexWindow, (w) => {
+      props.onWindowChange?.(w);
+    }),
+  );
+
+  // Speculative preloads of the rows ahead, one batch at a time: a new step
+  // aborts the previous batch, so stale low-priority loads never hold the
+  // loader's slots.
+  let preloads: AbortController | undefined;
+  onCleanup(() => {
+    preloads?.abort();
+  });
+  const preload = (dir: number): void => {
+    const url = props.imageUrl;
+    if (!url || dir === 0) return;
+    preloads?.abort();
+    const controller = new AbortController();
+    preloads = controller;
+    const w = indexWindow();
+    const ahead = (props.preloadRows ?? 1) * columns();
+    for (let k = 1; k <= ahead; k++) {
+      const i = dir > 0 ? w.last + k : w.first - k;
+      const item = props.items[i];
+      if (item === undefined) continue;
+      const src = url(item, i);
+      if (src) imagePreloader.preload(src, { signal: controller.signal });
+    }
+  };
 
   // Paging: once per loaded length.
   let endFiredAt = -1;
@@ -210,12 +274,15 @@ export function Grid<T>(props: GridProps<T>): JSX.Element {
     disabled: () => count() === 0,
     preferredChild: focusedIndex,
     onChildFocus: (index, _child, reason) => {
+      const previousRow = Math.floor(focusedIndex / columns());
       focusedIndex = index;
       props.onItemFocus?.(props.items[index], index, reason);
       const row = Math.floor(index / columns());
       const m = rowMetrics();
-      if (reason === 'navigation') scrollTo(rowOffset(row), true);
-      else if (reason === 'restore') {
+      if (reason === 'navigation') {
+        scrollTo(rowOffset(row), true);
+        preload(Math.sign(row - previousRow));
+      } else if (reason === 'restore') {
         if (inputMode() !== 'pointer' && !isFullyVisible(m, row, target())) {
           scrollTo(rowOffset(row), false);
         }
@@ -261,6 +328,20 @@ export function Grid<T>(props: GridProps<T>): JSX.Element {
           }
         : undefined;
     },
+  });
+
+  // eslint-disable-next-line solid/reactivity -- handed out once, like a ref
+  props.apiRef?.({
+    scrollToTop: (index) => {
+      if (count() === 0) return false;
+      const target = clamp(index ?? focusedIndex % columns(), 0, count() - 1);
+      if (untrack(atTop) && focusedIndex === target) return false;
+      if (!group.focusIndex(target)) return false;
+      // Row 0 may already be visible below the anchor: scroll all the way up.
+      scrollTo(0, true);
+      return true;
+    },
+    focusedIndex: () => focusedIndex,
   });
 
   return (

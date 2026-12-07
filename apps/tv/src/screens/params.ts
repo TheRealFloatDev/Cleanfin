@@ -48,8 +48,11 @@ export interface ScreenParams {
     readonly startFromBeginning?: boolean;
     readonly mediaSourceId?: string;
   };
-  /** Movies / TV shows grid (placeholder). */
-  library: { readonly kind: 'movies' | 'shows' };
+  /**
+   * Movies / TV shows grid (all libraries of that kind combined). `focusNav`:
+   * opened from the top bar – keep focus there instead of the grid.
+   */
+  library: { readonly kind: 'movies' | 'shows'; readonly focusNav?: boolean };
   search: undefined;
   settings: undefined;
 }

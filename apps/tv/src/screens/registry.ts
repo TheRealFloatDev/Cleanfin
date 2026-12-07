@@ -5,7 +5,7 @@ import { LoginPasswordScreen } from './onboarding/LoginPasswordScreen';
 import { LoginScreen } from './onboarding/LoginScreen';
 import { ServerScreen } from './onboarding/ServerScreen';
 import type { ScreenParams } from './params';
-import { LibraryScreen } from './placeholders/Placeholders';
+import { LibraryScreen } from './library/LibraryScreen';
 import { PlayerScreen } from './player/PlayerScreen';
 import { ProfilesScreen } from './profiles/ProfilesScreen';
 import { SearchScreen } from './search/SearchScreen';
