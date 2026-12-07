@@ -16,8 +16,8 @@ Fernseher geprüft werden kann, steht in [docs/geraetetest-a1.md](docs/geraetete
 
 ## Funktionen
 
-- **Anmeldung:** Serveradresse mit eigener Bildschirmtastatur, Quick Connect oder
-  Passwort, mehrere Profile („Wer schaut?“), abgelaufene Sitzungen neu anmelden.
+- **Anmeldung:** Serveradresse mit eigener Bildschirmtastatur, Quick Connect (Code
+  oder QR-Code fürs Handy) oder Passwort, mehrere Profile („Wer schaut?“), abgelaufene Sitzungen neu anmelden.
 - **Startseite:** Hero, „Weiterschauen“, „Als Nächstes“, neue Filme/Serien,
   Kontextmenü (lange OK-Taste), Magic-Remote-Zeiger.
 - **Detailseite:** Filme, Serien mit Staffeln und Folgen, Besetzung, Dateiinfo,

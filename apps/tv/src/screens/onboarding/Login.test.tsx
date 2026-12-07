@@ -198,6 +198,75 @@ describe('Quick Connect', () => {
     expect(byTestId(host, 'screen-login')?.getAttribute('data-phase')).toBe('password');
     expect(byTestId(host, 'login-users')).not.toBeNull();
     expect(startQuickConnect).not.toHaveBeenCalled();
+    expect(byTestId(host, 'quick-connect-scan')).toBeNull();
+    expect(byTestId(host, 'quick-connect-qr')).toBeNull();
+  });
+});
+
+describe('Quick Connect QR code', () => {
+  const qrValue = (host: HTMLElement): string | null =>
+    byTestId(host, 'quick-connect-qr')?.getAttribute('data-value') ?? null;
+
+  it('links the server’s Quick Connect page with the code filled in', async () => {
+    vi.mocked(startQuickConnect).mockResolvedValue(fakeSession('418302'));
+    const { host } = await openLogin();
+    expect(qrValue(host)).toBe('https://jf.example.com/web/#/quickconnect?code=418302');
+    expect(byTestId(host, 'quick-connect-qr')?.querySelector('svg path')).not.toBeNull();
+    expect(byTestId(host, 'quick-connect-scan')?.textContent).toContain(
+      'Scan with your phone and approve',
+    );
+    // A public address: no same-network hint.
+    expect(byTestId(host, 'quick-connect-scan-local')).toBeNull();
+    // Focus and the password path are unchanged.
+    expect(focusedText(host)).toBe('Sign In with Password');
+  });
+
+  it('follows a replaced code', async () => {
+    const first = fakeSession('418302');
+    vi.mocked(startQuickConnect)
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(fakeSession('905117'));
+    const { host } = await openLogin();
+    expect(qrValue(host)).toContain('code=418302');
+
+    first.poll.reject(new QuickConnectExpiredError());
+    await settle();
+    expect(qrValue(host)).toBe('https://jf.example.com/web/#/quickconnect?code=905117');
+  });
+
+  it('keeps a sub-path and names the network for a LAN address', async () => {
+    vi.mocked(connectToServer).mockResolvedValue({
+      ...SERVER,
+      address: 'http://192.168.1.10:8096/jellyfin',
+    });
+    vi.mocked(startQuickConnect).mockResolvedValue(fakeSession('123456'));
+    const { host } = await openLogin();
+    expect(qrValue(host)).toBe('http://192.168.1.10:8096/jellyfin/web/#/quickconnect?code=123456');
+    expect(byTestId(host, 'quick-connect-scan-local')?.textContent).toContain('same network');
+  });
+
+  it('shows an empty tile until a code is there', async () => {
+    const pending = deferred<QuickConnectSession>();
+    vi.mocked(startQuickConnect).mockReturnValue(pending.promise);
+    const { host } = await openLogin();
+    expect(byTestId(host, 'quick-connect-qr')).toBeNull();
+    const empty = byTestId(host, 'quick-connect-qr-empty');
+    expect(empty).not.toBeNull();
+
+    pending.resolve(fakeSession('418302'));
+    await settle();
+    expect(byTestId(host, 'quick-connect-qr-empty')).toBeNull();
+    const tile = byTestId(host, 'quick-connect-qr');
+    // The placeholder had exactly the tile's size: nothing moves.
+    expect(tile?.style.width).toBe(empty?.style.width);
+  });
+
+  it('is left out for a loopback address a phone cannot open', async () => {
+    vi.mocked(connectToServer).mockResolvedValue({ ...SERVER, address: 'http://localhost:8096' });
+    vi.mocked(startQuickConnect).mockResolvedValue(fakeSession('418302'));
+    const { host } = await openLogin();
+    expect(code(host)).toBe('418302');
+    expect(byTestId(host, 'quick-connect-scan')).toBeNull();
   });
 });
 

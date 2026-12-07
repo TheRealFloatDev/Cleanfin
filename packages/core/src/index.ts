@@ -93,6 +93,7 @@ export {
   type QuickConnectSession,
   type QuickConnectPollOptions,
 } from './auth/quick-connect';
+export { quickConnectApprovalUrl, QUICK_CONNECT_CODE_PARAM_SINCE } from './auth/quick-connect-link';
 export { checkAccessToken, type AccessCheck, type AccessCheckOptions } from './auth/session-check';
 
 // Profiles

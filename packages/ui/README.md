@@ -306,6 +306,13 @@ arrows, Enter and Escape still navigate.
 <OnScreenKeyboard value={query()} onInput={setQuery} onDone={search} />
 ```
 
+#### QR code
+
+| Export                                                            | Props / notes                                                                                                                                                                                                                                               |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<QrCode>`                                                        | `value`, `size?` (300, largest edge in px), `label?`, `class?`, `testId?`. Black modules on a white rounded tile, 4-module quiet zone inside the tile, one SVG path; the edge snaps down to whole pixels per module.                                        |
+| `encodeQr(text, { mask? })`, `qrPath`, `qrTileSize(value, size?)` | Self-contained encoder (ISO/IEC 18004): UTF-8 byte mode, error correction M, versions 1–40, mask chosen by the standard penalty rules; throws `QrCapacityError` beyond 2331 bytes. Matrices are checked against node-qrcode reference vectors in the tests. |
+
 ### Performance notes
 
 Measured in headless Chromium (software compositing) on the App demo while

@@ -542,6 +542,10 @@ describe('expired sign-in (401)', () => {
     expect(byTestId(host, 'login-problem')?.textContent).toContain('approved by Ben, not Anna');
     // A fresh code for another try; password sign-in stays offered.
     expect(byTestId(host, 'quick-connect-code')?.getAttribute('data-code')).toBe('222222');
+    // The QR code on the re-sign-in screen follows the fresh code.
+    expect(byTestId(host, 'quick-connect-qr')?.getAttribute('data-value')).toMatch(
+      /\/web\/#\/quickconnect\?code=222222$/,
+    );
     expect(focusedText(host)).toBe('Sign In with Password');
   });
 });

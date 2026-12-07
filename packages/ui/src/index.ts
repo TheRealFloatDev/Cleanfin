@@ -207,3 +207,9 @@ export type {
 export { decodeWav, encodeWav, renderTestTone, renderUiSound } from './sound/synth';
 export { createUiSoundController } from './sound/controller';
 export type { UiSoundController, UiSoundControllerOptions } from './sound/controller';
+
+// QR code (self-contained encoder, SVG view)
+export { encodeQr, qrPath, QrCapacityError, QR_QUIET_ZONE } from './qr/encode';
+export type { QrEncodeOptions, QrMatrix } from './qr/encode';
+export { QrCode, qrTileSize } from './qr/QrCode';
+export type { QrCodeProps } from './qr/QrCode';

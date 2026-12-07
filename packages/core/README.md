@@ -118,6 +118,9 @@ qc.waitForAuthorization({ signal?, initialIntervalMs? = 2000, maxIntervalMs? = 8
                           backoffFactor? = 1.25, timeoutMs? = 600000 }): Promise<AuthResult>
 // low level: checkQuickConnect(api, secret), authenticateWithQuickConnect(api, secret),
 //            waitForQuickConnect(api, secret, opts)
+quickConnectApprovalUrl(server, code): string | null
+// → `{address}/web/#/quickconnect?code=123456` (jellyfin-web ≥ 10.9 pre-fills the
+//   code; older: without `?code`); null for loopback addresses a phone cannot open
 ```
 
 Quick Connect polling treats network errors, timeouts, 5xx and 429 as

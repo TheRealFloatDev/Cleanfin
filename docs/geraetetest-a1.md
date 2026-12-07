@@ -88,7 +88,8 @@ den Paket-READMEs als „nur am Fernseher prüfbar“ markiert ist. Jeder Punkt:
 - [ ] **Server per HTTP-IP.** _Erwartet:_ Hinweis zu unverschlüsselter Verbindung,
       danach Verbindung. _Notieren:_ Fehlermeldungen.
 - [ ] **Quick Connect und Passwort.** _Erwartet:_ beide Wege funktionieren; der Code
-      erneuert sich.
+      erneuert sich. Der QR-Code lässt sich vom Sofa aus mit dem Handy scannen, öffnet die
+      Quick-Connect-Seite des Servers mit eingetragenem Code und folgt einem neuen Code.
 - [ ] **Abgelaufenes Token (401 ohne CORS).** _Tun:_ im Jellyfin-Dashboard das Gerät
       abmelden/Token löschen, App neu starten. _Erwartet:_ Cleanfin erkennt die
       abgelaufene Sitzung (Profil „neu anmelden“) statt „Server nicht erreichbar“. Die
