@@ -9,10 +9,13 @@ function tFor(locale: 'en' | 'de') {
   return translator.t.bind(translator);
 }
 
+/** auto on a TV: the element pool loaded, the keep-alive running. */
 const base: UiSoundDiagnostics = {
   choice: 'auto',
   active: 'element',
   fallback: false,
+  silence: null,
+  webaudioToneWithElement: null,
   webaudio: {
     created: false,
     broken: false,
@@ -25,29 +28,77 @@ const base: UiSoundDiagnostics = {
     created: true,
     broken: false,
     loaded: 4,
-    attached: 5,
     total: 4,
+    attached: 11,
     urlKind: 'blob',
     lastError: null,
     keepAlive: true,
+    keepAliveAdvancing: true,
+    clips: [
+      { name: 'move', readyStates: [4, 4, 4, 4], plays: 7, playing: 7, ended: 6 },
+      { name: 'keepAlive', readyStates: [4], plays: 1, playing: 1, ended: 0 },
+    ],
   },
 };
 
 describe('sound output row', () => {
-  it('says which path is active and how both paths are doing (German)', () => {
+  it('auto on a TV: the audio element with every element, count and the keep-alive (German)', () => {
     const t = tFor('de');
     expect(soundOutputSummary(t, base)).toBe('Audio-Element · bereit');
-    expect(soundOutputDetails(t, base)).toBe(
-      'Aktiv: Audio-Element (automatisch gewählt). WebAudio: nicht gestartet. ' +
-        'Audio-Element: Quellen belegt: 5, 4 von 4 Tönen geladen (Blob-URL). Wachhalte-Signal spielt.',
+    expect(soundOutputDetails(t, base, { visibility: 'visible', documentState: 'visible' })).toBe(
+      'Aktiv: Audio-Element (automatisch gewählt). App: im Vordergrund (visibilityState visible). ' +
+        'WebAudio: nicht gestartet. ' +
+        'Audio-Element: Quellen belegt: 11, 4 von 4 Tönen bereit (Blob-URL). ' +
+        'Bewegen: readyState 4/4/4/4, play() 7, playing 7, ended 6. ' +
+        'Wachhalten: readyState 4, play() 1, playing 1, ended 0. ' +
+        'Wachhalte-Signal spielt, Zeit läuft.',
     );
   });
 
-  it('reports a stalled WebAudio clock, the fallback and the last play() error (English)', () => {
+  it('says why it is silent, a stuck keep-alive, loading elements and the WebAudio test tone', () => {
+    const t = tFor('de');
+    const player: UiSoundDiagnostics = {
+      ...base,
+      silence: 'player',
+      element: { ...base.element, attached: 0, loaded: 0, keepAlive: false, clips: [] },
+    };
+    expect(soundOutputSummary(t, player)).toBe('Audio-Element · stumm');
+    expect(soundOutputDetails(t, player)).toContain('Stumm: Player ist offen.');
+    expect(soundOutputDetails(t, { ...player, silence: 'hidden' })).toContain(
+      'Stumm: App im Hintergrund.',
+    );
+    expect(soundOutputDetails(t, { ...player, silence: 'disabled' })).toContain(
+      'Navigationstöne sind aus.',
+    );
+    const loading: UiSoundDiagnostics = {
+      ...base,
+      element: {
+        ...base.element,
+        loaded: 2,
+        keepAliveAdvancing: false,
+        clips: [{ name: 'move', readyStates: [4, 1, -1, 0], plays: 0, playing: 0, ended: 0 }],
+      },
+      webaudioToneWithElement: true,
+    };
+    expect(soundOutputSummary(t, loading)).toBe('Audio-Element · lädt (2/4)');
+    const details = soundOutputDetails(t, loading);
+    expect(details).toContain('Bewegen: readyState 4/1/–/0, play() 0, playing 0, ended 0.');
+    expect(details).toContain('Wachhalte-Signal nicht pausiert, aber seine Zeit steht.');
+    expect(details).toContain('Letzter WebAudio-Testton: ein Audio-Element spielte dabei.');
+    const released: UiSoundDiagnostics = {
+      ...base,
+      element: { ...base.element, attached: 0, keepAlive: false },
+    };
+    expect(soundOutputSummary(t, released)).toBe('Audio-Element · freigegeben');
+    expect(soundOutputDetails(t, released)).toContain('Wachhalte-Signal aus.');
+  });
+
+  it('reports a stalled WebAudio clock, the fallback and the last error (English)', () => {
     const t = tFor('en');
     const d: UiSoundDiagnostics = {
       ...base,
       fallback: true,
+      webaudioToneWithElement: false,
       webaudio: {
         ...base.webaudio,
         created: true,
@@ -55,71 +106,25 @@ describe('sound output row', () => {
         sampleRate: 48000,
         advancing: false,
       },
-      element: { ...base.element, loaded: 2, urlKind: 'data', lastError: 'NotAllowedError' },
+      element: {
+        ...base.element,
+        urlKind: 'data',
+        lastError: 'MediaError 4 (SRC_NOT_SUPPORTED)',
+        keepAliveAdvancing: null,
+        clips: [],
+      },
     };
     expect(soundOutputSummary(t, d)).toBe('Audio Element · error');
     expect(soundOutputDetails(t, d)).toBe(
       'Active: Audio Element (chosen automatically). WebAudio did not run here. ' +
         'WebAudio: running, 48000 Hz, clock stopped. ' +
-        'Audio element: sources held: 5, 2 of 4 sounds loaded (data URI). ' +
-        'Last error: NotAllowedError. Keep-alive signal playing.',
+        'Last WebAudio test tone: no audio element was playing. ' +
+        'Audio element: sources held: 11, 4 of 4 sounds ready (data URI). ' +
+        'Last error: MediaError 4 (SRC_NOT_SUPPORTED). Keep-alive signal playing.',
     );
     const webaudio: UiSoundDiagnostics = { ...d, choice: 'webaudio', active: 'webaudio' };
     expect(soundOutputSummary(t, webaudio)).toBe('WebAudio · clock stopped');
     expect(soundOutputDetails(t, webaudio).startsWith('Active: WebAudio.')).toBe(true);
-    const lazy: UiSoundDiagnostics = { ...d, element: { ...d.element, lastError: null } };
-    expect(soundOutputSummary(t, lazy)).toBe('Audio Element · ready');
-  });
-
-  it('shows elements released while muted, so video gets every media pipeline', () => {
-    const t = tFor('de');
-    const muted: UiSoundDiagnostics = {
-      ...base,
-      element: { ...base.element, loaded: 0, attached: 0, keepAlive: false },
-    };
-    expect(soundOutputSummary(t, muted)).toBe('Audio-Element · freigegeben');
-    expect(soundOutputDetails(t, muted)).toBe(
-      'Aktiv: Audio-Element (automatisch gewählt). WebAudio: nicht gestartet. ' +
-        'Audio-Element: Quellen belegt: 0, 0 von 4 Tönen geladen (Blob-URL). Wachhalte-Signal aus.',
-    );
-    const failed: UiSoundDiagnostics = {
-      ...muted,
-      element: { ...muted.element, lastError: 'MediaError 3 (DECODE)' },
-    };
-    expect(soundOutputSummary(t, failed)).toBe('Audio-Element · Fehler');
-    expect(soundOutputDetails(t, failed)).toContain('Letzter Fehler: MediaError 3 (DECODE).');
-  });
-
-  it('auto on a TV: WebAudio runs, no audio element exists (German)', () => {
-    const t = tFor('de');
-    const d: UiSoundDiagnostics = {
-      choice: 'auto',
-      active: 'webaudio',
-      fallback: false,
-      webaudio: {
-        created: true,
-        broken: false,
-        state: 'running',
-        sampleRate: 48000,
-        advancing: true,
-        keepAlive: true,
-      },
-      element: {
-        created: false,
-        broken: false,
-        loaded: 0,
-        total: 4,
-        attached: 0,
-        urlKind: 'blob',
-        lastError: null,
-        keepAlive: false,
-      },
-    };
-    expect(soundOutputSummary(t, d)).toBe('WebAudio · läuft');
-    expect(soundOutputDetails(t, d)).toBe(
-      'Aktiv: WebAudio (automatisch gewählt). WebAudio: läuft, 48000 Hz, Uhr läuft. ' +
-        'Audio-Element: nicht gestartet. Wachhalte-Signal spielt.',
-    );
   });
 
   it('missing APIs read as not available', () => {
@@ -127,7 +132,7 @@ describe('sound output row', () => {
     const d: UiSoundDiagnostics = {
       ...base,
       webaudio: { ...base.webaudio, broken: true },
-      element: { ...base.element, created: false, broken: true, keepAlive: false },
+      element: { ...base.element, created: false, broken: true, keepAlive: false, clips: [] },
     };
     expect(soundOutputSummary(t, d)).toBe('Audio Element · error');
     expect(soundOutputDetails(t, d)).toBe(

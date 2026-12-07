@@ -4,7 +4,6 @@
  * store at once (persisted, applied live); there is no "Save".
  */
 import type { MediaCapabilities, Platform } from '@cleanfin/platform';
-import type { UiSoundDiagnostics } from '@cleanfin/ui';
 import type { JSX } from 'solid-js';
 import type { I18n } from '../../i18n';
 import {
@@ -25,7 +24,7 @@ import {
 import { playUiTestTone, previewUiSoundVolume } from '../../ui-sounds/ui-sounds';
 import { IconUnlocked } from '../onboarding/insecure';
 import { summarizeCapabilities } from './device-info';
-import { soundOutputDetails, soundOutputSummary } from './sound-info';
+import { soundOutputDetails, soundOutputSummary, type SoundOutputInfo } from './sound-info';
 import type { SettingsPage, SettingsRow } from './types';
 
 /** Languages offered for audio and subtitles (ISO 639-2, as Jellyfin labels streams). */
@@ -56,7 +55,7 @@ export interface PagesContext {
   readonly profile: () => ProfileInfo | undefined;
   readonly device: () => DeviceDetails;
   /** State of the navigation sounds' audio paths (refreshed while Advanced is open). */
-  readonly uiSound: () => UiSoundDiagnostics | undefined;
+  readonly uiSound: () => SoundOutputInfo | undefined;
   /** Left pane for profile rows and subtitle-style rows. */
   readonly profileAside: () => JSX.Element;
   readonly subtitleAside: () => JSX.Element;
@@ -646,7 +645,7 @@ function uiSoundRows(ctx: PagesContext): SettingsRow[] {
       },
       description: () => {
         const d = ctx.uiSound();
-        return d ? soundOutputDetails(t, d) : undefined;
+        return d ? soundOutputDetails(t, d, d.env) : undefined;
       },
     },
     {
