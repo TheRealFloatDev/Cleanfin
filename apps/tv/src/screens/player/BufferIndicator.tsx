@@ -2,10 +2,12 @@ import type { RebufferState } from '@cleanfin/core';
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from 'solid-js';
 import { useI18n } from '../../i18n';
 
-/** Ring geometry in the 48 × 48 viewBox (drawn at `RING_PX`). */
+/** Ring geometry in the 48 × 48 viewBox (drawn at 72 px). */
 const RING_RADIUS = 20;
 const RING_STROKE = 4.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+/** Soft dark outline under the bare spinner: 1.5 units wider on each side. */
+const HALO_STROKE = RING_STROKE + 3;
 /** Length of the spinning arc (indeterminate). */
 const SPIN_ARC = 34;
 /**
@@ -40,11 +42,16 @@ export function holdFraction(hold: Pick<RebufferState, 'targetSeconds' | 'aheadS
 }
 
 /**
- * The player's one busy indicator, centred over the video: a compact dark
- * backing (plain alpha, no blur) with a white ring. Loading, seeking and
- * reconnecting spin (with their text, if any); a buffer hold fills the ring
- * with its progress next to "Buffering" over "5 / 10 s". Within a hold the
- * progress never goes backwards (the buffer level may dip for a moment).
+ * The player's one busy indicator, centred over the video. Loading, seeking
+ * and quality switches show a bare white ring (a soft dark halo drawn under
+ * the stroke keeps it visible on white pictures); reconnecting and
+ * "adjusting" put their text with the ring on a compact dark pill (plain
+ * alpha, no blur). A buffer hold shows a determinate ring next to
+ * "Buffering" over "5 / 10 s" on the same pill. Within a hold the progress
+ * never goes backwards (the buffer level may dip for a moment).
+ *
+ * Spinner and hold pill are two stacked layers that cross-fade (opacity
+ * only), so switching between them neither flashes nor jumps.
  */
 export function BufferIndicator(props: BufferIndicatorProps): JSX.Element {
   const i18n = useI18n();
@@ -81,77 +88,88 @@ export function BufferIndicator(props: BufferIndicatorProps): JSX.Element {
     }),
   );
   const shown = (): HoldView | undefined => current() ?? lingering();
+  const holdActive = (): boolean => shown() !== undefined;
+  // What the hold layer draws: the last view stays while it fades out.
+  const drawn = createMemo<HoldView | undefined>((previous) => shown() ?? previous);
 
-  const seconds = (): { ahead: number; target: number } | undefined => {
-    const s = shown();
-    if (!s) return undefined;
-    const target = Math.round(s.target);
-    return { ahead: Math.min(Math.floor(s.ahead), target), target };
+  const seconds = (): { ahead: number; target: number } => {
+    const s = drawn();
+    const target = Math.round(s?.target ?? 0);
+    return { ahead: Math.min(Math.floor(s?.ahead ?? 0), target), target };
   };
+  const fraction = (): number => drawn()?.fraction ?? 0;
 
   return (
     <div
       class="player__busy"
       classList={{ 'is-visible': props.visible }}
       data-testid="player-busy"
-      data-mode={shown() ? 'progress' : 'spinner'}
+      data-mode={holdActive() ? 'progress' : 'spinner'}
     >
-      <Show
-        when={seconds()}
-        fallback={
-          <div
-            class="busy"
-            classList={{ 'has-text': props.text !== undefined }}
-            role="status"
-            aria-label={props.text ?? i18n.t('player.loading')}
-          >
-            <svg
-              class="busy__ring busy__ring--spin"
-              width="72"
-              height="72"
-              viewBox="0 0 48 48"
-              aria-hidden="true"
-            >
-              <circle
-                class="busy__track"
-                cx="24"
-                cy="24"
-                r={RING_RADIUS}
-                stroke-width={RING_STROKE}
-              />
-              <circle
-                class="busy__arc"
-                cx="24"
-                cy="24"
-                r={RING_RADIUS}
-                stroke-width={RING_STROKE}
-                stroke-dasharray={`${String(SPIN_ARC)} ${String(RING_CIRCUMFERENCE)}`}
-              />
-            </svg>
-            <Show when={props.text}>
-              {(text) => (
-                <div class="busy__text" data-testid="player-adjusting">
-                  {text()}
-                </div>
-              )}
-            </Show>
-          </div>
-        }
+      <div
+        class="busy-layer"
+        classList={{ 'is-active': !holdActive() }}
+        aria-hidden={holdActive() ? 'true' : undefined}
       >
-        {(value) => (
+        <div
+          class="busy"
+          classList={{ 'has-text': props.text !== undefined, 'is-bare': props.text === undefined }}
+          role={holdActive() ? undefined : 'status'}
+          aria-label={holdActive() ? undefined : (props.text ?? i18n.t('player.loading'))}
+          data-testid="player-spinner"
+        >
+          <svg
+            class="busy__ring busy__ring--spin"
+            width="72"
+            height="72"
+            viewBox="0 0 48 48"
+            aria-hidden="true"
+          >
+            <circle class="busy__halo" cx="24" cy="24" r={RING_RADIUS} stroke-width={HALO_STROKE} />
+            <circle
+              class="busy__track"
+              cx="24"
+              cy="24"
+              r={RING_RADIUS}
+              stroke-width={RING_STROKE}
+            />
+            <circle
+              class="busy__arc"
+              cx="24"
+              cy="24"
+              r={RING_RADIUS}
+              stroke-width={RING_STROKE}
+              stroke-dasharray={`${String(SPIN_ARC)} ${String(RING_CIRCUMFERENCE)}`}
+            />
+          </svg>
+          <Show when={props.text}>
+            {(text) => (
+              <div class="busy__text" data-testid="player-adjusting">
+                {text()}
+              </div>
+            )}
+          </Show>
+        </div>
+      </div>
+      <div
+        class="busy-layer"
+        classList={{ 'is-active': holdActive() }}
+        aria-hidden={holdActive() ? undefined : 'true'}
+      >
+        <Show when={drawn() !== undefined}>
           <div
             class="busy has-text"
-            role="progressbar"
+            role={holdActive() ? 'progressbar' : undefined}
             aria-label={i18n.t('player.buffering')}
             aria-valuemin={0}
-            aria-valuemax={value().target}
-            aria-valuenow={value().ahead}
+            aria-valuemax={seconds().target}
+            aria-valuenow={seconds().ahead}
             aria-valuetext={i18n.t('player.bufferingValueText', {
-              ahead: value().ahead,
-              target: value().target,
+              ahead: seconds().ahead,
+              target: seconds().target,
             })}
             data-testid="player-buffer-hold"
-            data-progress={(shown()?.fraction ?? 0).toFixed(3)}
+            data-progress={fraction().toFixed(3)}
           >
             <svg
               class="busy__ring busy__ring--progress"
@@ -169,27 +187,24 @@ export function BufferIndicator(props: BufferIndicatorProps): JSX.Element {
               />
               <circle
                 class="busy__arc busy__arc--progress"
-                classList={{ 'is-empty': (shown()?.fraction ?? 0) <= 0 }}
+                classList={{ 'is-empty': fraction() <= 0 }}
                 cx="24"
                 cy="24"
                 r={RING_RADIUS}
                 stroke-width={RING_STROKE}
                 stroke-dasharray={String(RING_CIRCUMFERENCE)}
-                stroke-dashoffset={String(RING_CIRCUMFERENCE * (1 - (shown()?.fraction ?? 0)))}
+                stroke-dashoffset={String(RING_CIRCUMFERENCE * (1 - fraction()))}
               />
             </svg>
             <div class="busy__text">
               <div class="busy__label">{i18n.t('player.buffering')}</div>
               <div class="busy__value" data-testid="player-buffer-value">
-                {i18n.t('player.bufferingValue', {
-                  ahead: value().ahead,
-                  target: value().target,
-                })}
+                {i18n.t('player.bufferingValue', seconds())}
               </div>
             </div>
           </div>
-        )}
-      </Show>
+        </Show>
+      </div>
     </div>
   );
 }

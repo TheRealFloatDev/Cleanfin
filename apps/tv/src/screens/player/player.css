@@ -88,9 +88,10 @@
 }
 
 /*
- * Busy indicator (loading, seeking, reconnecting, buffer hold): one compact
- * dark backing, readable on any picture (plain alpha: no blur over video),
- * white ring and text. Ring only: a 128 px disc; with text: a pill.
+ * Busy indicator. Loading / seeking: a bare white ring with a soft dark halo
+ * (no backing). Text (reconnecting, adjusting) and the buffer hold sit on a
+ * compact dark pill (plain alpha: no blur over video). Spinner and hold pill
+ * are stacked layers that cross-fade (opacity only).
  */
 .player__busy {
   position: absolute;
@@ -98,9 +99,6 @@
   left: 0;
   width: 100%;
   height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   pointer-events: none;
   opacity: 0;
   visibility: hidden;
@@ -124,6 +122,28 @@
   transform: none;
 }
 
+.busy-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--cf-duration-fade) var(--cf-easing-standard),
+    visibility 0s linear var(--cf-duration-fade);
+}
+
+.busy-layer.is-active {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity var(--cf-duration-fade) var(--cf-easing-standard);
+}
+
 .busy {
   display: flex;
   align-items: center;
@@ -133,6 +153,12 @@
   background: rgba(0, 0, 0, 0.66);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06);
   color: #fff;
+}
+
+/* Ring only: no backing; the halo under the stroke carries the contrast. */
+.busy.is-bare {
+  background: transparent;
+  box-shadow: none;
 }
 
 .busy__ring {
@@ -147,6 +173,11 @@
 /* The progress starts at 12 o'clock. */
 .busy__ring--progress {
   transform: rotate(-90deg);
+}
+
+.busy__halo {
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.45);
 }
 
 .busy__track {

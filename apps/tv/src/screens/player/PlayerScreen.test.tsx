@@ -606,8 +606,13 @@ describe('PlayerScreen', () => {
     expect(bar?.getAttribute('data-progress')).toBe('0.335');
     expect(t.q('player-buffer-value')?.textContent).toBe('6 / 20 s');
     expect(bar?.textContent).toBe('Buffering6 / 20 s');
-    // No spinning ring and no "…" next to the numbers.
-    expect(t.host.querySelector('.busy__ring--spin')).toBeNull();
+    // The spinner layer has faded out (and is hidden from assistive tech);
+    // no "…" next to the numbers.
+    const layers = t.host.querySelectorAll('.busy-layer');
+    expect(layers[0]?.classList.contains('is-active')).toBe(false);
+    expect(layers[0]?.getAttribute('aria-hidden')).toBe('true');
+    expect(layers[1]?.classList.contains('is-active')).toBe(true);
+    expect(t.host.querySelector('[role="status"]')).toBeNull();
     expect(bar?.textContent).not.toContain('…');
     // The arc covers the buffered fraction of the circumference.
     const arc = t.host.querySelector('.busy__arc--progress');
@@ -661,9 +666,16 @@ describe('PlayerScreen', () => {
     t.set({ rebuffer: undefined });
     await tick();
     expect(t.q('player-busy')?.getAttribute('data-mode')).toBe('progress');
+    expect(t.host.querySelector('[role="progressbar"]')).not.toBeNull();
     await tick(HOLD_LINGER_MS + 50);
     expect(t.q('player-busy')?.getAttribute('data-mode')).toBe('spinner');
     expect(t.host.querySelector('[role="progressbar"]')).toBeNull();
+    // Cross-fade, no jump: the pill keeps its last values while it fades out
+    // and the bare ring fades in on its own layer.
+    const layers = t.host.querySelectorAll('.busy-layer');
+    expect(layers[0]?.classList.contains('is-active')).toBe(true);
+    expect(layers[1]?.classList.contains('is-active')).toBe(false);
+    expect(t.q('player-buffer-value')?.textContent).toBe('9 / 10 s');
     // A new hold starts from its own progress.
     t.set({ rebuffer: { targetSeconds: 10, aheadSeconds: 1.2 } });
     await tick();
@@ -687,7 +699,10 @@ describe('PlayerScreen', () => {
     expect(busy?.getAttribute('data-mode')).toBe('spinner');
     const status = busy?.querySelector('[role="status"]');
     expect(status?.getAttribute('aria-label')).toBe('Loading…');
+    // Ring only: no dark backing, a halo under the stroke instead.
     expect(status?.classList.contains('has-text')).toBe(false);
+    expect(status?.classList.contains('is-bare')).toBe(true);
+    expect(status?.querySelector('.busy__halo')).not.toBeNull();
     expect(t.host.querySelector('.busy__ring--spin')).not.toBeNull();
     expect(t.host.querySelector('[role="progressbar"]')).toBeNull();
     expect(t.q('player-adjusting')).toBeNull();
@@ -707,6 +722,10 @@ describe('PlayerScreen', () => {
     expect(t.q('player-busy')?.classList.contains('is-visible')).toBe(true);
     expect(t.q('player-busy')?.getAttribute('data-mode')).toBe('spinner');
     expect(t.q('player-adjusting')?.textContent).toBe('Reconnecting… (2 of 3)');
+    // Text stays readable on any picture: it keeps the dark pill.
+    const spinner = t.q('player-spinner');
+    expect(spinner?.classList.contains('has-text')).toBe(true);
+    expect(spinner?.classList.contains('is-bare')).toBe(false);
     t.set({
       status: 'loading',
       recovery: undefined,
