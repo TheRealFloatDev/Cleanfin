@@ -1,8 +1,15 @@
-import type { ApiClient, AuthResult, QuickConnectPollOptions, ServerInfo } from '@cleanfin/core';
+import {
+  profileDisplayName,
+  type ApiClient,
+  type AuthResult,
+  type QuickConnectPollOptions,
+  type ServerInfo,
+} from '@cleanfin/core';
 import { FocusGroup } from '@cleanfin/focus';
 import { animate, Button, ButtonRow } from '@cleanfin/ui';
 import { createEffect, createMemo, For, on, onCleanup, Show, type JSX } from 'solid-js';
 import { useI18n } from '../../i18n';
+import type { LoginUserHint } from '../params';
 import { usePlatform } from '../../platform/context';
 import { onScreenActivate, onScreenDeactivate, useScreen } from '../../router';
 import { createQuickConnect } from './quick-connect';
@@ -14,6 +21,8 @@ export interface QuickConnectPanelProps {
   api: ApiClient;
   /** Optional note (re-login: "Your sign-in has expired"). */
   notice?: string;
+  /** Re-sign-in: the expired profile, named the way the profile shows it. */
+  user?: LoginUserHint;
   /** Optional problem shown more prominently (e.g. approved by another user). */
   problem?: string;
   onAuthorized: (auth: AuthResult) => void;
@@ -112,7 +121,11 @@ export function QuickConnectPanel(props: QuickConnectPanelProps): JSX.Element {
   return (
     <FocusGroup orientation="vertical" class="ob-qc" data-testid="quick-connect">
       <header class="ob-header">
-        <p class="ob-eyebrow">{props.server.name}</p>
+        <p class="ob-eyebrow" data-testid="quick-connect-eyebrow">
+          {props.user
+            ? `${profileDisplayName({ user: props.user, appearance: props.user.appearance })} · ${props.server.name}`
+            : props.server.name}
+        </p>
         <h1 class="ob-title">{t('auth.quickConnectTitle')}</h1>
         <p class="ob-lead">{t('auth.quickConnectInstructions')}</p>
         <Show when={props.problem}>

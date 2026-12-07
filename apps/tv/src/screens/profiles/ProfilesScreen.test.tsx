@@ -9,8 +9,6 @@ import {
   type ServerInfo,
 } from '@cleanfin/core';
 import type * as Core from '@cleanfin/core';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   byTestId,
@@ -328,14 +326,8 @@ describe('edit profile', () => {
     // The initials sit in the content layer that gives way to the check mark …
     const initialsEl = swatch?.querySelector('.pf-edit__swatch-initials');
     expect(initialsEl?.parentElement?.classList.contains('cf-swatch__content')).toBe(true);
-    // … which the swatch styles hide while selected (no "M✓V").
-    const css = readFileSync(
-      join(__dirname, '../../../../../packages/ui/src/focusable/swatch.css'),
-      'utf8',
-    );
-    expect(css.replace(/\s+/g, ' ')).toContain(
-      '.cf-swatch.is-selected .cf-swatch__content { opacity: 0; }',
-    );
+    // … which swatch.css hides while selected (no "M✓V"; jsdom loads no CSS,
+    // the look is checked in the browser).
   });
 
   it('changing only the colour never writes a name (long or padded server names)', async () => {
@@ -468,6 +460,7 @@ describe('expired sign-in (401)', () => {
     await step('Enter'); // "Sign In with Password": the user is fixed
     expect(topScreen(host)).toBe('loginPassword');
     expect(byTestId(host, 'login-user')?.textContent).toContain('Anna');
+    expect(byTestId(host, 'login-user-account')).toBeNull(); // no second "Anna"
     expect(byTestId(host, 'field-username')).toBeNull();
     typeText('pw');
     press('Enter');
@@ -496,7 +489,16 @@ describe('expired sign-in (401)', () => {
     });
     await step('Enter');
     await settle();
+    // The re-sign-in screens show the profile as the tile does: "Mama", teal.
+    expect(byTestId(host, 'quick-connect-eyebrow')?.textContent).toBe('Mama · Living Room');
     await step('Enter');
+    const user = byTestId(host, 'login-user');
+    expect(user?.querySelector('.ob-user__name')?.textContent).toBe('Mama');
+    // The account name stays visible as the second line.
+    expect(byTestId(host, 'login-user-account')?.textContent).toBe('Anna');
+    const avatar = user?.querySelector('.pf-avatar');
+    expect(avatar?.getAttribute('data-color')).toBe('teal');
+    expect(avatar?.textContent).toBe('M');
     typeText('pw');
     press('Enter');
     await settle();

@@ -120,6 +120,7 @@ export function LoginScreen(props: ScreenProps<ScreenParams['login']>): JSX.Elem
               <QuickConnectPanel
                 server={server}
                 api={api}
+                user={reauth}
                 // After a mismatch the problem replaces the "expired" note.
                 notice={n === 1 ? notice() : undefined}
                 problem={problem()}

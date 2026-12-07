@@ -293,11 +293,23 @@
   height: 127px; /* same height as a labelled text field */
 }
 
-.ob-user__name {
+.ob-user__text {
   margin-left: 28px;
+  min-width: 0;
+}
+
+.ob-user__name {
   font-size: var(--cf-type-title3-size);
   line-height: var(--cf-type-title3-line);
   font-weight: var(--cf-type-title3-weight);
+}
+
+/* The server's user name when the profile shows a custom one. */
+.ob-user__account {
+  margin-top: 4px;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  color: var(--cf-color-text-secondary);
 }
 
 .ob-password__form .ob-field + .ob-field,

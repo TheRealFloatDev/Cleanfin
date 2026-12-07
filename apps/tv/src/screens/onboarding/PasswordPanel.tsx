@@ -1,5 +1,6 @@
 import {
   authenticateByName,
+  profileDisplayName,
   TimeoutError,
   type ApiClient,
   type AuthResult,
@@ -318,12 +319,7 @@ export function PasswordPanel(props: PasswordPanelProps): JSX.Element {
                     />
                   }
                 >
-                  {(u) => (
-                    <div class="ob-user" data-testid="login-user">
-                      <Avatar address={props.server.address} user={u()} size={88} />
-                      <div class="ob-user__name">{u().name}</div>
-                    </div>
-                  )}
+                  {(u) => <LoginUser address={props.server.address} user={u()} />}
                 </Show>
                 <FormField
                   testId="field-password"
@@ -404,6 +400,30 @@ function FormField(props: {
         width={720}
       />
       <div class="ob-field__ring" aria-hidden="true" />
+    </div>
+  );
+}
+
+/** Re-login: the profile's look (custom name and avatar), the server's user name below if different. */
+export function LoginUser(props: { address: string; user: LoginUserHint }): JSX.Element {
+  const shown = (): string =>
+    profileDisplayName({ user: props.user, appearance: props.user.appearance });
+  return (
+    <div class="ob-user" data-testid="login-user">
+      <Avatar
+        address={props.address}
+        user={props.user}
+        appearance={props.user.appearance}
+        size={88}
+      />
+      <div class="ob-user__text">
+        <div class="ob-user__name">{shown()}</div>
+        <Show when={shown() !== props.user.name}>
+          <div class="ob-user__account" data-testid="login-user-account">
+            {props.user.name}
+          </div>
+        </Show>
+      </div>
     </div>
   );
 }
