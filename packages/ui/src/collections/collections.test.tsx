@@ -10,8 +10,10 @@ import {
   tick,
   type Harness,
 } from '../test/focus-harness';
-import { Grid, type GridApi } from './Grid';
-import { imagePreloader } from '../image/preloader';
+import { Grid, FAST_SCROLL_SETTLE_MS, type GridApi } from './Grid';
+import { Artwork } from '../image/Artwork';
+import { ImagePreloader, imagePreloader, type LoadableImage } from '../image/preloader';
+import { deferred, flushPromises, type Deferred } from '../test-utils';
 import { Rail } from './Rail';
 import { RailList, railSectionHeight, type RailListApi, type RailListFocus } from './RailList';
 
@@ -176,6 +178,75 @@ describe('Rail resetKey', () => {
 });
 
 describe('Grid', () => {
+  it('lets images appear without their fade while a held key scrolls fast', async () => {
+    const decodes = new Map<string, Deferred<void>>();
+    const preloader = new ImagePreloader({
+      createImage: () => {
+        const img: LoadableImage = {
+          src: '',
+          onload: null,
+          onerror: null,
+          decode() {
+            const d = deferred();
+            decodes.set(this.src, d);
+            return d.promise;
+          },
+          removeAttribute() {
+            /* aborted */
+          },
+        };
+        return img;
+      },
+    });
+    const resolveAll = async (): Promise<string[]> => {
+      const keys = [...decodes.keys()];
+      for (const key of keys) decodes.get(key)?.resolve();
+      decodes.clear();
+      await flushPromises();
+      return keys;
+    };
+    const img = (src: string): HTMLImageElement | null =>
+      h?.host.querySelector<HTMLImageElement>(`img[src="${src}"]`) ?? null;
+    h = mountWithFocus(() => (
+      <Grid
+        id="grid"
+        items={items(600)}
+        columns={6}
+        renderItem={(item, index) => (
+          <>
+            <PosterCard index={index()} title={item()?.name ?? ''} />
+            <Artwork
+              src={item() ? `i${String(item()?.id)}.jpg` : null}
+              width={10}
+              height={15}
+              preloader={preloader}
+            />
+          </>
+        )}
+      />
+    ));
+    await tick();
+    // Settled grid: images fade in.
+    const first = await resolveAll();
+    expect(img(must(first[0], 'first image'))?.className).toContain('cf-artwork__img--fade');
+    // Rows in quick succession (key repeat): images that arrive now appear at once.
+    await pressN('ArrowDown', 4);
+    const during = await resolveAll();
+    expect(during.length).toBeGreaterThan(0);
+    for (const src of during) {
+      const el = img(src);
+      if (el) expect(el.className).not.toContain('--fade');
+    }
+    // Still again: a single step fades as before.
+    await new Promise((resolve) => setTimeout(resolve, FAST_SCROLL_SETTLE_MS + 50));
+    await pressN('ArrowDown', 1);
+    const after = await resolveAll();
+    expect(after.length).toBeGreaterThan(0);
+    const shown = after.map(img).filter((el): el is HTMLImageElement => el !== null);
+    expect(shown.length).toBeGreaterThan(0);
+    for (const el of shown) expect(el.className).toContain('cf-artwork__img--fade');
+  });
+
   it('loads more near the end and keeps focus on the same index', async () => {
     const [loaded, setLoaded] = createSignal<Item[]>(items(120));
     const onEndReached = vi.fn();

@@ -19,6 +19,7 @@ import {
   type Accessor,
   type JSX,
 } from 'solid-js';
+import { ArtworkFadeProvider } from '../image/Artwork';
 import { imagePreloader } from '../image/preloader';
 import { stage, safeArea, tile } from '../tokens/tokens';
 import { cx } from '../util/cx';
@@ -116,6 +117,13 @@ export interface GridApi {
 }
 
 const WHEEL_THROTTLE_MS = 160;
+/**
+ * Row changes closer together than this (a held key) count as fast scrolling:
+ * images then appear without their fade until the grid has been still for
+ * `FAST_SCROLL_SETTLE_MS`.
+ */
+export const FAST_SCROLL_GAP_MS = 250;
+export const FAST_SCROLL_SETTLE_MS = 300;
 
 /**
  * Row-virtualized grid for libraries with thousands of items: a fixed pool of
@@ -264,6 +272,22 @@ export function Grid<T>(props: GridProps<T>): JSX.Element {
   };
 
   let lastWheel = -Infinity;
+  const [fast, setFast] = createSignal(false);
+  const fadeAllowed = (): boolean => !fast();
+  let lastRowMove = -Infinity;
+  let fastTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => {
+    clearTimeout(fastTimer);
+  });
+  const noteRowMove = (): void => {
+    const now = performance.now();
+    if (now - lastRowMove < FAST_SCROLL_GAP_MS) setFast(true);
+    lastRowMove = now;
+    clearTimeout(fastTimer);
+    fastTimer = setTimeout(() => {
+      setFast(false);
+    }, FAST_SCROLL_SETTLE_MS);
+  };
   const group = createFocusGroup({
     get id() {
       return props.id;
@@ -280,6 +304,7 @@ export function Grid<T>(props: GridProps<T>): JSX.Element {
       const row = Math.floor(index / columns());
       const m = rowMetrics();
       if (reason === 'navigation') {
+        if (row !== previousRow) noteRowMove();
         scrollTo(rowOffset(row), true);
         preload(Math.sign(row - previousRow));
       } else if (reason === 'restore') {
@@ -360,27 +385,29 @@ export function Grid<T>(props: GridProps<T>): JSX.Element {
         class="cf-grid__track"
       >
         <CollectionItemContext.Provider value={{ rect }}>
-          <group.Provider>
-            <Index each={slots()}>
-              {(_, slot) => {
-                const index = createMemo(() => slotIndex(slot, indexWindow().first, pool()));
-                const item = (): T | undefined => props.items[index()];
-                const x = (): number => leadingX() + (index() % columns()) * pitchX();
-                const y = (): number =>
-                  rowMetrics().leading + Math.floor(index() / columns()) * pitchY();
-                return (
-                  <Show when={index() < count()}>
-                    <div
-                      class="cf-grid__cell"
-                      style={{ transform: `translate(${String(x())}px, ${String(y())}px)` }}
-                    >
-                      {props.renderItem(item, index)}
-                    </div>
-                  </Show>
-                );
-              }}
-            </Index>
-          </group.Provider>
+          <ArtworkFadeProvider value={fadeAllowed}>
+            <group.Provider>
+              <Index each={slots()}>
+                {(_, slot) => {
+                  const index = createMemo(() => slotIndex(slot, indexWindow().first, pool()));
+                  const item = (): T | undefined => props.items[index()];
+                  const x = (): number => leadingX() + (index() % columns()) * pitchX();
+                  const y = (): number =>
+                    rowMetrics().leading + Math.floor(index() / columns()) * pitchY();
+                  return (
+                    <Show when={index() < count()}>
+                      <div
+                        class="cf-grid__cell"
+                        style={{ transform: `translate(${String(x())}px, ${String(y())}px)` }}
+                      >
+                        {props.renderItem(item, index)}
+                      </div>
+                    </Show>
+                  );
+                }}
+              </Index>
+            </group.Provider>
+          </ArtworkFadeProvider>
         </CollectionItemContext.Provider>
       </div>
     </div>
