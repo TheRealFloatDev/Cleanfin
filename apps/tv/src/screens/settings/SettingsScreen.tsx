@@ -7,7 +7,13 @@ import {
 } from '@cleanfin/core';
 import { FocusGroup, useFocusManager } from '@cleanfin/focus';
 import type { WebosPlatform } from '@cleanfin/platform';
-import { animate, Dialog, IconInfo, type MotionKeyframe } from '@cleanfin/ui';
+import {
+  animate,
+  Dialog,
+  IconInfo,
+  type MotionKeyframe,
+  type UiSoundDiagnostics,
+} from '@cleanfin/ui';
 import { useQuery } from '@tanstack/solid-query';
 import {
   batch,
@@ -38,7 +44,6 @@ import { Avatar } from '../profiles/Avatar';
 import { ProfileEditSheet } from '../profiles/ProfileEditSheet';
 import { useToast } from '../../shell/layers';
 import { uiSounds } from '../../ui-sounds/ui-sounds';
-import type { SoundOutputInfo } from './sound-info';
 import type { ScreenParams } from '../params';
 import {
   advancedPage,
@@ -166,7 +171,7 @@ export function SettingsScreen(props: ScreenProps<ScreenParams['settings']>): JS
 
   // The navigation sounds' diagnostics: refreshed twice a second while the
   // Advanced page is open (the WebAudio clock check compares two readings).
-  const [uiSound, setUiSound] = createSignal<SoundOutputInfo | undefined>(undefined, {
+  const [uiSound, setUiSound] = createSignal<UiSoundDiagnostics | undefined>(undefined, {
     equals: false,
   });
   const advancedOpen = createMemo(() => stack().some((entry) => entry.page.key === 'advanced'));
@@ -174,13 +179,7 @@ export function SettingsScreen(props: ScreenProps<ScreenParams['settings']>): JS
     if (!advancedOpen()) return;
     const read = (): void => {
       try {
-        setUiSound({
-          ...uiSounds().diagnostics(),
-          env: {
-            visibility: services.platform.visibility.get(),
-            documentState: typeof document === 'undefined' ? '?' : document.visibilityState,
-          },
-        });
+        setUiSound(uiSounds().diagnostics());
       } catch {
         setUiSound(undefined);
       }

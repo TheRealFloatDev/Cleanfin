@@ -196,17 +196,13 @@ export {
 export type {
   AudioContextLike,
   AudioElementLike,
-  ElementClipStatus,
-  ElementStatus,
   UiSound,
   UiSoundBackendChoice,
   UiSoundBackendId,
   UiSoundDiagnostics,
   UiSoundEngine,
   UiSoundEngineOptions,
-  UiSoundSilence,
   UiSoundVolume,
-  WebAudioStatus,
 } from './sound/engine';
 export { decodeWav, encodeWav, renderTestTone, renderUiSound } from './sound/synth';
 export { createUiSoundController } from './sound/controller';

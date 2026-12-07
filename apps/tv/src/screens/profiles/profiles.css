@@ -150,7 +150,11 @@
   font-weight: var(--cf-type-headline-weight);
 }
 
+/* Centred row: the lock (if any) sits directly before the server name. */
 .pf-tile__detail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin-top: 2px;
   font-size: var(--cf-type-caption-size);
   line-height: var(--cf-type-caption-line);
@@ -159,9 +163,14 @@
 
 /* Open lock before the server name: plain-http server (subtle, same tone as the text). */
 .pf-tile__insecure {
+  flex: none;
   margin-right: 6px;
-  vertical-align: -3px;
   color: var(--cf-color-text-tertiary);
+}
+
+/* May shrink so a long server name ellipsizes and the lock stays visible. */
+.pf-tile__detail-text {
+  min-width: 0;
 }
 
 .pf-tile__detail.is-note {

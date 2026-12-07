@@ -81,11 +81,11 @@ export function ProfileTile(props: ProfileTileProps): JSX.Element {
         <div class="pf-tile__name cf-clamp-2">{props.name}</div>
         <Show when={props.note ?? props.detail}>
           {(line) => (
-            <div class="pf-tile__detail cf-truncate" classList={{ 'is-note': !!props.note }}>
+            <div class="pf-tile__detail" classList={{ 'is-note': !!props.note }}>
               <Show when={!props.note && props.insecureLabel}>
                 <IconUnlocked size={22} class="pf-tile__insecure" title={props.insecureLabel} />
               </Show>
-              {line()}
+              <span class="pf-tile__detail-text cf-truncate">{line()}</span>
             </div>
           )}
         </Show>

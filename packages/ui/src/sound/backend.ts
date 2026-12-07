@@ -24,51 +24,17 @@ export interface WebAudioStatus {
   readonly keepAlive: boolean;
 }
 
-/** One sound's elements (or the keep-alive's, the test tone's). */
-export interface ElementClipStatus {
-  readonly name: 'move' | 'select' | 'back' | 'blocked' | 'keepAlive' | 'testTone';
-  /** `readyState` per element (4 = can play through); -1: no source / not created. */
-  readonly readyStates: readonly number[];
-  /**
-   * Per element, what made it usable: a media event, `readyState` >= 2, or
-   * `timeout` (1.5 s after `load()` without any ready signal); `null`: not yet.
-   */
-  readonly usableVia: readonly (
-    'canplaythrough' | 'canplay' | 'loadeddata' | 'readyState' | 'timeout' | null
-  )[];
-  /** Successful and rejected `play()` calls, `playing` and `ended` events, summed. */
-  readonly plays: number;
-  readonly rejects: number;
-  readonly playing: number;
-  readonly ended: number;
-}
-
 export interface ElementStatus {
   readonly created: boolean;
   readonly broken: boolean;
-  /** Sounds with at least one element that can play through / all sounds. */
+  /** Sound files (WAVs) that loaded / that exist. */
   readonly loaded: number;
   readonly total: number;
-  /**
-   * `<audio>` elements that currently hold a source (on webOS each one may
-   * hold a native media pipeline). 0 while muted or disabled.
-   */
-  readonly attached: number;
   /** How the WAVs are addressed: Blob URLs, or data URIs after Blob URLs failed. */
   readonly urlKind: 'blob' | 'data' | null;
-  /**
-   * The last `play()` rejection (e.g. `NotAllowedError`) or media error
-   * (e.g. `MediaError 4 (SRC_NOT_SUPPORTED)`).
-   */
+  /** Name of the last `play()` rejection or media error (e.g. `NotAllowedError`). */
   readonly lastError: string | null;
-  /** The keep-alive element holds its source and is not paused. */
   readonly keepAlive: boolean;
-  /**
-   * Its `currentTime` moved since the previous status (`null`: first look,
-   * not known yet; `false` also when it is not playing).
-   */
-  readonly keepAliveAdvancing: boolean | null;
-  readonly clips: readonly ElementClipStatus[];
 }
 
 /**

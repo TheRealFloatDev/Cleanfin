@@ -8,12 +8,10 @@
  *   WAVs and played through preloaded `<audio>` elements – the media path
  *   video and theme music use, which TVs route to their output reliably.
  *
- * `auto` (the default) uses the element backend on TVs (webOS, Tizen): on
- * the LG A1 WebAudio stayed silent although its context ran. In a browser it
- * uses WebAudio – unless the context does not really run there (`state !==
- * 'running'` or `currentTime` stands still ~300 ms after it woke; a context
- * that has not started is only judged after a key press), then it falls back
- * to the element backend.
+ * `auto` (the default) uses the element backend on TVs (webOS, Tizen) and
+ * WebAudio in a browser – unless the context does not really run there
+ * (`state !== 'running'` or `currentTime` stands still ~300 ms after a key
+ * press woke it), then it falls back to the element backend.
  *
  * Outside the player the active backend stays awake while sounds are on: no
  * idle suspend, and an inaudible keep-alive signal (noise at about -90 dBFS)
@@ -38,13 +36,7 @@ export { UI_SOUND_SPECS, UI_SOUND_VOLUMES, UI_SOUND_VOLUME_GAIN, UI_SOUNDS } fro
 export type { AudioContextLike } from './webaudio';
 export { defaultAudioContextFactory } from './webaudio';
 export type { AudioElementLike } from './element';
-export type {
-  ElementClipStatus,
-  ElementStatus,
-  UiSoundBackendChoice,
-  UiSoundBackendId,
-  WebAudioStatus,
-} from './backend';
+export type { UiSoundBackendChoice, UiSoundBackendId } from './backend';
 export { UI_SOUND_BACKEND_CHOICES };
 
 /** The same sound again within this time (ms) is dropped (e.g. a preview and its key). */
@@ -75,9 +67,6 @@ export interface UiSoundEngineOptions {
   random?: () => number;
 }
 
-/** Why nothing plays right now: the player, the app hidden, muted otherwise, sounds off. */
-export type UiSoundSilence = 'player' | 'hidden' | 'muted' | 'disabled';
-
 export interface UiSoundDiagnostics {
   readonly choice: UiSoundBackendChoice;
   /** The backend sounds go to now. */
@@ -86,13 +75,6 @@ export interface UiSoundDiagnostics {
   readonly fallback: boolean;
   readonly webaudio: WebAudioStatus;
   readonly element: ElementStatus;
-  /** Why the sounds are silent now; `null`: they play. */
-  readonly silence: UiSoundSilence | null;
-  /**
-   * The last WebAudio test tone: whether an audio element was playing at the
-   * same time (the keep-alive); `null`: none played yet.
-   */
-  readonly webaudioToneWithElement: boolean | null;
 }
 
 export interface UiSoundEngine {
@@ -109,10 +91,9 @@ export interface UiSoundEngine {
   /**
    * While muted (the player is active, the app is hidden) nothing plays:
    * sounds already started stop, the keep-alive stops, the output is
-   * released; `play()` and `resume()` do nothing. `reason` is shown in the
-   * diagnostics.
+   * released; `play()` and `resume()` do nothing.
    */
-  setMuted(muted: boolean, reason?: 'player' | 'hidden'): void;
+  setMuted(muted: boolean): void;
   readonly muted: boolean;
   setEnabled(enabled: boolean): void;
   setVolume(volume: UiSoundVolume): void;
@@ -120,7 +101,7 @@ export interface UiSoundEngine {
   readonly volume: UiSoundVolume;
   setBackend(choice: UiSoundBackendChoice): void;
   readonly backend: UiSoundBackendChoice;
-  /** The platform (`webos`, `tizen`, `browser`): decides what `auto` picks. */
+  /** The platform (`webos`, `tizen`, `browser`): decides what `auto` starts with. */
   setPlatform(platformId: string): void;
   /**
    * Plays the 1 s diagnostic tone through that path – whatever backend is
@@ -137,8 +118,6 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
   const probeMs = options.probeMs ?? 300;
   let enabled = options.enabled === true;
   let muted = false;
-  let muteReason: 'player' | 'hidden' | null = null;
-  let webaudioToneWithElement: boolean | null = null;
   let volume: UiSoundVolume = options.volume ?? 'medium';
   let choice: UiSoundBackendChoice = options.backend ?? 'auto';
   let platformId = options.platformId ?? 'browser';
@@ -149,7 +128,6 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     now,
     volume,
   });
-  const isTv = (id: string): boolean => id === 'webos' || id === 'tizen';
   const element = createElementBackend({
     createAudio: options.createAudio,
     createBlobUrl: options.createBlobUrl,
@@ -164,17 +142,11 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
   /** `auto`: WebAudio's clock was seen moving since it last woke. */
   let verified = false;
   let probe: ReturnType<typeof setTimeout> | undefined;
-  /** The running probe follows a key press. */
-  let probeGesture = false;
   let toneTimer: ReturnType<typeof setTimeout> | undefined;
   const lastPlayed: Partial<Record<UiSound, number>> = {};
 
-  const onTv = (): boolean => isTv(platformId);
+  const onTv = (): boolean => platformId === 'webos' || platformId === 'tizen';
 
-  /**
-   * `auto`: the element backend on TVs (the only path heard on the LG A1),
-   * WebAudio in a browser unless it fails its health check.
-   */
   function active(): UiSoundBackendId {
     if (choice !== 'auto') return choice;
     if (onTv() || webaudioFailed || webaudio.broken) return 'element';
@@ -213,24 +185,18 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
       } else return;
     }
     awake = id;
-    checkWebAudio(gesture);
   }
 
   /**
-   * `auto`: shortly after WebAudio woke, the context must run and its clock
-   * must have moved – otherwise sounds go to the element backend from now on.
-   * A context that is merely not running yet only counts after a key press
-   * (a browser may wait for a gesture; webOS and Tizen start it right away);
-   * a running context with a frozen clock fails at once. Checked in the
-   * background, never blocking input.
+   * `auto` in a browser: a key press woke WebAudio; shortly after, the
+   * context must run and its clock must have moved – otherwise sounds go to
+   * the element backend from now on. Checked in the background, never
+   * blocking input.
    */
-  function checkWebAudio(gesture: boolean): void {
-    if (choice !== 'auto' || awake !== 'webaudio' || verified) return;
-    if (probe !== undefined) {
-      if (!gesture || probeGesture) return;
-      cancelProbe(); // start over: this one may fail on a context that is not running
+  function checkWebAudio(): void {
+    if (choice !== 'auto' || onTv() || awake !== 'webaudio' || verified || probe !== undefined) {
+      return;
     }
-    probeGesture = gesture;
     const c = webaudio.context();
     if (!c) return;
     let start: number;
@@ -242,21 +208,16 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     probe = setTimeout(() => {
       probe = undefined;
       if (awake !== 'webaudio' || choice !== 'auto') return;
-      let state: string;
-      let moved: boolean;
+      let running: boolean;
       try {
-        state = c.state;
-        moved = c.currentTime > start;
+        running = c.state === 'running' && c.currentTime > start;
       } catch {
-        state = 'broken';
-        moved = false;
+        running = false;
       }
-      if (state === 'running' && moved) {
+      if (running) {
         verified = true;
         return;
       }
-      // Not started yet without a key press: wait for one.
-      if (state !== 'running' && state !== 'broken' && !gesture) return;
       webaudioFailed = true;
       wake();
     }, probeMs);
@@ -281,13 +242,13 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     resume() {
       if (muted || !enabled) return;
       wake(true);
+      checkWebAudio();
     },
     suspend() {
       sleepAll();
     },
-    setMuted(next, reason) {
+    setMuted(next) {
       muted = next;
-      muteReason = next ? (reason ?? null) : null;
       if (next) sleepAll();
       else wake();
     },
@@ -326,19 +287,15 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     },
     testTone(path) {
       if (muted) return;
-      if (path === 'element') {
-        // The element releases itself after `ended` (at the latest after 10 s).
-        element.testTone();
-        return;
-      }
-      webaudioToneWithElement = element.status().keepAlive;
-      webaudio.testTone();
-      // Not the awake path: the context is released again after the tone.
+      const backend = backends[path];
+      backend.testTone();
+      // A path that is not the awake one is released again after the tone.
       if (toneTimer !== undefined) clearTimeout(toneTimer);
       toneTimer = setTimeout(
         () => {
           toneTimer = undefined;
           if (awake !== 'webaudio') webaudio.sleep();
+          if (awake !== 'element') element.sleep();
         },
         TEST_TONE.duration * 1000 + 300,
       );
@@ -350,8 +307,6 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
         fallback: choice === 'auto' && !onTv() && (webaudioFailed || webaudio.broken),
         webaudio: webaudio.status(),
         element: element.status(),
-        silence: !enabled ? 'disabled' : muted ? (muteReason ?? 'muted') : null,
-        webaudioToneWithElement,
       };
     },
     dispose() {

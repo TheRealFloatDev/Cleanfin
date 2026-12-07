@@ -254,7 +254,9 @@ export function sanitize(
   };
   const f = fallback;
   const style = section(data, 'subtitleStyle');
-  const advanced = section(data, 'advanced');
+  let advanced = section(data, 'advanced');
+  // The former „Klassisch" engine is gone: `auto` picks the same path now.
+  if (advanced.uiSoundBackend === 'legacy') advanced = { ...advanced, uiSoundBackend: 'auto' };
   const codecs = section(advanced, 'codecs');
   const codecMode = oneOf<CodecOverrideMode>(['auto', 'on', 'off']);
   const codec = (key: CodecOverrideKey): CodecOverrideMode =>
