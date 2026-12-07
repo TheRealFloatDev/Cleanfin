@@ -26,7 +26,10 @@ export function applyDevProfile(store: ProfileStore, storage: Storage = localSto
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!isProfile(parsed)) return;
-    store.saveProfile(parsed);
+    // Applied on every start: keep a look set in the app since (the injected
+    // profile normally has none).
+    const appearance = parsed.appearance ?? store.getProfile(parsed.id)?.appearance;
+    store.saveProfile(appearance ? { ...parsed, appearance } : parsed);
     store.setActiveProfile(parsed.id);
   } catch {
     // Ignore malformed dev data.
