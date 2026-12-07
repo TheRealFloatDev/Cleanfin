@@ -7,8 +7,8 @@ export type UiSoundBackendChoice = 'auto' | UiSoundBackendId;
 
 export const UI_SOUND_BACKEND_CHOICES: readonly UiSoundBackendChoice[] = [
   'auto',
-  'element',
   'webaudio',
+  'element',
 ];
 
 /** What a backend reports for the diagnostics row. */
@@ -24,27 +24,17 @@ export interface WebAudioStatus {
   readonly keepAlive: boolean;
 }
 
-/** What the element backend plays: a navigation sound or the test tone. */
-export type ElementSoundName = 'move' | 'select' | 'back' | 'blocked' | 'testTone';
-
-/** The element of the last play: started (`play()` called), `playing`, `ended`, or an error. */
-export type ElementPlayState = 'started' | 'playing' | 'ended' | 'error';
-
 export interface ElementStatus {
+  readonly created: boolean;
   readonly broken: boolean;
-  /** An audio element exists right now (at most one; none while idle). */
-  readonly live: boolean;
-  /** The last sound started and how far it got; `null`: nothing played yet. */
-  readonly last: { readonly name: ElementSoundName; readonly state: ElementPlayState } | null;
-  /** Sounds started (`new Audio(…).play()`). */
-  readonly plays: number;
-  /** Sounds dropped because the previous one had not started yet. */
-  readonly dropped: number;
-  /**
-   * The last `play()` rejection (e.g. `NotAllowedError`) or media error
-   * (e.g. `MediaError 4 (SRC_NOT_SUPPORTED)`).
-   */
+  /** Sound files (WAVs) that loaded / that exist. */
+  readonly loaded: number;
+  readonly total: number;
+  /** How the WAVs are addressed: Blob URLs, or data URIs after Blob URLs failed. */
+  readonly urlKind: 'blob' | 'data' | null;
+  /** Name of the last `play()` rejection or media error (e.g. `NotAllowedError`). */
   readonly lastError: string | null;
+  readonly keepAlive: boolean;
 }
 
 /**
@@ -54,18 +44,14 @@ export interface ElementStatus {
 export interface UiSoundBackend<Status> {
   readonly id: UiSoundBackendId;
   /**
-   * Turns the output on (WebAudio creates its context here; the element
-   * backend creates nothing before a sound plays). With `keepAlive` WebAudio
-   * runs its inaudible keep-alive signal (the element backend has none). `gesture`: called from a key press, which
+   * Turns the output on (creating what is needed on first use). With
+   * `keepAlive` the inaudible keep-alive signal runs, so the TV's audio path
+   * stays open between sounds. `gesture`: called from a key press, which
    * may let a browser start audio it held back. Returns `false` if the
    * backend cannot work.
    */
   wake(keepAlive: boolean, gesture?: boolean): boolean;
-  /**
-   * Stops every sound: the element backend releases its element completely
-   * (pause, source removed, `load()`), WebAudio suspends its context and
-   * stops its keep-alive. Creates nothing.
-   */
+  /** Stops every sound and the keep-alive and releases the output. Creates nothing. */
   sleep(): void;
   /** Plays a sound at the current volume, scaled by `gain` (0…1). */
   play(sound: UiSound, gain: number): void;

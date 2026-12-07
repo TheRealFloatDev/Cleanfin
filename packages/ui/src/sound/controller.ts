@@ -39,7 +39,7 @@ export interface UiSoundController {
  *   an edge while holding a key thuds once, not on every repeat.
  */
 export function createUiSoundController(
-  engine: Pick<UiSoundEngine, 'play' | 'resume'>,
+  engine: UiSoundEngine,
   options: UiSoundControllerOptions = {},
 ): UiSoundController {
   const isMuted = options.isMuted ?? (() => false);

@@ -8,8 +8,6 @@ export interface SettingsRow {
   readonly label: () => string;
   /** Current value, right-aligned in secondary text. */
   readonly value?: () => string | undefined;
-  /** A second line under the label (e.g. the sound lab's result), live. */
-  readonly note?: () => string | undefined;
   /** Small icon before the value (e.g. "not encrypted"). */
   readonly valueIcon?: () => IconComponent | undefined;
   /** Left pane while focused: title (default: the label) and a short explanation. */

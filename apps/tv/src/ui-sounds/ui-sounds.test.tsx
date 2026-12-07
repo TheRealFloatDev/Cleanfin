@@ -1,17 +1,15 @@
 import type { KeyValueStorage } from '@cleanfin/core';
 import type { NavigateEvent } from '@cleanfin/focus';
 import {
-  createAudioContextRegistry,
   createUiSoundEngine,
   type AudioContextLike,
-  type AudioElementLike,
   type UiSound,
   type UiSoundBackendChoice,
   type UiSoundEngine,
   type UiSoundVolume,
 } from '@cleanfin/ui';
-import { createComputed, createEffect, createRoot, createSignal } from 'solid-js';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { createRoot, createSignal } from 'solid-js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSettingsStore } from '../settings';
 import { bindUiSounds, isPlayerScreen, playUiTestTone, previewUiSoundVolume } from './ui-sounds';
 
@@ -63,9 +61,7 @@ function fakeEngine(initiallyEnabled = false) {
     setBackend: (next: UiSoundBackendChoice) => {
       backend = next;
     },
-    setPlatform: (id: string) => {
-      log.push(`platform:${id}`);
-    },
+    setPlatform: (id: string) => log.push(`platform:${id}`),
     testTone: (path) => log.push(`test:${path}`),
     diagnostics: () => {
       throw new Error('not used');
@@ -127,16 +123,15 @@ afterEach(() => {
   dispose = undefined;
 });
 
-function setup(backend: UiSoundBackendChoice = 'auto') {
+function setup() {
   const engine = fakeEngine();
   const settings = createSettingsStore(memoryStorage());
-  settings.update({ advanced: { uiSoundBackend: backend } });
   const [player, setPlayer] = createSignal(false);
   const [hidden, setHidden] = createSignal(false);
   const target = new EventTarget();
   const controller = createRoot((d) => {
     dispose = d;
-    const c = bindUiSounds({
+    return bindUiSounds({
       engine,
       settings,
       isPlayerActive: player,
@@ -144,11 +139,6 @@ function setup(backend: UiSoundBackendChoice = 'auto') {
       platformId: 'webos',
       keyTarget: target,
     });
-    // A computation created after the binding: runs before every effect.
-    createComputed(() => {
-      if (player()) engine.log.push('computed');
-    });
-    return c;
   });
   const initial = [...engine.log];
   engine.log.length = 0; // the platform and the initial `unmute`
@@ -183,8 +173,6 @@ describe('app navigation sounds', () => {
     expect(engine.backend).toBe('auto');
     settings.update({ advanced: { uiSoundBackend: 'element' } });
     expect(engine.backend).toBe('element');
-    settings.update({ advanced: { uiSoundBackend: 'webaudio' } });
-    expect(engine.backend).toBe('webaudio');
     controller.handle(move);
     expect(engine.log).toEqual(['play:move']);
     settings.set('uiSoundVolume', 'low');
@@ -193,32 +181,21 @@ describe('app navigation sounds', () => {
     expect(engine.enabled).toBe(false);
   });
 
-  it('are silent while the player is the active screen', () => {
-    const { engine, setPlayer, controller, target } = setup('element');
+  it('are silent while the player is the active screen and release the audio output', () => {
+    const { engine, setPlayer, controller, target } = setup();
     setPlayer(true);
-    // Muted synchronously, before any other computation.
-    expect(engine.log).toEqual(['mute', 'computed']);
-    engine.log.length = 0;
+    expect(engine.log).toEqual(['mute']);
     target.dispatchEvent(new Event('keydown'));
     controller.handle(move);
     controller.handle({ ...move, type: 'back' });
-    expect(engine.log).toEqual([]); // no resume, no sound
+    expect(engine.log).toEqual(['mute']); // no resume, no sound
     setPlayer(false);
     target.dispatchEvent(new Event('keydown'));
     controller.handle(move);
-    expect(engine.log).toEqual(['unmute', 'resume', 'play:move']);
+    expect(engine.log).toEqual(['mute', 'unmute', 'resume', 'play:move']);
   });
 
-  it('auto on webOS is muted the same way', () => {
-    const { engine, setPlayer, initial } = setup();
-    expect(initial).toEqual(['platform:webos', 'unmute']);
-    setPlayer(true);
-    expect(engine.log).toEqual(['mute', 'computed']);
-    setPlayer(false);
-    expect(engine.log).toEqual(['mute', 'computed', 'unmute']);
-  });
-
-  it('are muted while the app is hidden', () => {
+  it('release the audio output while the app is hidden', () => {
     const { engine, setHidden } = setup();
     setHidden(true);
     expect(engine.log).toEqual(['mute']);
@@ -329,229 +306,6 @@ describe('app navigation sounds', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  /** `new Audio(src)` fakes; `live` = holding a source. */
-  function fakeElements() {
-    const elements: { src: string; ops: string[]; plays: number; fire(type: string): void }[] = [];
-    let maxLive = 0;
-    const live = () => elements.filter((e) => e.src !== '').length;
-    const createAudio = (src: string): AudioElementLike => {
-      const listeners: Record<string, (() => void)[]> = {};
-      const attrs = {
-        src,
-        ops: [] as string[],
-        plays: 0,
-        fire(type: string) {
-          for (const listener of listeners[type] ?? []) listener();
-        },
-      };
-      elements.push(attrs);
-      maxLive = Math.max(maxLive, live());
-      let paused = true;
-      return {
-        get src() {
-          return attrs.src;
-        },
-        set src(v: string) {
-          attrs.src = v;
-        },
-        get paused() {
-          return paused;
-        },
-        volume: 1,
-        play() {
-          paused = false;
-          attrs.plays++;
-          return Promise.resolve();
-        },
-        pause() {
-          paused = true;
-          attrs.ops.push('pause');
-        },
-        load() {
-          attrs.ops.push('load');
-        },
-        removeAttribute(name: string) {
-          if (name === 'src') attrs.src = '';
-          attrs.ops.push('removeSrc');
-        },
-        addEventListener(type: string, listener: () => void) {
-          (listeners[type] ??= []).push(listener);
-        },
-      };
-    };
-    return { elements, createAudio, live, maxLive: () => maxLive };
-  }
-
-  function webosSetup(backend: UiSoundBackendChoice = 'element') {
-    const { elements, createAudio, live, maxLive } = fakeElements();
-    const createContext = vi.fn((): AudioContextLike | null => null);
-    let now = 0;
-    const engine = createUiSoundEngine({
-      createAudio,
-      createContext,
-      contexts: createAudioContextRegistry(),
-      platformId: 'webos',
-      now: () => (now += 100),
-    });
-    const settings = createSettingsStore(memoryStorage());
-    settings.update({ advanced: { uiSoundBackend: backend } });
-    const [player, setPlayer] = createSignal(false);
-    const [hidden, setHidden] = createSignal(false);
-    const target = new EventTarget();
-    const seenByPlayer: string[][] = [];
-    const controller = createRoot((d) => {
-      dispose = d;
-      const c = bindUiSounds({
-        engine,
-        settings,
-        isPlayerActive: player,
-        isHidden: hidden,
-        platformId: 'webos',
-        keyTarget: target,
-      });
-      // Stands in for the player screen: what it would find when it mounts.
-      createEffect(() => {
-        if (player()) seenByPlayer.push(elements.map((e) => e.src));
-      });
-      return c;
-    });
-    const plays = () => elements.reduce((n, e) => n + e.plays, 0);
-    return {
-      engine,
-      settings,
-      elements,
-      setPlayer,
-      setHidden,
-      target,
-      controller,
-      seenByPlayer,
-      live,
-      maxLive,
-      plays,
-      createContext,
-    };
-  }
-
-  it.each(['auto', 'element'] as const)(
-    'webOS, %s: one fresh data-URI element per sound, released for the player, no AudioContext',
-    (backend) => {
-      vi.useFakeTimers(); // before the controller captures `Date.now`
-      onTestFinished(() => {
-        vi.useRealTimers();
-      });
-      const createObjectURL = vi.fn(() => 'blob:never');
-      const original = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
-      URL.createObjectURL = createObjectURL;
-      onTestFinished(() => {
-        if (original) Object.defineProperty(URL, 'createObjectURL', original);
-        else Reflect.deleteProperty(URL, 'createObjectURL');
-      });
-      const { engine, elements, setPlayer, target, controller, seenByPlayer, live, plays } =
-        webosSetup(backend);
-      expect(engine.diagnostics()).toMatchObject({ active: 'element', audioContext: 'none' });
-      // Nothing before the first key.
-      expect(elements).toHaveLength(0);
-      vi.setSystemTime(Date.now() + 1000);
-      target.dispatchEvent(new Event('keydown'));
-      controller.handle(move);
-      expect(elements).toHaveLength(1);
-      expect(elements[0]?.src.startsWith('data:audio/wav;base64,')).toBe(true);
-      expect(plays()).toBe(1);
-      setPlayer(true);
-      // The player finds no audio element holding a source.
-      expect(seenByPlayer).toEqual([['']]);
-      expect(elements[0]?.ops.slice(-3)).toEqual(['pause', 'removeSrc', 'load']);
-      expect(engine.diagnostics()).toMatchObject({ silence: 'player', element: { live: false } });
-      setPlayer(false);
-      expect(elements).toHaveLength(1); // nothing reloaded on leaving
-      vi.setSystemTime(Date.now() + 1000);
-      target.dispatchEvent(new Event('keydown'));
-      controller.handle(move);
-      expect(plays()).toBe(2);
-      expect(elements).toHaveLength(2);
-      expect(live()).toBe(1);
-      expect(createObjectURL).not.toHaveBeenCalled();
-    },
-  );
-
-  it('webOS: no AudioContext until WebAudio is chosen; switching away closes it', () => {
-    const { engine, settings, createContext } = webosSetup('auto');
-    expect(createContext).not.toHaveBeenCalled();
-    const ctx = {
-      currentTime: 1,
-      sampleRate: 48000,
-      state: 'running',
-      resume: vi.fn(() => Promise.resolve()),
-      suspend: vi.fn(() => Promise.resolve()),
-      close: vi.fn(() => {
-        ctx.state = 'closed';
-        return Promise.resolve();
-      }),
-      ...audioGraph(),
-    };
-    createContext.mockImplementation(() => ctx as unknown as AudioContextLike);
-    settings.update({ advanced: { uiSoundBackend: 'element' } });
-    expect(createContext).not.toHaveBeenCalled();
-    settings.update({ advanced: { uiSoundBackend: 'webaudio' } });
-    expect(createContext).toHaveBeenCalledTimes(1);
-    expect(engine.diagnostics()).toMatchObject({ active: 'webaudio', audioContext: 'running' });
-    settings.update({ advanced: { uiSoundBackend: 'auto' } });
-    expect(ctx.close).toHaveBeenCalledTimes(1);
-    expect(engine.diagnostics()).toMatchObject({ active: 'element', audioContext: 'closed' });
-    expect(createContext).toHaveBeenCalledTimes(1);
-  });
-
-  it('the mute never sticks: player and background in any order, then sounds are back', () => {
-    vi.useFakeTimers(); // before the controller captures `Date.now`
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
-    const { engine, elements, setPlayer, setHidden, target, controller, live, maxLive, plays } =
-      webosSetup();
-    const keyMove = () => {
-      vi.setSystemTime(Date.now() + 1000); // past the controller's throttle
-      target.dispatchEvent(new Event('keydown'));
-      controller.handle(move);
-      elements[elements.length - 1]?.fire('playing');
-    };
-    const expectBack = () => {
-      expect(engine.diagnostics().silence).toBeNull();
-      const before = plays();
-      keyMove();
-      expect(plays()).toBe(before + 1);
-      expect(live()).toBe(1);
-    };
-    keyMove();
-    setPlayer(true);
-    expect(live()).toBe(0);
-    setPlayer(false);
-    expectBack();
-    setHidden(true);
-    expect(engine.diagnostics().silence).toBe('hidden');
-    expect(live()).toBe(0);
-    setHidden(false);
-    expectBack();
-    // Overlapping: hidden while the player is open, the player closes while hidden.
-    setPlayer(true);
-    setHidden(true);
-    setPlayer(false);
-    expect(engine.diagnostics().silence).toBe('hidden');
-    const silent = plays();
-    keyMove(); // nothing while hidden
-    expect(plays()).toBe(silent);
-    expect(live()).toBe(0);
-    setHidden(false);
-    expectBack();
-    // And the other way round.
-    setHidden(true);
-    setPlayer(true);
-    setHidden(false);
-    expect(engine.diagnostics().silence).toBe('player');
-    setPlayer(false);
-    expectBack();
-    expect(maxLive()).toBe(1);
   });
 
   it('detect the player screen from the router', () => {

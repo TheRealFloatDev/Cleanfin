@@ -16,16 +16,14 @@ export type ReduceMotionSetting = 'system' | 'on' | 'off';
 /** Volume step of the navigation sounds. */
 export type UiSoundVolumeSetting = 'low' | 'medium' | 'high';
 /**
- * How the navigation sounds are played: `auto` picks per platform (TVs: the
- * audio elements; browser: WebAudio if it really runs), or forced:
- * `element`, `webaudio`. A stored `legacy` (the former „Klassisch") reads as
- * `auto`.
+ * How the navigation sounds are played: `auto` picks per platform (TVs: audio
+ * elements; browser: WebAudio if it really runs), or forced.
  */
-export type UiSoundBackendSetting = 'auto' | 'element' | 'webaudio';
+export type UiSoundBackendSetting = 'auto' | 'webaudio' | 'element';
 export const UI_SOUND_BACKEND_OPTIONS: readonly UiSoundBackendSetting[] = [
   'auto',
-  'element',
   'webaudio',
+  'element',
 ];
 /** Same values as `DolbyVisionMkvStrategy` in `@cleanfin/core`. */
 export type DolbyVisionMkvSetting = 'remux' | 'hdr10Fallback' | 'directPlay';

@@ -279,29 +279,6 @@
   min-width: 0;
 }
 
-.st-row.st-row--note {
-  height: 104px;
-}
-
-/* Label with a second line under it (the sound lab's result). */
-.st-row__text {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.st-row__note {
-  margin-top: 12px;
-  font-size: var(--cf-type-caption-size);
-  font-weight: var(--cf-font-weight-regular);
-  color: var(--cf-color-text-secondary);
-}
-
-.st-row__fill .st-row__note {
-  color: rgba(10, 10, 10, 0.6);
-}
-
 .st-row__value {
   display: flex;
   align-items: center;

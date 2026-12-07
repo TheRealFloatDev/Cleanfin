@@ -183,36 +183,27 @@ export { whenIdle } from './util/schedule';
 export { createSettler } from './util/settle';
 export type { Settler } from './util/settle';
 
-// UI sounds (synthesised; WebAudio or <audio> elements fed from data: URIs)
+// UI sounds (synthesised; WebAudio or <audio> elements)
 export {
   UI_SOUNDS,
+  UI_SOUND_BACKEND_CHOICES,
   UI_SOUND_SPECS,
   UI_SOUND_VOLUMES,
   UI_SOUND_VOLUME_GAIN,
+  createUiSoundEngine,
   defaultAudioContextFactory,
 } from './sound/engine';
 export type {
   AudioContextLike,
   AudioElementLike,
-  ElementPlayState,
-  ElementSoundName,
-  ElementStatus,
   UiSound,
-  UiSoundVolume,
-  WebAudioStatus,
-} from './sound/engine';
-export { UI_SOUND_BACKEND_CHOICES, createUiSoundEngine } from './sound/selector';
-export type {
   UiSoundBackendChoice,
+  UiSoundBackendId,
   UiSoundDiagnostics,
   UiSoundEngine,
   UiSoundEngineOptions,
-  UiSoundSilence,
-  UiSoundTestPath,
-} from './sound/selector';
-export type { UiSoundBackendId } from './sound/engine';
-export { createAudioContextRegistry, sharedAudioContexts } from './sound/contexts';
-export type { AudioContextPresence, AudioContextRegistry } from './sound/contexts';
+  UiSoundVolume,
+} from './sound/engine';
 export { decodeWav, encodeWav, renderTestTone, renderUiSound } from './sound/synth';
 export { createUiSoundController } from './sound/controller';
 export type { UiSoundController, UiSoundControllerOptions } from './sound/controller';

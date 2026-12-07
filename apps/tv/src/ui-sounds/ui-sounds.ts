@@ -1,11 +1,11 @@
 import {
   createUiSoundController,
   createUiSoundEngine,
+  type UiSoundBackendId,
   type UiSoundController,
   type UiSoundEngine,
-  type UiSoundTestPath,
 } from '@cleanfin/ui';
-import { createComputed, createEffect, on, onCleanup, untrack } from 'solid-js';
+import { createEffect, on, onCleanup } from 'solid-js';
 import type { SettingsStore, UiSoundVolumeSetting } from '../settings';
 
 let shared: UiSoundEngine | null = null;
@@ -37,7 +37,7 @@ export function previewUiSoundVolume(
  * Settings → diagnostics: the 1 s test tone through one audio path, whatever
  * backend is selected and even while the navigation sounds are off.
  */
-export function playUiTestTone(path: UiSoundTestPath, engine: UiSoundEngine = uiSounds()): void {
+export function playUiTestTone(path: UiSoundBackendId, engine: UiSoundEngine = uiSounds()): void {
   engine.testTone(path);
 }
 
@@ -55,7 +55,7 @@ export interface BindUiSoundsOptions {
   isPlayerActive: () => boolean;
   /** The app is in the background: the output is released, too. */
   isHidden?: () => boolean;
-  /** `webos` / `tizen` / `browser`: decides what the `auto` backend picks. */
+  /** `webos` / `tizen` / `browser`: what the `auto` backend starts with. */
   platformId?: string;
   /** Where key presses are watched (capture phase). Default `window`. */
   keyTarget?: EventTarget;
@@ -65,7 +65,7 @@ export interface BindUiSoundsOptions {
  * Wires the navigation sounds into the app (call inside a component):
  * follows the "Navigation sounds" settings (and the sound backend of
  * "Advanced") live, mutes everything while the player is the active screen
- * or the app is hidden (sound elements are paused there), and returns
+ * or the app is hidden (and releases the audio output there), and returns
  * the controller to feed `FocusManagerOptions.onNavigate` into. Outside the
  * player the output stays awake while sounds are on (see the engine).
  */
@@ -74,27 +74,22 @@ export function bindUiSounds(options: BindUiSoundsOptions): UiSoundController {
   const isHidden = options.isHidden ?? (() => false);
   const controller = createUiSoundController(engine, { isMuted: isPlayerActive });
   if (options.platformId) engine.setPlatform(options.platformId);
-  // Known before the engine is first enabled below (creates nothing: the
-  // engine starts only once the sounds are enabled).
-  engine.setBackend(untrack(() => settings.settings.advanced.uiSoundBackend));
   createEffect(() => {
     engine.setBackend(settings.settings.advanced.uiSoundBackend);
     engine.setVolume(settings.settings.uiSoundVolume);
     engine.setEnabled(settings.settings.uiSounds);
   });
-  const reason = (): 'player' | 'hidden' | null =>
-    isPlayerActive() ? 'player' : isHidden() ? 'hidden' : null;
-  // A computation, not an effect: it runs in the same synchronous update as
-  // the navigation to the player, before any effect, so nothing plays any
-  // more (a blip already scheduled for the OK that opened the player is
-  // stopped) and the keep-alive is stopped long before the player sets its
-  // video source. Video owns the audio output. The sound elements are only
-  // paused – they keep their sources – so leaving the player (or the app
-  // coming back) plays the next sound at once.
-  createComputed(
-    on(reason, (r) => {
-      engine.setMuted(r !== null, r ?? undefined);
-    }),
+  createEffect(
+    on(
+      () => isPlayerActive() || isHidden(),
+      (muted) => {
+        // Video owns the audio output: nothing plays (a blip already
+        // scheduled for the OK that opened the player is stopped), the
+        // keep-alive stops and the output is released, also when a resume is
+        // still pending.
+        engine.setMuted(muted);
+      },
+    ),
   );
   const target = options.keyTarget ?? (typeof window === 'undefined' ? null : window);
   if (target) onCleanup(controller.attach(target));
