@@ -3,6 +3,7 @@ import { createSignal, type Accessor } from 'solid-js';
 import { usePlatform } from '../../platform/context';
 import type { Router } from '../../router';
 import { useProfiles } from '../../session';
+import { registerProfileData } from '../../session/profile-data';
 import type { ScreenParams } from '../params';
 
 /** Storage key of the ids of profiles whose token the server rejected (401). */
@@ -67,6 +68,10 @@ export function expiredProfilesFor(storage: KeyValueStorage): ExpiredProfiles {
   instances.set(storage, instance);
   return instance;
 }
+
+registerProfileData((storage, profileId) => {
+  expiredProfilesFor(storage).clear(profileId);
+});
 
 /** Expired-profile marks of this app (platform storage). */
 export function useExpiredProfiles(): ExpiredProfiles {

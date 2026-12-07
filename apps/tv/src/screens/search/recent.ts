@@ -1,4 +1,5 @@
 import type { KeyValueStorage } from '@cleanfin/core';
+import { registerProfileKey } from '../../session/profile-data';
 import { normalizeQuery } from './results';
 
 /**
@@ -15,6 +16,10 @@ export const RECENT_KEY_PREFIX = 'cleanfin.search.recent.';
 export function recentKey(profileId: string): string {
   return RECENT_KEY_PREFIX + profileId;
 }
+registerProfileKey(recentKey);
+
+/** Shorter terms are never remembered (a single letter is not a search anyone repeats). */
+export const MIN_RECENT_LENGTH = 2;
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
@@ -40,7 +45,7 @@ export function parseRecent(raw: string | null): string[] {
 /** `term` first; an earlier entry differing only in case is replaced. */
 export function addRecent(list: readonly string[], raw: string): string[] {
   const term = normalizeQuery(raw);
-  if (term === '') return [...list];
+  if (Array.from(term).length < MIN_RECENT_LENGTH) return [...list];
   return [term, ...list.filter((t) => !same(t, term))].slice(0, MAX_RECENT);
 }
 

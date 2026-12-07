@@ -24,6 +24,12 @@ describe('recent searches', () => {
     expect(addRecent(list, '   ')).toEqual(list);
   });
 
+  it('never remembers a single letter', () => {
+    expect(addRecent(['night'], 'a')).toEqual(['night']);
+    expect(addRecent(['night'], ' ü ')).toEqual(['night']);
+    expect(addRecent(['night'], 'up')).toEqual(['up', 'night']);
+  });
+
   it('removes one entry', () => {
     expect(removeRecent(['Dune', 'Alien'], 'dune')).toEqual(['Alien']);
   });

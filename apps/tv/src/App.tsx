@@ -144,6 +144,7 @@ export function App(props: AppProps): JSX.Element {
               device={services.device}
               client={services.client}
               queryClient={services.queryClient}
+              profileStorage={platform.storage}
               onUnauthorized={(profile) => {
                 handleUnauthorized({ store: profileStore, storage: platform.storage }, profile.id);
               }}

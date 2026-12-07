@@ -61,7 +61,7 @@ async function start(): Promise<Harness> {
 }
 
 /** From anywhere on a main screen with a visible top bar: open a section. */
-async function open(h: Harness, section: (typeof NAV)[number]): Promise<void> {
+async function open(section: (typeof NAV)[number]): Promise<void> {
   for (let i = 0; i < 4 && !onTopBar(); i++) await step('ArrowUp');
   expect(onTopBar()).toBe(true);
   for (let i = 0; i < NAV.length; i++) await step('ArrowLeft');
@@ -77,7 +77,7 @@ describe('Back on the main sections', () => {
     ['Settings', 'settings'],
   ] as const)('%s: content → top bar → Home (focus on its top bar), never the exit question', async (section, screen) => {
     const h = await start();
-    await open(h, section);
+    await open(section);
     expect(topScreen(h.host)).toBe(screen);
     // Into the content.
     for (let i = 0; i < 3 && onTopBar(); i++) await step('ArrowDown');
@@ -98,7 +98,7 @@ describe('Back on the main sections', () => {
 
   it('Search: keyboard → top bar → Home as it was left (Search opened from Home)', async () => {
     const h = await start();
-    await open(h, 'Search');
+    await open('Search');
     expect(topScreen(h.host)).toBe('search');
     expect(onTopBar()).toBe(false); // the keyboard
     await step('Escape');
@@ -114,8 +114,8 @@ describe('Back on the main sections', () => {
 
   it('Search opened from Movies: Back ends on Home too', async () => {
     const h = await start();
-    await open(h, 'Movies');
-    await open(h, 'Search');
+    await open('Movies');
+    await open('Search');
     expect(topScreen(h.host)).toBe('search');
     await step('Escape');
     await step('Escape');

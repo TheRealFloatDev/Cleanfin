@@ -4,6 +4,7 @@ import {
   logout,
   type ClientInfo,
   type DeviceInfo,
+  type KeyValueStorage,
   type Profile,
   type ProfileStore,
   type ProfileStoreSnapshot,
@@ -20,6 +21,7 @@ import {
   type Accessor,
   type JSX,
 } from 'solid-js';
+import { purgeProfileData } from './profile-data';
 import { profileQueryKey } from './query';
 import { createTokenProbe } from './token-probe';
 
@@ -73,6 +75,12 @@ export interface SessionProviderProps {
    * reachable (see {@link createTokenProbe}). Called at most once per session.
    */
   onUnauthorized?: (profile: Profile) => void;
+  /**
+   * Storage of the per-profile data (`registerProfileData`): whatever a
+   * profile kept there is removed when the profile leaves the store (sign
+   * out, removal from Settings or "Who's watching?").
+   */
+  profileStorage?: KeyValueStorage;
   children?: JSX.Element;
 }
 
@@ -88,7 +96,14 @@ export function SessionProvider(props: SessionProviderProps): JSX.Element {
   const [snapshot, setSnapshot] = createSignal(store.get());
   onCleanup(
     store.subscribe((next) => {
-      const previousId = untrack(snapshot).activeProfileId;
+      const previous = untrack(snapshot);
+      const previousId = previous.activeProfileId;
+      const storage = props.profileStorage;
+      if (storage) {
+        for (const old of previous.profiles) {
+          if (!next.profiles.some((p) => p.id === old.id)) purgeProfileData(storage, old.id);
+        }
+      }
       if (next.activeProfileId !== previousId) {
         void queryClient.cancelQueries();
         queryClient.clear();

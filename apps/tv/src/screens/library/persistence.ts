@@ -1,4 +1,5 @@
 import type { KeyValueStorage } from '@cleanfin/core';
+import { registerProfileKey } from '../../session/profile-data';
 import {
   DEFAULT_DIRECTION,
   DEFAULT_FILTERS,
@@ -21,6 +22,7 @@ const VERSION = 1;
 export function libraryStorageKey(profileId: string): string {
   return STORAGE_PREFIX + profileId;
 }
+registerProfileKey(libraryStorageKey);
 
 type Stored = Partial<Record<LibraryKind, unknown>>;
 

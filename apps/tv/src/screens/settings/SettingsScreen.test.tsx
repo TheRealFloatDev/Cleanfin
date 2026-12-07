@@ -1,7 +1,11 @@
 import { logout } from '@cleanfin/core';
 import type * as Core from '@cleanfin/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pendingStopsKey } from '../../player/services';
 import { makeProfile } from '../../test-utils';
+import { libraryStorageKey } from '../library/persistence';
+import { expiredProfilesFor } from '../profiles/session-expiry';
+import { recentKey } from '../search/recent';
 import {
   byTestId,
   focusedText,
@@ -219,8 +223,16 @@ describe('settings screen', () => {
     expect(document.querySelector('.cf-dialog')).toBeNull();
   });
 
-  it('signs out after a confirmation: revokes the token and removes the profile', async () => {
+  it('signs out after a confirmation: revokes the token, removes the profile and all its data', async () => {
     const { host, services } = await openSettings();
+    // Per-profile data of every kind (and of another profile, which stays).
+    const storage = services.platform.storage;
+    storage.set(recentKey(ANNA.id), JSON.stringify(['night']));
+    storage.set(libraryStorageKey(ANNA.id), '{"version":1,"kinds":{}}');
+    storage.set(pendingStopsKey(ANNA.id), '[]');
+    expiredProfilesFor(storage).mark(ANNA.id);
+    expiredProfilesFor(storage).mark('srv1:other');
+    storage.set(recentKey('srv1:other'), JSON.stringify(['day']));
     await click(row(host, 'signOut'));
     const cancel = dialogButton('Cancel');
     if (cancel) await click(cancel);
@@ -233,5 +245,11 @@ describe('settings screen', () => {
     expect(logout).toHaveBeenCalledTimes(1);
     expect(services.profileStore.get().profiles).toHaveLength(0);
     expect(topScreen(host)).not.toBe('settings');
+    const left = Object.keys(localStorage).filter(
+      (key) => key.includes(ANNA.id) || (localStorage.getItem(key) ?? '').includes(ANNA.id),
+    );
+    expect(left).toEqual([]);
+    expect(storage.get(recentKey('srv1:other'))).toBe(JSON.stringify(['day']));
+    expect(expiredProfilesFor(storage).has('srv1:other')).toBe(true);
   });
 });
