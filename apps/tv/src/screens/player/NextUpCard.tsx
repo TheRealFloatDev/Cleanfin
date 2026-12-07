@@ -14,20 +14,22 @@ export interface NextUpCardProps {
   raised: boolean;
   autoFocus: () => boolean;
   onPlay: () => void;
+  /** "Watch Credits": hide the card, keep playing, no autoplay at the end. */
   onCancel: () => void;
   /**
    * D-pad keys that leave the card (the player's own handling: seek, OSD,
    * panel). The buttons are stacked: only Down on "Play Now" and Up on
-   * "Cancel" move inside the card.
+   * "Watch Credits" move inside the card.
    */
   onDirection: (dir: Direction) => boolean;
 }
 
 /**
  * "Next episode" card bottom right: still, title, a countdown bar (only
- * when autoplay counts down), "Play Now" (focused) and "Cancel". Keys at
- * the card's edges fall through to the player (Left/Right seek, Up shows
- * the OSD, Down on "Cancel" opens the panel).
+ * when autoplay counts down), "Play Now" (focused) and "Watch Credits"
+ * (dismisses the card; playback continues). Keys at the card's edges fall
+ * through to the player (Left/Right seek, Up shows the OSD, Down on "Watch
+ * Credits" opens the panel).
  */
 export function NextUpCard(props: NextUpCardProps): JSX.Element {
   const i18n = useI18n();
@@ -90,11 +92,11 @@ export function NextUpCard(props: NextUpCardProps): JSX.Element {
                       testId="player-nextup-play"
                     />
                     <CardButton
-                      label={i18n.t('player.cancel')}
+                      label={i18n.t('player.watchCredits')}
                       autoFocus={() => false}
                       onSelect={props.onCancel}
                       onDirection={(dir) => (dir === 'up' ? false : props.onDirection(dir))}
-                      testId="player-nextup-cancel"
+                      testId="player-nextup-credits"
                     />
                   </FocusGroup>
                 </div>

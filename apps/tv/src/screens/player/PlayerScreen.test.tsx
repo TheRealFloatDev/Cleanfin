@@ -599,7 +599,7 @@ describe('PlayerScreen', () => {
     expect(t.focused()).toBe('player-surface');
   });
 
-  it('next up: countdown card, "Play Now" focused, Cancel dismisses', async () => {
+  it('next up: countdown card, "Play Now" focused, "Watch Credits" dismisses', async () => {
     const t = await mount();
     await t.playing();
     const offer: NextUpOffer = { episode: nextEpisode, visible: true, countdownSeconds: 8 };
@@ -611,9 +611,11 @@ describe('PlayerScreen', () => {
     await press('Enter');
     expect(t.controller.playNext).toHaveBeenCalledTimes(1);
     await press('ArrowDown');
-    expect(t.focused()).toBe('player-nextup-cancel');
+    expect(t.focused()).toBe('player-nextup-credits');
+    expect(t.q('player-nextup-credits')?.textContent).toBe('Watch Credits');
     await press('Enter');
     expect(t.controller.dismissNextUp).toHaveBeenCalledTimes(1);
+    expect(t.controller.playNext).toHaveBeenCalledTimes(1); // no extra autoplay
   });
 
   it('next up: keys at the card edges fall through to the player; the card moves above the OSD', async () => {
@@ -630,7 +632,7 @@ describe('PlayerScreen', () => {
     expect(osdVisible(t.host)).toBe(true);
     expect(t.host.querySelector('.nextup-slot')?.classList.contains('is-raised')).toBe(true);
     await press('ArrowDown');
-    expect(t.focused()).toBe('player-nextup-cancel');
+    expect(t.focused()).toBe('player-nextup-credits');
     await press('ArrowDown'); // Down on the last button opens the panel
     await tick();
     expect(t.q('player-panel')).not.toBeNull();
@@ -643,6 +645,7 @@ describe('PlayerScreen', () => {
     await tick();
     expect(t.q('player-nextup')).not.toBeNull();
     expect(t.q('player-nextup-countdown')).toBeNull();
+    expect(t.q('player-nextup-credits')?.textContent).toBe('Watch Credits');
     await press('Escape');
     expect(t.controller.dismissNextUp).toHaveBeenCalledTimes(1);
     expect(t.top()).toBe('player');

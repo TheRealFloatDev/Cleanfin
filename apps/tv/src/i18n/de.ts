@@ -325,7 +325,7 @@ export const de: Translation = {
       other: 'Nächste Folge in {count} Sekunden',
     },
     playNow: 'Jetzt abspielen',
-    cancel: 'Abbrechen',
+    watchCredits: 'Abspann ansehen',
     stillWatching: 'Schaust du noch?',
     stillWatchingBody: 'Als Nächstes: {title}',
     continueWatching: 'Weiterschauen',

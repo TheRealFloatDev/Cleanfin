@@ -330,7 +330,7 @@ export const en = {
       other: 'Next episode in {count} seconds',
     },
     playNow: 'Play Now',
-    cancel: 'Cancel',
+    watchCredits: 'Watch Credits',
     stillWatching: 'Are you still watching?',
     stillWatchingBody: '{title} is up next.',
     continueWatching: 'Continue Watching',
