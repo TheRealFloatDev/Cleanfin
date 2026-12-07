@@ -62,6 +62,7 @@ import {
 import { useActiveSession } from '../../session';
 import { useToast } from '../../shell/layers';
 import type { ScreenParams } from '../params';
+import { collectionPlayTarget, collectionYears } from './collection';
 import { DetailBackdrop } from './DetailBackdrop';
 import { ItemMenu } from './ItemMenu';
 import { DETAIL_SHARED, useMediaNavigation } from './navigation';
@@ -126,9 +127,9 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
     return value ? fn(value) : undefined;
   };
   const badges = (): readonly string[] => ofItem(qualityBadges) ?? [];
-  const backdrop = (): string | undefined => ofItem((value) => backdropUrl(session.api, value));
   const loaded = (): boolean => details.isSuccess && !details.isPlaceholderData;
   const kind = (): MediaItem['kind'] | undefined => item()?.kind;
+  const isCollection = (): boolean => kind() === 'BoxSet';
 
   /** Known from the route (`kind`) or the data: a show's queries start without waiting for its details. */
   const isSeries = (): boolean => kind() === 'Series' || (!item() && params.kind === 'Series');
@@ -153,9 +154,19 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
   const similar = useSimilarItems(() => params.itemId, {
     enabled: () => enabled() && kind() !== undefined && kind() !== 'BoxSet',
   });
-  const collection = useCollectionItems(() => (kind() === 'BoxSet' ? params.itemId : undefined), {
+  const collection = useCollectionItems(() => (isCollection() ? params.itemId : undefined), {
     enabled,
   });
+  /** A collection's first unwatched title (release order); undefined elsewhere or while loading. */
+  const collectionTarget = createMemo(() =>
+    isCollection() ? collectionPlayTarget(collection.data) : undefined,
+  );
+  // Collections rarely have artwork of their own: borrow the first title's backdrop.
+  const backdrop = (): string | undefined =>
+    ofItem((value) => backdropUrl(session.api, value)) ??
+    (isCollection()
+      ? (collection.data ?? []).map((m) => backdropUrl(session.api, m)).find(Boolean)
+      : undefined);
 
   const [scrolled, setScrolled] = createSignal(false);
   const [menu, setMenu] = createSignal<{ item: MediaItem; season?: MediaItem } | null>(null);
@@ -310,6 +321,14 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
     const current = item();
     if (!current) return [];
     const parts: string[] = [];
+    if (current.kind === 'BoxSet') {
+      const years = collectionYears(collection.data);
+      if (years) parts.push(years);
+      const count = collection.data?.length ?? current.childCount;
+      if (count) parts.push(t('library.collectionCount', { count }));
+      if (current.genres.length > 0) parts.push(current.genres.slice(0, 2).join(', '));
+      return parts;
+    }
     if (current.productionYear) {
       const end =
         current.kind === 'Series' && current.endDate && current.status === 'Ended'
@@ -398,6 +417,7 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
       const current = item();
       if (!current) return undefined;
       if (isSeries()) return nextEpisodeValue() ?? undefined;
+      if (isCollection()) return collectionTarget()?.item;
       return current;
     };
     const progress = (): number | undefined => {
@@ -406,17 +426,32 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
     };
     /** A show whose episode to play is not known yet (the button says "Loading…"). */
     const waiting = (): boolean =>
-      isSeries() && nextEpisodeValue() === undefined && !nextEpisode.isError;
+      (isSeries() && nextEpisodeValue() === undefined && !nextEpisode.isError) ||
+      (isCollection() && collection.isPending && !collection.isError);
+    /** Plays a title; a show inside a collection opens its page instead. */
+    const start = (current: MediaItem): void => {
+      if (current.kind === 'Series') navigation.openDetail(current);
+      else navigation.play(current);
+    };
     const [playWhenReady, setPlayWhenReady] = createSignal(false);
     // OK pressed while loading: play as soon as the episode is known (if still on this page).
     createEffect(() => {
       if (!playWhenReady() || waiting()) return;
       setPlayWhenReady(false);
       const current = target();
-      if (current && enabled()) navigation.play(current);
+      if (current && enabled()) start(current);
     });
     const mainLabel = (): string => {
       const current = item();
+      if (isCollection()) {
+        if (collection.isError && !collection.data) return t('common.retry');
+        if (waiting()) return t('common.loading');
+        const next = collectionTarget();
+        if (!next) return t('details.play');
+        return t(next.resume ? 'library.resumeFrom' : 'library.playFrom', {
+          title: next.item.name,
+        });
+      }
       if (isSeries()) {
         if (nextEpisode.isError && nextEpisodeValue() === undefined) return t('common.retry');
         if (waiting()) return t('common.loading');
@@ -441,7 +476,8 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
     // A plain getter, not an inline condition: the compiler would wrap that in a
     // memo created outside any owner when the focus manager reads it on OK.
     const nothingToPlay = (): boolean =>
-      isSeries() && seriesMainAction(nextEpisodeValue()).kind === 'none';
+      (isSeries() && seriesMainAction(nextEpisodeValue()).kind === 'none') ||
+      (isCollection() && !waiting() && !collection.isError && collectionTarget() === undefined);
     const favorite = (): boolean => {
       const current = item();
       return current ? isFavorite(current) : false;
@@ -464,27 +500,29 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
     };
     return (
       <ButtonRow class="detail-header__actions" preferred={0}>
-        <Show when={kind() !== 'BoxSet'}>
-          <Button
-            id="detail-play"
-            label={mainLabel()}
-            icon={IconPlay}
-            // Stays focusable while loading (start focus); disabled only when nothing is playable.
-            disabled={nothingToPlay()}
-            onSelect={() => {
-              if (isSeries() && nextEpisode.isError && nextEpisodeValue() === undefined) {
-                void nextEpisode.refetch();
-                return;
-              }
-              if (waiting()) {
-                setPlayWhenReady(true);
-                return;
-              }
-              const current = target();
-              if (current) navigation.play(current);
-            }}
-          />
-        </Show>
+        <Button
+          id="detail-play"
+          label={mainLabel()}
+          icon={IconPlay}
+          // Stays focusable while loading (start focus); disabled only when nothing is playable.
+          disabled={nothingToPlay()}
+          onSelect={() => {
+            if (isSeries() && nextEpisode.isError && nextEpisodeValue() === undefined) {
+              void nextEpisode.refetch();
+              return;
+            }
+            if (isCollection() && collection.isError && !collection.data) {
+              void collection.refetch();
+              return;
+            }
+            if (waiting()) {
+              setPlayWhenReady(true);
+              return;
+            }
+            const current = target();
+            if (current) start(current);
+          }}
+        />
         <Show when={detailsFailed()}>
           <Button
             id="detail-retry"

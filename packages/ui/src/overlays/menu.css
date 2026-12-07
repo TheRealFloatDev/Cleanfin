@@ -88,3 +88,44 @@
   color: var(--cf-color-text-secondary);
   font-weight: var(--cf-font-weight-regular);
 }
+
+/* ---- Scrolling menu (MenuList maxRows) ------------------------------------ */
+
+/* Clips vertically; the side padding keeps the focused row's scale unclipped. */
+.cf-menu-scroll {
+  position: relative;
+  margin: -6px -20px;
+  padding: 6px 20px;
+  overflow: hidden;
+  box-sizing: content-box;
+}
+
+.cf-menu-scroll__track {
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.cf-menu-scroll__fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 56px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--cf-duration-fade) var(--cf-easing-standard);
+}
+
+.cf-menu-scroll__fade--top {
+  top: 0;
+  background: linear-gradient(180deg, rgba(38, 38, 40, 1), rgba(38, 38, 40, 0));
+}
+
+.cf-menu-scroll__fade--bottom {
+  bottom: 0;
+  background: linear-gradient(0deg, rgba(27, 27, 29, 1), rgba(27, 27, 29, 0));
+}
+
+.cf-menu-scroll.has-above .cf-menu-scroll__fade--top,
+.cf-menu-scroll.has-below .cf-menu-scroll__fade--bottom {
+  opacity: 1;
+}

@@ -1,4 +1,4 @@
-import { createSignal, untrack } from 'solid-js';
+import { createSignal, For, untrack } from 'solid-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Rail } from '../collections/Rail';
 import { PosterCard } from '../focusable/cards';
@@ -10,7 +10,7 @@ import {
   tick,
   type Harness,
 } from '../test/focus-harness';
-import { MenuItem, MenuList } from './Menu';
+import { MENU_ROW_PITCH, MenuItem, MenuList, menuScrollFirst } from './Menu';
 import { Dialog, Sheet } from './Sheet';
 
 let h: Harness | undefined;
@@ -117,5 +117,42 @@ describe('Sheet placement', () => {
     ));
     await tick();
     expect(document.querySelector<HTMLElement>('.cf-sheet__panel')?.style.width).toBe('900px');
+  });
+});
+
+describe('MenuList maxRows', () => {
+  it('computes the first visible row with minimal movement', () => {
+    // 20 rows, 6 visible.
+    expect(menuScrollFirst(0, 0, 20, 6)).toBe(0);
+    expect(menuScrollFirst(0, 4, 20, 6)).toBe(0);
+    expect(menuScrollFirst(0, 5, 20, 6)).toBe(1);
+    expect(menuScrollFirst(1, 12, 20, 6)).toBe(8);
+    // Back up: moves only once the row above would leave the view.
+    expect(menuScrollFirst(8, 10, 20, 6)).toBe(8);
+    expect(menuScrollFirst(8, 8, 20, 6)).toBe(7);
+    // Never beyond the end.
+    expect(menuScrollFirst(8, 19, 20, 6)).toBe(14);
+    expect(menuScrollFirst(0, 3, 4, 6)).toBe(0);
+  });
+
+  it('scrolls a long list to keep the focused row in view and enters on the preferred row', async () => {
+    h = mountWithFocus(() => (
+      <MenuList maxRows={5} preferred={9}>
+        <For each={ITEMS.slice(0, 12)}>{(item) => <MenuItem label={item.name} />}</For>
+      </MenuList>
+    ));
+    await tick();
+    const scroll = document.querySelector<HTMLElement>('.cf-menu-scroll');
+    const track = document.querySelector<HTMLElement>('.cf-menu-scroll__track');
+    expect(scroll?.style.height).toBe(`${String(5 * MENU_ROW_PITCH - 4)}px`);
+    expect(focusedElement()?.textContent).toContain('Film 9');
+    // Row 9 with one row below: rows 6–10 visible.
+    expect(track?.style.transform).toBe(`translate3d(0px, ${String(-6 * MENU_ROW_PITCH)}px, 0px)`);
+    expect(scroll?.classList.contains('has-above')).toBe(true);
+    expect(scroll?.classList.contains('has-below')).toBe(true);
+    await pressN('ArrowDown', 2);
+    expect(focusedElement()?.textContent).toContain('Film 11');
+    expect(track?.style.transform).toBe(`translate3d(0px, ${String(-7 * MENU_ROW_PITCH)}px, 0px)`);
+    expect(scroll?.classList.contains('has-below')).toBe(false);
   });
 });

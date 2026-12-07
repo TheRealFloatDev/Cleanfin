@@ -293,8 +293,11 @@ export interface ItemQuery extends ListOptions {
   readonly recursive?: boolean | undefined;
   /** Default `['SortName']`. */
   readonly sortBy?: readonly ItemSortField[] | undefined;
-  /** Default `Ascending`. */
-  readonly sortOrder?: SortOrder | undefined;
+  /**
+   * Default `Ascending`. One order applies to every `sortBy` key; a list
+   * gives one order per key (e.g. rating descending, then title ascending).
+   */
+  readonly sortOrder?: SortOrder | readonly SortOrder[] | undefined;
   readonly genres?: readonly string[] | undefined;
   readonly years?: readonly number[] | undefined;
   /** `false` → only unwatched, `true` → only watched. */
@@ -375,6 +378,35 @@ export function getCollectionItems(
     ...query,
     parentId: collectionId,
   });
+}
+
+/**
+ * Production years that occur in the user's items (for a year/decade
+ * filter), ascending. `/Years` – optionally restricted to a library and item types.
+ */
+export async function getYears(
+  session: UserSession,
+  options: { parentId?: string; includeItemTypes?: readonly ItemKind[]; signal?: AbortSignal } = {},
+): Promise<number[]> {
+  const result = await session.api.get<BaseItemDtoQueryResult | undefined>('/Years', {
+    query: {
+      userId: session.userId,
+      parentId: options.parentId,
+      includeItemTypes: options.includeItemTypes,
+      recursive: true,
+      sortBy: ['SortName'],
+      sortOrder: 'Ascending',
+      enableImages: false,
+      enableUserData: false,
+    },
+    signal: options.signal,
+  });
+  const years = new Set<number>();
+  for (const dto of result?.Items ?? []) {
+    const year = Number(dto.Name);
+    if (Number.isInteger(year) && year > 0) years.add(year);
+  }
+  return [...years].sort((a, b) => a - b);
 }
 
 /** Genre names available in a library (for grid filters). */

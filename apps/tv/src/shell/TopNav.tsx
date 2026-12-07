@@ -64,10 +64,10 @@ export function TopNav(props: TopNavProps): JSX.Element {
         router.reset('home', { focusNav: true });
         break;
       case 'movies':
-        router.reset('library', { kind: 'movies' });
+        router.reset('library', { kind: 'movies', focusNav: true });
         break;
       case 'shows':
-        router.reset('library', { kind: 'shows' });
+        router.reset('library', { kind: 'shows', focusNav: true });
         break;
       case 'search':
         router.reset('search');

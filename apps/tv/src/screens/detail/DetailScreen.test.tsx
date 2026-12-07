@@ -19,6 +19,7 @@ const state = {
   seasonsFail: false,
   episodesFail: false,
   trailers: [] as MediaItem[],
+  collection: [] as MediaItem[],
 };
 const s1 = item('season-1', { kind: 'Season', name: 'Season 1', indexNumber: 1, seriesId: 'show' });
 const s2 = item('season-2', { kind: 'Season', name: 'Season 2', indexNumber: 2, seriesId: 'show' });
@@ -41,6 +42,7 @@ vi.mock('@cleanfin/core', async (importOriginal) => {
     getFavorites: vi.fn(() => page([])),
     getLatestItems: vi.fn(() => Promise.resolve([state.tile])),
     getItems: vi.fn(() => page([])),
+    getCollectionItems: vi.fn(() => page(state.collection)),
     getItem: vi.fn(() =>
       state.itemFails ? Promise.reject(new Error('offline')) : Promise.resolve(state.tile),
     ),
@@ -74,6 +76,7 @@ beforeEach(() => {
   state.seasonsFail = false;
   state.episodesFail = false;
   state.trailers = [];
+  state.collection = [];
 });
 
 afterEach(() => {
@@ -224,5 +227,40 @@ describe('DetailScreen', () => {
     await settle();
     expect(buttonLabels()).toContain('Play');
     expect(buttonLabels()).not.toContain('Trailer');
+  });
+
+  it('a collection: years and count, plays its first unwatched title, lists its titles', async () => {
+    state.tile = item('box', { kind: 'BoxSet', name: 'The Trilogy' });
+    state.collection = [
+      item('part-1', {
+        name: 'Part One',
+        productionYear: 1977,
+        userData: userData({ played: true }),
+      }),
+      item('part-2', {
+        name: 'Part Two',
+        productionYear: 1980,
+        durationSeconds: 7000,
+        userData: userData({ positionSeconds: 1200 }),
+      }),
+      item('part-3', { name: 'Part Three', productionYear: 1983 }),
+    ];
+    await openDetail();
+    await settle();
+    expect(document.querySelector('.detail-header__facts')?.textContent).toBe(
+      '1977–1983 · 3 Titles',
+    );
+    expect(buttonLabels()).toContain('Resume “Part Two”');
+    expect(buttonLabels()).toContain('Start Over');
+    expect(buttonLabels()).not.toContain('Mark as Watched');
+    expect(focusedLabel()).toContain('Resume “Part Two”');
+    press('ArrowDown');
+    await settle(3);
+    expect(focusedLabel()).toContain('Part One');
+    press('ArrowUp');
+    await settle(3);
+    press('Enter');
+    await settle();
+    expect(document.querySelector('[data-testid=screen-player]')).not.toBeNull();
   });
 });

@@ -173,11 +173,13 @@ getEpisodes(s, seriesId, { seasonId?, startIndex?, limit? }): Promise<Page<Media
 getNextEpisode(s, seriesId): Promise<MediaItem | undefined>  // in progress → next unwatched → first
 getSimilarItems(s, itemId, { limit? }): Promise<MediaItem[]>
 getItems(s, query: ItemQuery): Promise<Page<MediaItem>>
-//   ItemQuery { parentId?, includeItemTypes?, recursive?, sortBy?, sortOrder?, genres?, years?,
+//   ItemQuery { parentId?, includeItemTypes?, recursive?, sortBy?, sortOrder? (one, or one per
+//               sortBy key), genres?, years?,
 //               isPlayed? (false = unwatched), isFavorite?, searchTerm?, nameStartsWith?,
 //               personIds?, startIndex?, limit?, fields? }
 getFavorites(s, query?); searchItems(s, term, query?); getCollectionItems(s, boxSetId, query?)
 getGenres(s, { parentId?, includeItemTypes? }): Promise<string[]>
+getYears(s, { parentId?, includeItemTypes? }): Promise<number[]>   // `/Years`, ascending
 setFavorite(s, itemId, isFavorite): Promise<UserData>
 setPlayed(s, itemId, played): Promise<UserData>
 ```

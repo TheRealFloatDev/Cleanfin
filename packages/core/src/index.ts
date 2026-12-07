@@ -138,6 +138,7 @@ export {
   searchItems,
   getCollectionItems,
   getGenres,
+  getYears,
   type ItemQuery,
   type ListOptions,
   type NextUpOptions,

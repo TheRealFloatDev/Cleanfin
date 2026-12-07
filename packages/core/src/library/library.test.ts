@@ -7,6 +7,7 @@ import { toLibrary, toMediaItem } from './mapping';
 import {
   getCollectionItems,
   getFavorites,
+  getGenres,
   getItem,
   getItems,
   getLatestItems,
@@ -17,6 +18,7 @@ import {
   getResumeItems,
   getSeasons,
   getSimilarItems,
+  getYears,
   searchItems,
 } from './queries';
 import { getUserData, setFavorite, setPlayed } from './user-data';
@@ -207,6 +209,34 @@ describe('queries', () => {
       startIndex: '60',
       limit: '60',
       fields: 'PrimaryImageAspectRatio',
+    });
+  });
+
+  it('sends one sort order per sort key', async () => {
+    const { mock, session } = setup();
+    mock.on('GET', '/Items', { Items: [], TotalRecordCount: 0 });
+    await getItems(session, {
+      sortBy: ['CommunityRating', 'SortName'],
+      sortOrder: ['Descending', 'Ascending'],
+    });
+    expect(params(mock, '/Items')).toMatchObject({
+      sortBy: 'CommunityRating,SortName',
+      sortOrder: 'Descending,Ascending',
+    });
+  });
+
+  it('lists the genres and production years of a library', async () => {
+    const { mock, session } = setup();
+    mock.on('GET', '/Genres', { Items: [{ Name: 'Drama' }, { Name: '' }, { Name: 'Horror' }] });
+    mock.on('GET', '/Years', {
+      Items: [{ Name: '1999' }, { Name: '1931' }, { Name: 'n/a' }, { Name: '1931' }, {}],
+    });
+    expect(await getGenres(session, { includeItemTypes: ['Movie'] })).toEqual(['Drama', 'Horror']);
+    expect(await getYears(session, { includeItemTypes: ['Movie'] })).toEqual([1931, 1999]);
+    expect(params(mock, '/Years')).toMatchObject({
+      userId: 'u1',
+      includeItemTypes: 'Movie',
+      recursive: 'true',
     });
   });
 

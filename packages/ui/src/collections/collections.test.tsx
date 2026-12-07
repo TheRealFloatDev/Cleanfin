@@ -10,7 +10,8 @@ import {
   tick,
   type Harness,
 } from '../test/focus-harness';
-import { Grid } from './Grid';
+import { Grid, type GridApi } from './Grid';
+import { imagePreloader } from '../image/preloader';
 import { Rail } from './Rail';
 import { RailList, railSectionHeight, type RailListApi, type RailListFocus } from './RailList';
 
@@ -153,6 +154,108 @@ describe('Grid', () => {
     // Fires again only for the new loaded length.
     while (onEndReached.mock.calls.length === 1 && index() < 240) await pressN('ArrowDown', 1);
     expect(onEndReached).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Grid (positioning, window, api)', () => {
+  const cell = (root: ParentNode, label: string): HTMLElement => {
+    const card = must(root.querySelector<HTMLElement>(`[aria-label^="${label}"]`), label);
+    return must(card.closest<HTMLElement>('.cf-grid__cell'), 'cell');
+  };
+  const translateX = (el: HTMLElement): number =>
+    Number(/translate\(([-\d.]+)px/.exec(el.style.transform)?.[1] ?? NaN);
+
+  it('starts the first column at `inset` and reports the rendered window', async () => {
+    const windows: { first: number; last: number }[] = [];
+    h = mountWithFocus(() => (
+      <Grid
+        id="grid"
+        items={items(600)}
+        columns={6}
+        gapX={50}
+        inset={90}
+        onWindowChange={(w) => windows.push(w)}
+        renderItem={(item, index) => (
+          <PosterCard index={index()} title={item()?.name ?? ''} loading={!item()} />
+        )}
+      />
+    ));
+    await tick();
+    expect(translateX(cell(h.host, 'Item 0'))).toBe(90);
+    expect(translateX(cell(h.host, 'Item 1'))).toBe(90 + 248 + 50);
+    expect(windows[0]?.first).toBe(0);
+    expect((windows[0]?.last ?? 0) % 6).toBe(5);
+    const before = windows.length;
+    await pressN('ArrowDown', 6);
+    expect(windows.length).toBeGreaterThan(before);
+    const last = must(windows[windows.length - 1], 'window');
+    expect(last.first).toBeGreaterThan(0);
+    expect(last.first % 6).toBe(0);
+  });
+
+  it('scrollToTop focuses the same column in the first row', async () => {
+    let api: GridApi | undefined;
+    h = mountWithFocus(() => (
+      <Grid
+        id="grid"
+        items={items(300)}
+        columns={6}
+        apiRef={(a) => {
+          api = a;
+        }}
+        renderItem={(item, index) => (
+          <PosterCard index={index()} title={item()?.name ?? ''} loading={!item()} />
+        )}
+      />
+    ));
+    await tick();
+    const grid = must(api, 'api');
+    expect(grid.scrollToTop()).toBe(false);
+    await pressN('ArrowRight', 2);
+    await pressN('ArrowDown', 5);
+    expect(grid.focusedIndex()).toBe(32);
+    const track = trackOf(h.host, '.cf-grid__track');
+    expect(translateY(track)).toBeLessThan(0);
+    expect(grid.scrollToTop()).toBe(true);
+    await tick();
+    expect(grid.focusedIndex()).toBe(2);
+    expect(translateY(track)).toBe(0);
+    expect(grid.scrollToTop()).toBe(false);
+    // From the second row, the first row is still visible but the grid is scrolled.
+    await pressN('ArrowDown', 1);
+    expect(translateY(track)).toBeLessThan(0);
+    expect(grid.scrollToTop()).toBe(true);
+    await tick();
+    expect(grid.focusedIndex()).toBe(2);
+    expect(translateY(track)).toBe(0);
+    expect(grid.scrollToTop()).toBe(false);
+  });
+
+  it('preloads the row ahead while moving down', async () => {
+    const preload = vi.spyOn(imagePreloader, 'preload').mockImplementation(() => undefined);
+    h = mountWithFocus(() => (
+      <Grid
+        id="grid"
+        items={items(300)}
+        columns={6}
+        buffer={1}
+        imageUrl={(item) => `img/${String(item.id)}`}
+        renderItem={(item, index) => (
+          <PosterCard index={index()} title={item()?.name ?? ''} loading={!item()} />
+        )}
+      />
+    ));
+    await tick();
+    expect(preload).not.toHaveBeenCalled();
+    await pressN('ArrowDown', 1);
+    const urls = preload.mock.calls.map((c) => c[0]);
+    expect(urls).toHaveLength(6);
+    // All beyond what is rendered.
+    for (const url of urls) {
+      const id = Number(url.slice(4));
+      expect(h.host.querySelector(`[aria-label^="Item ${String(id)}"]`)).toBeNull();
+    }
+    preload.mockRestore();
   });
 });
 

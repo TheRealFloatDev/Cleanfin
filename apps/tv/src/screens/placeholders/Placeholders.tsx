@@ -1,9 +1,7 @@
 import { FocusGroup } from '@cleanfin/focus';
 import type { JSX } from 'solid-js';
 import { useI18n } from '../../i18n';
-import type { ScreenProps } from '../../router';
 import { TopNav, type NavKey } from '../../shell/TopNav';
-import type { ScreenParams } from '../params';
 import './placeholders.css';
 
 /*
@@ -24,17 +22,6 @@ function SectionPlaceholder(props: { active: NavKey; title: string; testId: stri
         <p class="ph-section__hint">{t('nav.comingSoon')}</p>
       </div>
     </div>
-  );
-}
-
-export function LibraryScreen(props: ScreenProps<ScreenParams['library']>): JSX.Element {
-  const { t } = useI18n();
-  return (
-    <SectionPlaceholder
-      active={props.params.kind}
-      title={props.params.kind === 'movies' ? t('nav.movies') : t('nav.shows')}
-      testId={`screen-library-${props.params.kind}`}
-    />
   );
 }
 
