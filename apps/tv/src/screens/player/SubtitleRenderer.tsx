@@ -65,7 +65,7 @@ export function SubtitleRenderer(props: SubtitleRendererProps): JSX.Element {
   );
   return (
     <div
-      class={`subs subs--${props.style.size} subs--${props.style.background}`}
+      class={`subs subs--${props.style.size} subs--${props.style.background} subs--${props.style.color} subs--${props.style.position}`}
       classList={{ 'subs--raised': props.raised, 'subs--narrow': props.narrow === true }}
       data-testid="player-subtitles"
       aria-live="off"

@@ -84,7 +84,10 @@ Without a target (or with reduced motion) the push falls back to the plain fade.
 
 Rules for input during transitions:
 
-- `push`/`replace` while a forward transition runs are ignored (double OK).
+- `push`/`replace` of the screen that is opening, with equal params, while its
+  forward transition runs is ignored (double OK on a tile).
+- Any other `push`/`replace` during a transition fast-forwards it (completes it
+  at once) and then navigates: an OK on the incoming page acts immediately.
 - Back during a push reverses it from its current visual state.
 - Back during a pop finishes that pop and starts the next one.
 - `reset` always wins and completes any running transition.
@@ -127,7 +130,7 @@ Missing keys fall back to English, then to the key. Locale follows
 const settings = useSettings();
 settings.settings.subtitleMode; // reactive
 settings.set('themeMusic', true);
-settings.update({ advanced: { dts: true } });
+settings.update({ advanced: { codecs: { dts: 'on' } } });
 settings.reset();
 settings.status(); // 'ok' | 'repaired' | 'migrated' | 'newerVersion'
 ```
@@ -135,8 +138,30 @@ settings.status(); // 'ok' | 'repaired' | 'migrated' | 'newerVersion'
 Stored as `{ version, settings }` under `cleanfin.settings`. Invalid fields are
 repaired individually; data from a newer app version is read but never
 overwritten. Add migrations to `SETTINGS_MIGRATIONS` and bump `SETTINGS_VERSION`.
-Capability overrides (DTS, passthrough, Dolby Vision) are applied at bootstrap
-and need an app restart.
+Capability overrides (per-codec direct play `auto`/`on`/`off`, passthrough) are
+applied at bootstrap (`withCodecOverrides`) and need an app restart; Settings →
+Advanced offers "Restart now" while they differ from the running ones.
+
+Where each setting is consumed:
+
+| Setting                                                                          | Consumer                                             |
+| -------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `language`                                                                       | `I18nProvider` (live)                                |
+| `audioLanguage`, `subtitleLanguage`, `subtitleMode`, `advanced.autoSelectBurnIn` | `playerSettingsFrom` → core track selection          |
+| `autoplayNextEpisode`, `stillWatching`, `maxBitrate`, `advanced.dolbyVisionMkv`  | `playerSettingsFrom` → core player / device profile  |
+| `subtitleStyle`                                                                  | `SubtitleRenderer` (player and the settings preview) |
+| `themeMusic`                                                                     | `useThemeMusic` on the detail page                   |
+| `reduceMotion`                                                                   | `SettingsProvider` → `<html data-cf-motion>` (live)  |
+| `advanced.statsOverlay`                                                          | stats overlay default in `PlayerScreen`              |
+| `advanced.codecs`, `advanced.passthrough`                                        | `bootstrap` (restart)                                |
+
+## Theme music
+
+`useThemeMusic(() => itemId)` (one line in a detail page) plays the item's theme
+song after 1.5 s at rest when Settings → Theme music is on: volume 0.25, 800 ms
+fade-in; 500 ms fade-out on leaving the page, settings off or app hidden; cut at
+once when the player opens. `theme-music/service.ts` is the state machine
+(one shared, injectable audio element, injectable clock); failures stay silent.
 
 ## Session
 

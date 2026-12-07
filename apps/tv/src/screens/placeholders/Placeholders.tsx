@@ -42,10 +42,3 @@ export function SearchScreen(): JSX.Element {
   const { t } = useI18n();
   return <SectionPlaceholder active="search" title={t('nav.search')} testId="screen-search" />;
 }
-
-export function SettingsScreen(): JSX.Element {
-  const { t } = useI18n();
-  return (
-    <SectionPlaceholder active="settings" title={t('nav.settings')} testId="screen-settings" />
-  );
-}

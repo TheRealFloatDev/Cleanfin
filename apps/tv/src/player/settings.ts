@@ -18,8 +18,10 @@ export function playerSettingsFrom(settings: Settings, locale: Locale): PlayerSe
       audioLanguage: settings.audioLanguage ?? undefined,
       subtitleLanguage: settings.subtitleLanguage ?? locale,
       subtitleMode: SUBTITLE_MODES[settings.subtitleMode],
+      autoSelectBurnIn: settings.advanced.autoSelectBurnIn,
     },
     autoplayNextEpisode: settings.autoplayNextEpisode,
+    stillWatchingAfterEpisodes: settings.stillWatching,
     maxStreamingBitrate: settings.maxBitrate ?? undefined,
     deviceProfile: { dolbyVisionMkvStrategy: settings.advanced.dolbyVisionMkv },
   };

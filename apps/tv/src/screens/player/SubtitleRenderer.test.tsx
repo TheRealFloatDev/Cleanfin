@@ -28,7 +28,11 @@ function mount(initial: readonly SubtitleCue[], raised = false) {
   document.body.appendChild(host);
   dispose = render(
     () => (
-      <SubtitleRenderer cues={cues} style={{ size: 'large', background: 'box' }} raised={raised} />
+      <SubtitleRenderer
+        cues={cues}
+        style={{ size: 'large', color: 'yellow', background: 'box', position: 'high' }}
+        raised={raised}
+      />
     ),
     host,
   );
@@ -58,6 +62,8 @@ describe('SubtitleRenderer', () => {
     const root = host.querySelector('[data-testid="player-subtitles"]');
     expect(root?.className).toContain('subs--large');
     expect(root?.className).toContain('subs--box');
+    expect(root?.className).toContain('subs--yellow');
+    expect(root?.className).toContain('subs--high');
     expect(root?.classList.contains('subs--raised')).toBe(true);
   });
 

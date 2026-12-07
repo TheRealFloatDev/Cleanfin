@@ -25,7 +25,7 @@ export function SettingsProvider(props: {
 /**
  * `const settings = useSettings();`
  * read: `settings.settings.autoplayNextEpisode` (reactive),
- * write: `settings.set('themeMusic', true)` / `settings.update({ advanced: { dts: true } })`.
+ * write: `settings.set('themeMusic', true)` / `settings.update({ advanced: { codecs: { dts: 'on' } } })`.
  */
 export function useSettings(): SettingsStore {
   const store = useContext(SettingsContext);

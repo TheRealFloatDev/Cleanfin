@@ -5,6 +5,8 @@ import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SettingsProvider } from './context';
 import {
+  capabilitiesDiffer,
+  capabilityOverridesFrom,
   DEFAULT_SETTINGS,
   parseSettings,
   serializeSettings,
@@ -33,7 +35,7 @@ function memoryStorage(initial: Record<string, string> = {}): KeyValueStorage & 
   return storage;
 }
 
-const stored = (settings: unknown, version = 1): Record<string, string> => ({
+const stored = (settings: unknown, version = 2): Record<string, string> => ({
   [SETTINGS_STORAGE_KEY]: JSON.stringify({ version, settings }),
 });
 
@@ -41,10 +43,18 @@ describe('settings model', () => {
   it('uses the defaults when nothing is stored', () => {
     expect(parseSettings(null)).toEqual({ settings: DEFAULT_SETTINGS, status: 'ok' });
     expect(DEFAULT_SETTINGS.themeMusic).toBe(false);
+    expect(DEFAULT_SETTINGS.stillWatching).toBe(3);
+    expect(DEFAULT_SETTINGS.subtitleStyle).toEqual({
+      size: 'medium',
+      color: 'white',
+      background: 'shadow',
+      position: 'low',
+    });
     expect(DEFAULT_SETTINGS.advanced).toEqual({
       dolbyVisionMkv: 'remux',
-      dts: false,
+      codecs: { hevc: 'auto', av1: 'auto', ac3: 'auto', eac3: 'auto', dts: 'auto', truehd: 'auto' },
       passthrough: true,
+      autoSelectBurnIn: false,
       statsOverlay: false,
     });
   });
@@ -65,13 +75,14 @@ describe('settings model', () => {
   it('keeps valid fields and resets only invalid ones', () => {
     const parsed = parseSettings(
       JSON.stringify({
-        version: 1,
+        version: 2,
         settings: {
           language: 'de',
           themeMusic: 'yes',
           maxBitrate: -1,
-          subtitleStyle: { size: 'large', background: 'neon' },
-          advanced: { dts: true, dolbyVisionMkv: 'magic' },
+          stillWatching: 5,
+          subtitleStyle: { size: 'large', background: 'neon', color: 'pink' },
+          advanced: { codecs: { dts: 'on', av1: 'maybe' }, dolbyVisionMkv: 'magic' },
           audioLanguage: 'deu',
           subtitleLanguage: '<script>',
         },
@@ -81,11 +92,74 @@ describe('settings model', () => {
     expect(parsed.settings.language).toBe('de');
     expect(parsed.settings.themeMusic).toBe(false);
     expect(parsed.settings.maxBitrate).toBeNull();
-    expect(parsed.settings.subtitleStyle).toEqual({ size: 'large', background: 'shadow' });
-    expect(parsed.settings.advanced.dts).toBe(true);
+    expect(parsed.settings.stillWatching).toBe(3);
+    expect(parsed.settings.subtitleStyle).toEqual({
+      size: 'large',
+      color: 'white',
+      background: 'shadow',
+      position: 'low',
+    });
+    expect(parsed.settings.advanced.codecs.dts).toBe('on');
+    expect(parsed.settings.advanced.codecs.av1).toBe('auto');
     expect(parsed.settings.advanced.dolbyVisionMkv).toBe('remux');
     expect(parsed.settings.audioLanguage).toBe('deu');
     expect(parsed.settings.subtitleLanguage).toBeNull();
+  });
+
+  it('migrates v1 data: the DTS switch becomes a codec override, the rest is kept', () => {
+    const v1 = {
+      language: 'de',
+      subtitleMode: 'on',
+      subtitleStyle: { size: 'large', background: 'box' },
+      maxBitrate: 40_000_000,
+      advanced: {
+        dts: true,
+        passthrough: false,
+        dolbyVisionMkv: 'hdr10Fallback',
+        statsOverlay: true,
+      },
+    };
+    const parsed = parseSettings(JSON.stringify({ version: 1, settings: v1 }));
+    expect(parsed.status).toBe('migrated');
+    expect(parsed.settings).toEqual({
+      ...DEFAULT_SETTINGS,
+      language: 'de',
+      subtitleMode: 'on',
+      subtitleStyle: { size: 'large', color: 'white', background: 'box', position: 'low' },
+      maxBitrate: 40_000_000,
+      advanced: {
+        ...DEFAULT_SETTINGS.advanced,
+        codecs: { ...DEFAULT_SETTINGS.advanced.codecs, dts: 'on' },
+        passthrough: false,
+        dolbyVisionMkv: 'hdr10Fallback',
+        statsOverlay: true,
+      },
+    });
+    // DTS off in v1 = automatic (webOS reports no DTS by default).
+    const off = parseSettings(
+      JSON.stringify({ version: 1, settings: { advanced: { dts: false } } }),
+    );
+    expect(off.settings.advanced.codecs.dts).toBe('auto');
+    // No version field = v1; no advanced section at all is fine too.
+    expect(
+      parseSettings(JSON.stringify({ settings: { themeMusic: true } })).settings.themeMusic,
+    ).toBe(true);
+  });
+
+  it('derives the capability overrides and detects changes that need a restart', () => {
+    const custom = {
+      ...DEFAULT_SETTINGS,
+      advanced: {
+        ...DEFAULT_SETTINGS.advanced,
+        codecs: { ...DEFAULT_SETTINGS.advanced.codecs, dts: 'on' as const, hevc: 'off' as const },
+      },
+    };
+    const caps = capabilityOverridesFrom(custom);
+    expect(caps).toEqual({ dts: true, passthrough: true, codecs: { dts: true, hevc: false } });
+    const defaults = capabilityOverridesFrom(DEFAULT_SETTINGS);
+    expect(defaults).toEqual({ dts: false, passthrough: true, codecs: {} });
+    expect(capabilitiesDiffer(defaults, caps)).toBe(true);
+    expect(capabilitiesDiffer(caps, capabilityOverridesFrom(custom))).toBe(false);
   });
 
   it('migrates older versions step by step', () => {
@@ -134,18 +208,24 @@ describe('settings store', () => {
     const storage = memoryStorage();
     const store = createSettingsStore(storage);
     store.set('autoplayNextEpisode', false);
-    store.update({ advanced: { dts: true }, subtitleStyle: { size: 'large' } });
+    store.update({ advanced: { codecs: { dts: 'on' } }, subtitleStyle: { size: 'large' } });
     const raw = JSON.parse(storage.data.get(SETTINGS_STORAGE_KEY) ?? '{}') as {
       version: number;
       settings: typeof DEFAULT_SETTINGS;
     };
-    expect(raw.version).toBe(1);
+    expect(raw.version).toBe(2);
     expect(raw.settings.autoplayNextEpisode).toBe(false);
-    expect(raw.settings.advanced.dts).toBe(true);
+    expect(raw.settings.advanced.codecs.dts).toBe('on');
+    expect(raw.settings.advanced.codecs.truehd).toBe('auto');
     expect(raw.settings.advanced.passthrough).toBe(true);
-    expect(raw.settings.subtitleStyle).toEqual({ size: 'large', background: 'shadow' });
+    expect(raw.settings.subtitleStyle).toEqual({
+      size: 'large',
+      color: 'white',
+      background: 'shadow',
+      position: 'low',
+    });
     expect(createSettingsStore(storage).snapshot()).toEqual(store.snapshot());
-    expect(peekSettings(storage).advanced.dts).toBe(true);
+    expect(peekSettings(storage).advanced.codecs.dts).toBe('on');
   });
 
   it('ignores invalid values and unchanged writes', () => {

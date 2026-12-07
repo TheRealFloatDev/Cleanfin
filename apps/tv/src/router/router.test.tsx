@@ -371,21 +371,58 @@ describe('screen lifecycle', () => {
 });
 
 describe('input during transitions', () => {
-  it('ignores a second push while a push is animating (double OK)', async () => {
-    const { router, runs, manager } = mount();
+  it('ignores a repeated request for the screen that is opening (double OK on a tile)', async () => {
+    const { router, runs } = mount();
     await tick();
-    press('Enter'); // a1 → push b
-    await tick();
+    expect(router.push('b', { n: 1 })).toBe(true);
+    expect(router.push('b', { n: 1 })).toBe(false); // same screen, equal params
+    expect(router.replace('b', { n: 1 })).toBe(false);
     expect(names(router)).toEqual(['a', 'b']);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.cancelled).toBeNull(); // the running flight is left alone
     expect(router.transitioning()).toBe('push');
-    expect(focusedId(manager)).toBe('b-1');
-    press('Enter'); // b-1 → push c, still animating: ignored
-    expect(names(router)).toEqual(['a', 'b']);
-    expect(router.push('c')).toBe(false);
     runs[0]?.finish();
     await tick();
     expect(router.transitioning()).toBeNull();
     expect(router.push('c')).toBe(true);
+  });
+
+  it('acts at once on an action of the incoming screen (fast-forwards the push)', async () => {
+    const { router, runs, manager, host } = mount();
+    await tick();
+    press('Enter'); // a1 → push b
+    await tick();
+    expect(router.transitioning()).toBe('push');
+    expect(focusedId(manager)).toBe('b-1');
+    press('Enter'); // "Play" on b while it still flies in → push c right away
+    await tick();
+    expect(runs[0]?.cancelled).toBe('jump'); // b jumped to its end state
+    expect(names(router)).toEqual(['a', 'b', 'c']);
+    expect(runs).toHaveLength(2);
+    expect(runs[1]?.ctx.entering?.getAttribute('data-screen')).toBe('c');
+    const b = host.querySelector<HTMLElement>('[data-screen="b"]');
+    expect(b?.style.opacity).toBe(''); // not left half-transparent
+    press('Enter'); // c1 has no action: nothing more is pushed
+    await tick();
+    expect(names(router)).toEqual(['a', 'b', 'c']);
+    runs[1]?.finish();
+    await tick();
+    expect(router.transitioning()).toBeNull();
+    expect(focusedId(manager)).toBe('c1');
+  });
+
+  it('fast-forwards a push that has not even started its animation', async () => {
+    const { router, runs, frames, flushFrames } = mount({ manualFrames: true });
+    router.push('b', { n: 2 });
+    expect(router.push('c')).toBe(true);
+    expect(names(router)).toEqual(['a', 'b', 'c']);
+    flushFrames();
+    expect(frames).toHaveLength(0);
+    // Only the second push animates; the first never started.
+    expect(runs.map((r) => r.ctx.entering?.getAttribute('data-screen'))).toEqual(['c']);
+    runs[0]?.finish();
+    await tick();
+    expect(router.transitioning()).toBeNull();
   });
 
   it('sends the incoming screen back from where it is when Back interrupts a push', async () => {
@@ -555,7 +592,7 @@ describe('robustness', () => {
     });
     const { router } = mount({ driver, watchdogMs: 20 });
     router.push('b', { n: 1 });
-    expect(router.push('c')).toBe(false);
+    expect(router.transitioning()).toBe('push');
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(cancelled).toBe(false);
     expect(router.transitioning()).toBeNull();
