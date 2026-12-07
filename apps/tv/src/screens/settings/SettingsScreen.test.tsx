@@ -7,6 +7,7 @@ import { makeProfile } from '../../test-utils';
 import { libraryStorageKey } from '../library/persistence';
 import { expiredProfilesFor } from '../profiles/session-expiry';
 import { recentKey } from '../search/recent';
+import { uiSounds } from '../../ui-sounds/ui-sounds';
 import {
   byTestId,
   focusedText,
@@ -320,5 +321,42 @@ describe('settings screen', () => {
     expect(left).toEqual([]);
     expect(storage.get(recentKey('srv1:other'))).toBe(JSON.stringify(['day']));
     expect(expiredProfilesFor(storage).has('srv1:other')).toBe(true);
+  });
+});
+
+describe('navigation sounds', () => {
+  it('toggles the sounds; the volume is only available while they are on and plays a sample', async () => {
+    const { host } = await openSettings();
+    const engine = uiSounds();
+    const play = vi.spyOn(engine, 'play');
+    expect(label(host, 'uiSounds')).toBe('Navigation Sounds');
+    expect(value(host, 'uiSounds')).toBe('On');
+    expect(value(host, 'uiSoundVolume')).toBe('Medium');
+    expect(row(host, 'uiSoundVolume').getAttribute('aria-disabled')).toBeNull();
+
+    await click(row(host, 'uiSoundVolume'));
+    expect(page(host, 'uiSoundVolume')).not.toBeNull();
+    await click(row(host, 'uiSoundVolume-high'));
+    expect(stored().uiSoundVolume).toBe('high');
+    expect(value(host, 'uiSoundVolume')).toBe('High');
+    expect(engine.volume).toBe('high');
+    expect(play).toHaveBeenCalledWith('select');
+
+    await click(row(host, 'uiSounds'));
+    expect(value(host, 'uiSounds')).toBe('Off');
+    expect(stored().uiSounds).toBe(false);
+    expect(engine.enabled).toBe(false);
+    const volume = row(host, 'uiSoundVolume');
+    expect(volume.getAttribute('aria-disabled')).toBe('true');
+    expect(volume.classList.contains('st-row--disabled')).toBe(true);
+    // Disabled: neither D-pad focus nor a click opens it.
+    await click(volume);
+    expect(page(host, 'uiSoundVolume')).toBeNull();
+    await click(row(host, 'themeMusic'));
+    await step('ArrowDown');
+    expect(focusedText(host)).toBe('settings-row-uiSounds');
+    await step('ArrowDown');
+    expect(focusedText(host)).toBe('settings-row-reduceMotion');
+    play.mockRestore();
   });
 });

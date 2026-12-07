@@ -299,3 +299,29 @@ describe('reduce motion', () => {
     expect(isReducedMotion()).toBe(true);
   });
 });
+
+describe('navigation sound settings', () => {
+  it('are on at medium volume by default', () => {
+    expect(DEFAULT_SETTINGS.uiSounds).toBe(true);
+    expect(DEFAULT_SETTINGS.uiSoundVolume).toBe('medium');
+  });
+
+  it('keep valid values and repair invalid ones', () => {
+    const valid = parseSettings(
+      JSON.stringify({ version: 2, settings: { uiSounds: false, uiSoundVolume: 'high' } }),
+    );
+    expect(valid.status).toBe('ok');
+    expect(valid.settings.uiSounds).toBe(false);
+    expect(valid.settings.uiSoundVolume).toBe('high');
+    const invalid = parseSettings(
+      JSON.stringify({ version: 2, settings: { uiSounds: 'yes', uiSoundVolume: 'loud' } }),
+    );
+    expect(invalid.status).toBe('repaired');
+    expect(invalid.settings.uiSounds).toBe(true);
+    expect(invalid.settings.uiSoundVolume).toBe('medium');
+    const store = createSettingsStore(memoryStorage());
+    store.set('uiSoundVolume', 'low');
+    store.update({ uiSoundVolume: 'max' as never });
+    expect(store.settings.uiSoundVolume).toBe('low');
+  });
+});

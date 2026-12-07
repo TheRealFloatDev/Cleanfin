@@ -26,6 +26,8 @@ export interface SettingsRow {
   /** Subtitle style options: the style the preview shows while this row is focused. */
   readonly preview?: Partial<SubtitleStyle>;
   readonly hidden?: () => boolean;
+  /** Shown dimmed and skipped by focus (e.g. a volume while its sound is off). */
+  readonly disabled?: () => boolean;
   /**
    * Static information (the profile header "demo · Server"): shown like a
    * row but not focusable and without a plate; focus skips it.

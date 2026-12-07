@@ -1,5 +1,6 @@
 import { createProfileStore } from '@cleanfin/core';
 import { createLocalStorage } from '@cleanfin/platform';
+import { createUiSoundEngine, type AudioContextLike, type UiSoundEngine } from '@cleanfin/ui';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -50,7 +51,9 @@ const tick = (): Promise<void> =>
     setTimeout(resolve, 0);
   });
 
-async function start(): Promise<{ services: AppServices; host: HTMLElement }> {
+async function start(
+  uiSounds?: UiSoundEngine,
+): Promise<{ services: AppServices; host: HTMLElement }> {
   services = await bootstrap({ window });
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -59,6 +62,7 @@ async function start(): Promise<{ services: AppServices; host: HTMLElement }> {
     () => (
       <App
         services={s}
+        uiSounds={uiSounds}
         routerOptions={{
           schedule: (cb) => {
             cb();
@@ -178,5 +182,73 @@ describe('App', () => {
     );
     expect(labels).toContain('Löschen');
     expect(labels).not.toContain('Delete');
+  });
+
+  it('ticks on D-pad moves (on-screen keyboard too), follows the setting and ignores the mouse', async () => {
+    const started: string[] = [];
+    const param = () => ({
+      value: 0,
+      setValueAtTime: () => undefined,
+      linearRampToValueAtTime: () => undefined,
+      exponentialRampToValueAtTime: () => undefined,
+    });
+    const node = () => ({ connect: () => undefined, disconnect: () => undefined });
+    const ctx = {
+      currentTime: 0,
+      sampleRate: 8000,
+      state: 'running',
+      destination: node(),
+      resume: () => undefined,
+      suspend: () => undefined,
+      createGain: () => ({ ...node(), gain: param() }),
+      createBiquadFilter: () => ({ ...node(), type: 'lowpass', frequency: param(), Q: param() }),
+      createOscillator: () => {
+        const osc = {
+          ...node(),
+          type: 'sine',
+          frequency: param(),
+          onended: null,
+          start: () => started.push(osc.type),
+          stop: () => undefined,
+        };
+        return osc;
+      },
+      createBufferSource: () => ({
+        ...node(),
+        buffer: null,
+        onended: null,
+        start: () => undefined,
+        stop: () => undefined,
+      }),
+      createBuffer: (_c: number, length: number) => {
+        const data = new Float32Array(length);
+        return { getChannelData: () => data };
+      },
+    };
+    let now = 0;
+    const engine = createUiSoundEngine({
+      createContext: () => ctx as unknown as AudioContextLike,
+      now: () => (now += 1000),
+    });
+    const { host, services: s } = await start(engine);
+    expect(engine.enabled).toBe(true);
+    press('ArrowRight');
+    await tick();
+    expect(started).toEqual(['sine']); // move: one partial
+
+    const key = host.querySelectorAll('.cf-keyboard [data-key]')[5];
+    key?.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 5, clientY: 5 }));
+    await tick();
+    expect(key?.hasAttribute('data-focused')).toBe(true);
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+    key?.dispatchEvent(click);
+    await tick();
+    expect(click.defaultPrevented).toBe(true); // the key was selected …
+    expect(started).toHaveLength(1); // … silently
+
+    s.settings.set('uiSounds', false);
+    press('ArrowLeft');
+    await tick();
+    expect(started).toHaveLength(1);
   });
 });

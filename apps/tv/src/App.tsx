@@ -1,9 +1,11 @@
 import {
+  BACK_SWALLOWED,
   compareDomOrder,
   createFocusManager,
   FocusProvider,
   type FocusManager,
 } from '@cleanfin/focus';
+import type { UiSoundController, UiSoundEngine } from '@cleanfin/ui';
 import { createEffect, ErrorBoundary, on, onCleanup, type JSX } from 'solid-js';
 import type { AppServices } from './bootstrap';
 import { DebugOverlay } from './dev/DebugOverlay';
@@ -36,6 +38,7 @@ import { ExitPrompt } from './shell/ExitPrompt';
 import { createLayers, LayerHost, LayersProvider, type LayersApi } from './shell/layers';
 import { UiTexts } from './shell/UiTexts';
 import { Stage } from './Stage';
+import { bindUiSounds, isPlayerScreen, uiSounds } from './ui-sounds/ui-sounds';
 
 export interface AppProps {
   services: AppServices;
@@ -52,8 +55,13 @@ export interface AppProps {
     /** See `RouterOptions.selectGuardMs`. */
     selectGuardMs?: number;
   };
-  /** Created by the app if not given (tests may pass their own). */
+  /**
+   * Created by the app if not given (tests may pass their own; a manager
+   * passed in reports no navigation sounds).
+   */
   focusManager?: FocusManager;
+  /** Navigation sounds. Default: the app-wide engine (tests pass a fake). */
+  uiSounds?: UiSoundEngine;
 }
 
 /**
@@ -65,8 +73,15 @@ export function App(props: AppProps): JSX.Element {
   // eslint-disable-next-line solid/reactivity -- services are created once
   const services = props.services;
   const { platform, settings, profileStore } = services;
-  // eslint-disable-next-line solid/reactivity -- read once
-  const manager = props.focusManager ?? createFocusManager({ compareOrder: compareDomOrder });
+  /** Set once the router exists (sounds need the active screen). */
+  const sounds: { controller?: UiSoundController } = {};
+  const manager =
+    // eslint-disable-next-line solid/reactivity -- read once
+    props.focusManager ??
+    createFocusManager({
+      compareOrder: compareDomOrder,
+      onNavigate: (event) => sounds.controller?.handle(event),
+    });
   const layers = createLayers();
   // eslint-disable-next-line solid/reactivity -- read once
   const tuning = props.routerOptions ?? {};
@@ -120,11 +135,18 @@ export function App(props: AppProps): JSX.Element {
     },
   });
 
+  sounds.controller = bindUiSounds({
+    // eslint-disable-next-line solid/reactivity -- read once
+    engine: props.uiSounds ?? uiSounds(),
+    settings,
+    isPlayerActive: () => isPlayerScreen(router),
+  });
+
   /** Back that nothing in the focus tree handled (focus outside screens, or none). */
-  const onUnhandledBack = (): boolean => {
+  const onUnhandledBack = (): boolean | typeof BACK_SWALLOWED => {
     const scope = manager.activeScope();
     // A modal layer without its own back handling: swallow, never pop the screen behind it.
-    if (scope !== manager.root && !isScreenScope(scope)) return true;
+    if (scope !== manager.root && !isScreenScope(scope)) return BACK_SWALLOWED;
     return router.back();
   };
 

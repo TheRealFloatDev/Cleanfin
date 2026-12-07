@@ -178,3 +178,21 @@ export { cx } from './util/cx';
 export { whenIdle } from './util/schedule';
 export { createSettler } from './util/settle';
 export type { Settler } from './util/settle';
+
+// UI sounds (WebAudio, synthesised)
+export {
+  UI_SOUND_SPECS,
+  UI_SOUND_VOLUMES,
+  UI_SOUND_VOLUME_GAIN,
+  createUiSoundEngine,
+  defaultAudioContextFactory,
+} from './sound/engine';
+export type {
+  AudioContextLike,
+  UiSound,
+  UiSoundEngine,
+  UiSoundEngineOptions,
+  UiSoundVolume,
+} from './sound/engine';
+export { createUiSoundController } from './sound/controller';
+export type { UiSoundController, UiSoundControllerOptions } from './sound/controller';

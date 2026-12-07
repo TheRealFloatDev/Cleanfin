@@ -689,6 +689,18 @@ export const de: Translation = {
       label: 'Titelmusik',
       description: 'Spielt auf der Seite eines Films oder einer Serie leise die Titelmelodie.',
     },
+    uiSounds: {
+      label: 'Navigationstöne',
+      description:
+        'Leise Töne beim Navigieren mit der Fernbedienung. Während der Wiedergabe bleibt es still.',
+    },
+    uiSoundVolume: {
+      label: 'Lautstärke der Töne',
+      description: 'Wie laut die Navigationstöne klingen. Beim Auswählen hörst du eine Probe.',
+      low: 'Leise',
+      medium: 'Mittel',
+      high: 'Laut',
+    },
     maxBitrate: {
       label: 'Maximale Bitrate',
       description:

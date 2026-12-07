@@ -205,6 +205,15 @@
   margin-top: 40px;
 }
 
+/* Not available right now (a volume while its sound is off): dimmed, never focused. */
+.st-row.st-row--disabled {
+  color: var(--cf-color-text-tertiary);
+}
+
+.st-row.st-row--disabled .st-row__value {
+  color: var(--cf-color-text-tertiary);
+}
+
 /* Information only (profile header): no plate, never focused; secondary text. */
 .st-row.st-row--info {
   height: 56px;

@@ -75,3 +75,24 @@ export interface IndexRange {
   readonly first: number;
   readonly last: number;
 }
+
+/**
+ * What a D-pad / OK / Back command did, for feedback such as UI sounds:
+ * - `move`: focus moved (or a reveal was requested that focus will follow),
+ * - `blocked`: a move hit a real edge (nothing in that direction, a trap or
+ *   an explicit `null` neighbour),
+ * - `select`: a select / long-select handler ran,
+ * - `back`: Back was handled by a node or by the app's fallback.
+ */
+export type NavigateKind = 'move' | 'blocked' | 'select' | 'back';
+
+/** Reported to `FocusManagerOptions.onNavigate`. */
+export interface NavigateEvent {
+  readonly type: NavigateKind;
+  /** Input mode at the time of the command (`pointer` for clicks). */
+  readonly inputMode: InputMode;
+  /** The command comes from holding a key (key repeat), not a fresh press. */
+  readonly repeat: boolean;
+  /** `move` / `blocked`: the direction. */
+  readonly direction?: Direction;
+}

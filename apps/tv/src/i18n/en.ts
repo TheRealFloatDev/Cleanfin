@@ -691,6 +691,17 @@ export const en = {
       label: 'Theme Music',
       description: 'Quietly plays the theme song on the page of a movie or show.',
     },
+    uiSounds: {
+      label: 'Navigation Sounds',
+      description: 'Soft sounds as you move around with the remote. Silent during playback.',
+    },
+    uiSoundVolume: {
+      label: 'Sound Volume',
+      description: 'How loud the navigation sounds are. Picking a level plays a sample.',
+      low: 'Low',
+      medium: 'Medium',
+      high: 'High',
+    },
     maxBitrate: {
       label: 'Maximum Bitrate',
       description:

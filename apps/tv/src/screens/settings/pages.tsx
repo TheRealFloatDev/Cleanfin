@@ -16,7 +16,9 @@ import {
   type ReduceMotionSetting,
   type SettingsStore,
   type SubtitleStyle,
+  type UiSoundVolumeSetting,
 } from '../../settings';
+import { previewUiSoundVolume } from '../../ui-sounds/ui-sounds';
 import { IconUnlocked } from '../onboarding/insecure';
 import { summarizeCapabilities } from './device-info';
 import type { SettingsPage, SettingsRow } from './types';
@@ -217,6 +219,32 @@ export function mainPage(ctx: PagesContext): SettingsPage {
         s.set('themeMusic', value);
       },
     }),
+    toggleRow(ctx, {
+      key: 'uiSounds',
+      label: () => t('settingsScreen.uiSounds.label'),
+      description: () => t('settingsScreen.uiSounds.description'),
+      current: () => st.uiSounds,
+      set: (value) => {
+        s.set('uiSounds', value);
+      },
+    }),
+    {
+      ...choiceRow<UiSoundVolumeSetting>(ctx, {
+        key: 'uiSoundVolume',
+        label: () => t('settingsScreen.uiSoundVolume.label'),
+        description: () => t('settingsScreen.uiSoundVolume.description'),
+        options: (['low', 'medium', 'high'] as const).map((value) => ({
+          value,
+          label: () => t(`settingsScreen.uiSoundVolume.${value}`),
+        })),
+        current: () => st.uiSoundVolume,
+        set: (value) => {
+          s.set('uiSoundVolume', value);
+          previewUiSoundVolume(value);
+        },
+      }),
+      disabled: () => !st.uiSounds,
+    },
     choiceRow<ReduceMotionSetting>(ctx, {
       key: 'reduceMotion',
       label: () => t('settingsScreen.reduceMotion.label'),

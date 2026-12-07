@@ -101,6 +101,7 @@ function Row(props: {
 }): JSX.Element {
   let el: HTMLDivElement | undefined;
   const focusable = createFocusable({
+    disabled: () => props.row.disabled?.() === true,
     onFocus: (reason) => {
       if (el) props.onFocus(el, reason);
     },
@@ -121,9 +122,13 @@ function Row(props: {
         focusable.ref(element);
       }}
       class="st-row"
-      classList={{ 'st-row--spaced': props.row.spaced === true }}
+      classList={{
+        'st-row--spaced': props.row.spaced === true,
+        'st-row--disabled': props.row.disabled?.() === true,
+      }}
       role={props.checks ? 'menuitemradio' : 'button'}
       aria-checked={props.checks ? (props.row.checked?.() ? 'true' : 'false') : undefined}
+      aria-disabled={props.row.disabled?.() === true ? 'true' : undefined}
       data-testid={`settings-row-${props.row.key}`}
     >
       <div class="st-row__content">{content()}</div>

@@ -67,7 +67,10 @@ export interface InputControllerOptions {
   watchdog?: Partial<KeyWatchdogOptions>;
   /** Hold time of OK that triggers `onLongSelect`, ms. Default 500. */
   longPressMs?: number;
-  /** Called when no node handled back. Return `true` to mark the key as handled. */
+  /**
+   * Called when no node handled back. Return `true` to mark the key as
+   * handled, `'swallow'` (`BACK_SWALLOWED`) to consume it without effect.
+   */
   onUnhandledBack?: () => unknown;
   /** Frame scheduler. Default `requestAnimationFrame`. */
   requestFrame?: (callback: () => void) => unknown;
@@ -167,17 +170,17 @@ export function createInputController(
   const onFrame = (): void => {
     frameBusy = false;
     const next = queue.shift();
-    if (next) runMove(next);
+    if (next) runMove(next, false);
   };
 
-  function runMove(dir: Direction): void {
+  function runMove(dir: Direction, repeat: boolean): void {
     frameBusy = true;
     requestFrame(onFrame);
-    manager.move(dir);
+    manager.move(dir, { repeat });
   }
 
   function requestMove(dir: Direction): void {
-    if (!frameBusy) runMove(dir);
+    if (!frameBusy) runMove(dir, false);
     else if (queue.length < MAX_QUEUED_MOVES) queue.push(dir);
   }
 
@@ -205,7 +208,7 @@ export function createInputController(
       return;
     }
     // Skip (do not queue) if a move is still waiting for its frame.
-    if (!frameBusy) runMove(held);
+    if (!frameBusy) runMove(held, true);
     repeatTimer = setTimeout(onRepeatTimer, currentInterval);
     currentInterval = Math.max(repeat.minInterval, currentInterval * repeat.acceleration);
   };
@@ -317,9 +320,7 @@ export function createInputController(
       return;
     }
     const handled =
-      action === 'back'
-        ? manager.back() || options.onUnhandledBack?.() === true
-        : manager.media(action);
+      action === 'back' ? manager.back(options.onUnhandledBack) : manager.media(action);
     down.set(action, { last: now, handled });
     if (handled) e.preventDefault();
   };

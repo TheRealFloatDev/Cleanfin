@@ -252,6 +252,31 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
       nach 1,5 s leise (Autoplay ohne Nutzergeste muss auf webOS erlaubt sein), blendet
       beim Verlassen aus, bricht beim Player-Start sofort ab. _Notieren:_ ob Autoplay
       blockiert wird (Konsole: `NotAllowedError`).
+- [ ] **Navigationstöne: Klang und Latenz.** _Tun:_ Einstellung „Navigationstöne" an
+      (Standard), auf der Startseite mit dem Steuerkreuz durch eine Reihe gehen, am
+      Reihenanfang weiter nach links drücken, OK auf einer Kachel, Zurück. _Erwartet:_
+      kurzer weicher Tick beim Bewegen, etwas vollerer Doppelton bei OK, tieferer
+      fallender Ton bei Zurück, gedämpftes „Tock" am Rand; Ton und Fokus wirken
+      gleichzeitig (kein hörbarer Versatz), kein Knacksen, auch nicht beim ersten
+      Tastendruck nach 10 s Pause (dann wird der Audio-Kontext erst geweckt).
+      _Notieren:_ spürbare Verzögerung, Knackser, zu laut/zu leise je Stufe.
+- [ ] **Navigationstöne: Taste gehalten.** _Tun:_ Steuerkreuz in einer langen Reihe
+      oder in den Einstellungen gedrückt halten. _Erwartet:_ gleichmäßiges, leiseres
+      Ticken (höchstens etwa alle 70 ms), am Ende genau ein „Tock". _Notieren:_ ob
+      Töne ausfallen, sich stauen oder hinterherlaufen.
+- [ ] **Navigationstöne: Lautsprecher und eARC.** _Tun:_ einmal über die
+      TV-Lautsprecher, einmal über eine Soundbar/AVR per (e)ARC, dort mit
+      Audioausgabe „PCM" und mit „Passthrough/Auto" (Erweitert → Passthrough an).
+      Lautstärke-Stufen Leise/Mittel/Laut durchprobieren (die Wahl spielt eine Probe).
+      _Erwartet:_ überall hörbar, aber deutlich leiser als Filmton; bei Passthrough
+      keine Aussetzer oder Umschaltgeräusche der Soundbar (der Ton ist Stereo-PCM).
+      _Notieren:_ Ausgabe-Einstellung des TVs, ob die Soundbar beim ersten Ton
+      umschaltet/klickt oder den Anfang verschluckt.
+- [ ] **Navigationstöne: still im Player und mit Zeiger.** _Tun:_ Film starten,
+      OSD/Panel mit dem Steuerkreuz bedienen, mit Zurück verlassen; danach mit der
+      Magic Remote zeigen und klicken. _Erwartet:_ im Player und beim Verlassen kein
+      Ton, Filmton (auch Passthrough/Dolby) ungestört; Zeigen und Klicken sind still.
+      Nach „Navigationstöne: Aus" ist auch das Steuerkreuz still.
 
 ## 10. Ergebnis
 

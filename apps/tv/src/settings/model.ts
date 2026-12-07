@@ -13,6 +13,8 @@ export type SubtitleBackground = 'none' | 'shadow' | 'box';
 /** Height of bottom subtitles above the lower edge of the picture. */
 export type SubtitlePosition = 'low' | 'middle' | 'high';
 export type ReduceMotionSetting = 'system' | 'on' | 'off';
+/** Volume step of the navigation sounds. */
+export type UiSoundVolumeSetting = 'low' | 'medium' | 'high';
 /** Same values as `DolbyVisionMkvStrategy` in `@cleanfin/core`. */
 export type DolbyVisionMkvSetting = 'remux' | 'hdr10Fallback' | 'directPlay';
 /** "Still watching?" after this many automatically started episodes; `0` = never ask. */
@@ -66,6 +68,9 @@ export interface Settings {
   readonly stillWatching: StillWatchingSetting;
   /** Play the theme song on detail pages (off by default). */
   readonly themeMusic: boolean;
+  /** Soft navigation sounds for the remote's D-pad, OK and Back (on by default). */
+  readonly uiSounds: boolean;
+  readonly uiSoundVolume: UiSoundVolumeSetting;
   /** Max streaming bitrate in bit/s; `null` = automatic. */
   readonly maxBitrate: number | null;
   /** `system` follows `prefers-reduced-motion`. */
@@ -91,6 +96,8 @@ export const DEFAULT_SETTINGS: Settings = {
   autoplayNextEpisode: true,
   stillWatching: 3,
   themeMusic: false,
+  uiSounds: true,
+  uiSoundVolume: 'medium',
   maxBitrate: null,
   reduceMotion: 'system',
   advanced: {
@@ -251,6 +258,8 @@ export function sanitize(
     autoplayNextEpisode: pick('autoplayNextEpisode', f.autoplayNextEpisode, isBoolean),
     stillWatching: pick('stillWatching', f.stillWatching, isStillWatching),
     themeMusic: pick('themeMusic', f.themeMusic, isBoolean),
+    uiSounds: pick('uiSounds', f.uiSounds, isBoolean),
+    uiSoundVolume: pick('uiSoundVolume', f.uiSoundVolume, oneOf(['low', 'medium', 'high'])),
     maxBitrate: pick('maxBitrate', f.maxBitrate, isBitrateOrNull),
     reduceMotion: pick('reduceMotion', f.reduceMotion, oneOf(['system', 'on', 'off'])),
     advanced: {

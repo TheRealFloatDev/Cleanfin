@@ -31,6 +31,7 @@ export {
   type SubtitlePosition,
   type SubtitleSize,
   type SubtitleStyle,
+  type UiSoundVolumeSetting,
 } from './model';
 export {
   createSettingsStore,

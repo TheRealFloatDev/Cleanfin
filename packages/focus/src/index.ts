@@ -9,6 +9,8 @@ export type {
   InputAction,
   InputMode,
   MediaAction,
+  NavigateEvent,
+  NavigateKind,
   Orientation,
   Rect,
   Subscribable,
@@ -16,6 +18,7 @@ export type {
 } from './types';
 export { directionalScore } from './geometry';
 export {
+  BACK_SWALLOWED,
   createFocusManager,
   type FocusContainer,
   type FocusContainerOptions,
@@ -29,6 +32,7 @@ export {
   type FocusScope as FocusScopeNode,
   type FocusScopeOptions as CoreFocusScopeOptions,
   type MediaHandler,
+  type MoveOptions,
   type NeighborOverride,
   type NodeRef,
   SELECT_KEY_CLICK_GRACE_MS,

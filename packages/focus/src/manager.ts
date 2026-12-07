@@ -8,6 +8,8 @@ import type {
   InputAction,
   InputMode,
   MediaAction,
+  NavigateEvent,
+  NavigateKind,
   Orientation,
   Rect,
   Subscribable,
@@ -228,7 +230,34 @@ export interface FocusManagerOptions {
   schedule?: (callback: () => void) => void;
   /** Orientation of the root scope. Default `'vertical'`. */
   rootOrientation?: Orientation;
+  /**
+   * Feedback hook (e.g. UI sounds), called after a command took effect:
+   * - `move` when `move()` moved focus or requested a reveal; also when an
+   *   `onDirection` handler consumed the key *and* focus changed meanwhile
+   *   (a handler that only scrolls or adjusts a value reports nothing),
+   * - `blocked` when a move hit a real edge – never when nothing is focused
+   *   or an open modal is still waiting for its content,
+   * - `select` when a select or long-select handler ran (not when a
+   *   `canSelect` guard swallowed it or no handler exists),
+   * - `back` when a node's `onBack` or the `back()` fallback handled Back
+   *   (not when the fallback only swallowed the key).
+   * Errors thrown by the listener are caught.
+   */
+  onNavigate?: (event: NavigateEvent) => void;
 }
+
+/** Details of a `move()` call. */
+export interface MoveOptions {
+  /** The move comes from holding the key (reported in `NavigateEvent.repeat`). */
+  readonly repeat?: boolean;
+}
+
+/**
+ * Result of the fallback passed to `back()`: `true` = handled, `'swallow'` =
+ * the key is consumed but nothing happened (no `back` event), anything else
+ * = not handled.
+ */
+export const BACK_SWALLOWED = 'swallow';
 
 /** Return `true` if the action was handled (stops propagation down the stack). */
 export type MediaHandler = (action: MediaAction) => unknown;
@@ -274,12 +303,17 @@ export interface FocusManager {
   focus(target: NodeRef, reason?: FocusReason): boolean;
   focusIndex(container: FocusContainer, index: number, reason?: FocusReason): boolean;
   /** D-pad movement. Returns `true` if focus moved, a reveal was requested or a handler consumed it. */
-  move(dir: Direction): boolean;
+  move(dir: Direction, options?: MoveOptions): boolean;
   /** Runs `onSelect` of the focused leaf or its nearest ancestor that has one. */
   select(): boolean;
   /** Like `select` for `onLongSelect`; `false` if no handler (caller may then fall back to select). */
   longSelect(): boolean;
-  back(): boolean;
+  /**
+   * Offers Back to the focused leaf and its ancestors (up to the modal
+   * boundary). If none handles it, `fallback` runs (the app's router back):
+   * see {@link BACK_SWALLOWED} for its result.
+   */
+  back(fallback?: () => unknown): boolean;
   media(action: MediaAction): boolean;
   /**
    * Offers wheel input to `target` (the node under the pointer, else the
@@ -484,6 +518,7 @@ class ManagerImpl implements FocusManager {
 
   private compareOrder: (a: FocusNode, b: FocusNode) => number;
   private readonly schedule: (callback: () => void) => void;
+  private readonly onNavigate: ((event: NavigateEvent) => void) | undefined;
   private readonly ids = new Map<string, NodeImpl>();
   /** Earlier holders of duplicated ids (rare; only populated on duplicates). */
   private readonly shadowedIds = new Map<string, NodeImpl[]>();
@@ -544,6 +579,7 @@ class ManagerImpl implements FocusManager {
   constructor(options: FocusManagerOptions) {
     this.compareOrder = options.compareOrder ?? ((a, b) => impl(a).seq - impl(b).seq);
     this.schedule = options.schedule ?? defaultSchedule;
+    this.onNavigate = options.onNavigate;
     this.root = new ContainerImpl(
       this,
       null,
@@ -1420,17 +1456,24 @@ class ManagerImpl implements FocusManager {
     return true;
   }
 
-  move(dir: Direction): boolean {
+  move(dir: Direction, options?: MoveOptions): boolean {
     if (this.flushQueued) this.flush();
     const leaf = this.focusedLeaf;
     if (!leaf?.alive) return false;
     const boundary = this.modalRoot();
     // A modal is waiting for its content: nothing to navigate yet.
     if (!this.isInside(leaf, boundary)) return false;
+    const repeat = options?.repeat === true;
 
     // Handlers of the visibly focused leaf apply, also during a pending reveal.
     for (let n: NodeImpl | null = leaf; n; n = n.parent) {
-      if (n.options.onDirection?.(dir) === true) return true;
+      if (n.options.onDirection?.(dir) === true) {
+        // Consumed: feedback only if the handler moved focus itself (e.g.
+        // "left at the row start → keyboard"); scrubbing or scrolling a
+        // text in place stays silent.
+        if (this.focusedLeaf !== leaf) this.emit('move', repeat, dir);
+        return true;
+      }
       if (n === boundary) break;
     }
 
@@ -1438,7 +1481,24 @@ class ManagerImpl implements FocusManager {
     const moved = this.navigateFrom(leaf, dir, boundary);
     this.reason = 'restore';
     if (moved) this.dropEnterIntent();
+    this.emit(moved ? 'move' : 'blocked', repeat, dir);
     return moved;
+  }
+
+  private emit(type: NavigateKind, repeat: boolean, direction?: Direction): void {
+    const listener = this.onNavigate;
+    if (!listener) return;
+    const event: NavigateEvent = {
+      type,
+      inputMode: this.modeStore.get(),
+      repeat,
+      ...(direction ? { direction } : {}),
+    };
+    try {
+      listener(event);
+    } catch (error) {
+      if (DEV) devWarn(`onNavigate threw: ${String(error)}`);
+    }
   }
 
   private navigateFrom(leaf: LeafImpl, dir: Direction, boundary: ContainerImpl): boolean {
@@ -1597,6 +1657,7 @@ class ManagerImpl implements FocusManager {
       const handler = n.options.onSelect;
       if (handler) {
         handler(leaf);
+        this.emit('select', false);
         return true;
       }
       if (n === boundary) break;
@@ -1614,6 +1675,7 @@ class ManagerImpl implements FocusManager {
       const handler = n.options.onLongSelect;
       if (handler) {
         handler(leaf);
+        this.emit('select', false);
         return true;
       }
       if (n === boundary) break;
@@ -1621,16 +1683,24 @@ class ManagerImpl implements FocusManager {
     return false;
   }
 
-  back(): boolean {
+  back(fallback?: () => unknown): boolean {
     if (this.flushQueued) this.flush();
     const boundary = this.modalRoot();
     // While a modal waits for content, its own onBack still works.
     const start: NodeImpl = this.activeLeaf(boundary) ?? boundary;
     for (let n: NodeImpl | null = start; n; n = n.parent) {
-      if (n.options.onBack?.() === true) return true;
+      if (n.options.onBack?.() === true) {
+        this.emit('back', false);
+        return true;
+      }
       if (n === boundary) break;
     }
-    return false;
+    if (!fallback) return false;
+    const result = fallback();
+    if (result === BACK_SWALLOWED) return true;
+    if (result !== true) return false;
+    this.emit('back', false);
+    return true;
   }
 
   wheel(target: FocusNode | null, input: WheelInput): boolean {

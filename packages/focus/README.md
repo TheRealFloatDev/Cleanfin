@@ -288,6 +288,7 @@ createFocusManager(options?: {
   compareOrder?: (a: FocusNode, b: FocusNode) => number; // default creation order
   schedule?: (cb: () => void) => void;                   // default queueMicrotask
   rootOrientation?: Orientation;                         // default 'vertical'
+  onNavigate?: (event: NavigateEvent) => void;           // feedback hook, see below
 }): FocusManager
 
 interface FocusManager {
@@ -301,10 +302,10 @@ interface FocusManager {
   activeScope(): FocusScopeNode;                // topmost active scope (root if none)
   focus(target: FocusNode | string, reason?: FocusReason): boolean;   // default 'programmatic'
   focusIndex(container: FocusContainer, index: number, reason?: FocusReason): boolean;
-  move(dir: Direction): boolean;
+  move(dir: Direction, options?: { repeat?: boolean }): boolean;
   select(): boolean;                // bubbling onSelect
   longSelect(): boolean;            // bubbling onLongSelect; false if none
-  back(): boolean;
+  back(fallback?: () => unknown): boolean; // fallback: true = handled, BACK_SWALLOWED = consumed
   media(action: MediaAction): boolean;
   wheel(target: FocusNode | null, input: WheelInput): boolean; // null = focused leaf
   dispatch(action: InputAction): boolean;
@@ -333,6 +334,19 @@ interface FocusContainer extends FocusNode {
 }
 interface FocusScopeNode extends FocusContainer { active: boolean; setActive(active: boolean): void }
 ```
+
+`onNavigate` reports what a command did, after it took effect, as
+`{ type, inputMode, repeat, direction? }` (UI sounds use it):
+
+| `type`    | when                                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `move`    | `move()` moved focus or requested a reveal; a consuming `onDirection` only if focus changed                               |
+| `blocked` | a move hit a real edge (nothing there, trap, `null` neighbour) – not when nothing is focused or a modal waits for content |
+| `select`  | a select / long-select handler ran (not when `canSelect` swallowed it)                                                    |
+| `back`    | a node's `onBack` or the `back()` fallback handled Back (not `BACK_SWALLOWED`)                                            |
+
+`inputMode` is `pointer` for clicks; `repeat` is set by the input controller
+for moves of a held key.
 
 Core options are the `FocusableOptions` / `FocusGroupOptions` above with plain
 values (`getRect`, `visibleRange`, `onRevealIndex` and all `on…` callbacks are
