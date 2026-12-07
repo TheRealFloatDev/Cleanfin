@@ -176,6 +176,7 @@ describe('createUserDataActions', () => {
     expect(keys).toEqual([
       queryKeys.home(session),
       queryKeys.item(session, 'e'),
+      session.key('library'),
       queryKeys.series(session, 'show'),
       queryKeys.item(session, 'show'),
     ]);

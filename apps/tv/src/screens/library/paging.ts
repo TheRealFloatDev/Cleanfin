@@ -18,6 +18,15 @@ import { QueryObserver, type QueryClient, type QueryKey } from '@tanstack/solid-
  * - A page that leaves the window *before* its data arrived is dropped: its
  *   request is cancelled (the query function consumes the abort signal), so
  *   holding a key through 2000 items does not queue a request per page.
+ *
+ * Pages are fetched at different times, so the server list may have changed
+ * in between (an item added, a favourite removed under "My List"). Positions
+ * would then shift between pages: holes and duplicates. So whenever a page
+ * comes back with a different total, or a loaded page was refetched (refresh
+ * on return, a user-data change), all other cached pages of the selection are
+ * invalidated: the ones in view refetch at once (their items stay until
+ * replaced), the others as soon as they are in view again. Items that still
+ * appear twice are shown once (the newer page wins) as a safety net.
  */
 
 export interface PageWindow {
@@ -51,6 +60,13 @@ export function assembleItems<T>(
   pages: ReadonlyMap<number, Page<T>>,
   pageSize: number,
   total: number,
+  dedupe?: {
+    readonly id: (item: T) => string;
+    /** Page indices, preferred (newest) first: their copy of a duplicate is kept. */
+    readonly order: readonly number[];
+    /** Receives the pages whose copy of a duplicate was dropped. */
+    readonly dropped?: (page: number) => void;
+  },
 ): (T | undefined)[] {
   let length = 0;
   for (const [index, page] of pages) {
@@ -58,10 +74,25 @@ export function assembleItems<T>(
   }
   length = Math.min(length, total);
   const items = new Array<T | undefined>(length);
-  for (const [index, page] of pages) {
+  const seen = dedupe ? new Set<string>() : undefined;
+  const order = dedupe ? dedupe.order : [...pages.keys()];
+  for (const index of order) {
+    const page = pages.get(index);
+    if (!page) continue;
     const offset = index * pageSize;
     const n = Math.min(page.items.length, length - offset);
-    for (let i = 0; i < n; i++) items[offset + i] = page.items[i];
+    for (let i = 0; i < n; i++) {
+      const item = page.items[i];
+      if (item !== undefined && seen && dedupe) {
+        const id = dedupe.id(item);
+        if (seen.has(id)) {
+          dedupe.dropped?.(index);
+          continue;
+        }
+        seen.add(id);
+      }
+      items[offset + i] = item;
+    }
   }
   return items;
 }
@@ -76,6 +107,8 @@ export interface PagedListOptions<T> {
   readonly fetchPage: (page: number, signal: AbortSignal) => Promise<Page<T>>;
   /** Called (at most once per microtask) whenever items, total or status may have changed. */
   readonly onChange: () => void;
+  /** Item identity: an item that two pages both list is shown once. */
+  readonly getId?: (item: T) => string;
 }
 
 export interface PagedSnapshot<T> {
@@ -107,6 +140,8 @@ export class PagedList<T> {
   #scheduled = false;
   #disposed = false;
   #retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Pages invalidated to catch up with a changed list (their refetch is no new change). */
+  readonly #refreshing = new Set<number>();
   #assembled:
     | {
         readonly pages: ReadonlyMap<number, Page<T>>;
@@ -166,11 +201,33 @@ export class PagedList<T> {
       last.pages.size === pages.size &&
       [...pages].every(([index, page]) => last.pages.get(index) === page);
     if (!unchanged) {
+      const getId = this.#options.getId;
+      const stale = new Set<number>();
+      const updatedAt = (index: number): number =>
+        this.#entries.get(index)?.observer.getCurrentResult().dataUpdatedAt ?? 0;
       this.#assembled = {
         pages,
         total,
-        items: total === undefined ? [] : assembleItems(pages, this.#options.pageSize, total),
+        items:
+          total === undefined
+            ? []
+            : assembleItems(
+                pages,
+                this.#options.pageSize,
+                total,
+                getId && {
+                  id: getId,
+                  order: [...pages.keys()].sort((a, b) => updatedAt(b) - updatedAt(a) || a - b),
+                  dropped: (index) => stale.add(index),
+                },
+              ),
       };
+      // A duplicate means the list moved under an older page: bring it up to date.
+      if (stale.size > 0) {
+        queueMicrotask(() => {
+          for (const index of stale) this.#invalidate(index);
+        });
+      }
     }
     return {
       items: this.#assembled?.items ?? [],
@@ -279,11 +336,53 @@ export class PagedList<T> {
   }
 
   #queryOptions(page: number, enabled: boolean) {
+    const queryKey = this.#options.key(page);
     return {
-      queryKey: this.#options.key(page),
-      queryFn: ({ signal }: { signal: AbortSignal }) => this.#options.fetchPage(page, signal),
+      queryKey,
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const had = this.#client.getQueryData(queryKey) !== undefined;
+        const data = await this.#options.fetchPage(page, signal);
+        this.#fetched(page, data, had);
+        return data;
+      },
       enabled,
     };
+  }
+
+  /**
+   * A page arrived from the server. If the list changed since the other pages
+   * were loaded (another total, or a loaded page was refetched for a reason of
+   * its own), the other pages are invalidated.
+   */
+  #fetched(page: number, data: Page<T>, refetch: boolean): void {
+    if (this.#disposed) return;
+    const catchingUp = this.#refreshing.delete(page);
+    let changed = refetch && !catchingUp;
+    if (!changed) {
+      for (const [index, entry] of this.#entries) {
+        if (index === page || this.#refreshing.has(index)) continue;
+        const other = entry.observer.getCurrentResult().data;
+        if (other && other.totalCount !== data.totalCount) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return;
+    for (const [index, entry] of this.#entries) {
+      if (index !== page && entry.observer.getCurrentResult().data) this.#invalidate(index);
+    }
+  }
+
+  /** Marks a loaded page outdated: refetched now if in view, else when it is in view again. */
+  #invalidate(page: number): void {
+    if (this.#disposed || this.#refreshing.has(page) || !this.#entries.has(page)) return;
+    this.#refreshing.add(page);
+    void this.#client.invalidateQueries({
+      queryKey: this.#options.key(page),
+      exact: true,
+      refetchType: 'active',
+    });
   }
 
   #changed(): void {

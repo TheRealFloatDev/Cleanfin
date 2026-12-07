@@ -86,6 +86,8 @@ export interface InternalEntry<P extends ScreenParamsMap = ScreenParamsMap> exte
   readonly instant: boolean;
   /** Set while the entry waits for its enter animation (kept at opacity 0). */
   pendingEnter: boolean;
+  /** When the entry last became the active (top) screen (`options.now` clock). */
+  activeSince: number;
   disposed: boolean;
   setPhase: Setter<ScreenPhase>;
   setPresence: Setter<ScreenPresence>;
@@ -114,7 +116,24 @@ export interface RouterOptions<P extends ScreenParamsMap> {
    * Default 4000; `0` disables it.
    */
   readonly watchdogMs?: number;
+  /**
+   * Input guard (ms): OK/click on a screen is ignored until it has been the
+   * active screen this long, so a quick double OK can never act on a page the
+   * user has not seen yet. Default `SELECT_GUARD_MS`; `0` disables it.
+   */
+  readonly selectGuardMs?: number;
+  /** Clock for the select guard. Default `Date.now`. */
+  readonly now?: () => number;
 }
+
+/**
+ * Minimum time a screen must have been on top before OK/click acts on it.
+ * Long enough to swallow the second press of a double OK (typically
+ * 80–250 ms apart), short enough that a deliberate OK → glance → OK on "Play"
+ * still feels instant – after it, a select during a still-running transition
+ * fast-forwards that transition and acts (`navigateForward`).
+ */
+export const SELECT_GUARD_MS = 350;
 
 /** The router plus internals for `RouterView` and the screen hooks. */
 export interface RouterInternals<P extends ScreenParamsMap> extends Router<P> {
@@ -125,6 +144,8 @@ export interface RouterInternals<P extends ScreenParamsMap> extends Router<P> {
   registerTarget(entry: InternalEntry<P>, name: string, target: SharedTarget | null): void;
   /** Completes any running transition at once (tests, teardown). */
   settle(): void;
+  /** Whether OK/click may act on this screen yet (see `selectGuardMs`). */
+  canSelect(entry: InternalEntry<P>): boolean;
 }
 
 interface Run<P extends ScreenParamsMap> {
@@ -159,6 +180,8 @@ export function createRouter<P extends ScreenParamsMap>(
   const driver = options.driver ?? null;
   const schedule = options.schedule ?? defaultSchedule;
   const watchdogMs = options.watchdogMs ?? DEFAULT_WATCHDOG_MS;
+  const selectGuardMs = options.selectGuardMs ?? SELECT_GUARD_MS;
+  const now = options.now ?? Date.now;
 
   let nextId = 1;
   const [stack, setStack] = createSignal<readonly InternalEntry<P>[]>([]);
@@ -191,6 +214,7 @@ export function createRouter<P extends ScreenParamsMap>(
       shared: navigate?.sharedElement ?? null,
       instant: navigate?.transition === 'none',
       pendingEnter: false,
+      activeSince: now(),
       disposed: false,
     };
   };
@@ -200,6 +224,7 @@ export function createRouter<P extends ScreenParamsMap>(
     const previous = untrack(entry.phase);
     if (previous === phase) return;
     entry.setPhase(phase);
+    if (phase === 'active') entry.activeSince = now();
     if (previous === 'active') runHooks(entry.deactivateHooks);
     else if (phase === 'active') runHooks(entry.activateHooks);
   };
@@ -525,6 +550,9 @@ export function createRouter<P extends ScreenParamsMap>(
     settle: () => {
       if (running) complete(running);
     },
+    canSelect: (entry) =>
+      selectGuardMs <= 0 ||
+      (untrack(entry.phase) === 'active' && now() - entry.activeSince >= selectGuardMs),
   };
 
   if (options.initial)

@@ -48,6 +48,8 @@ export interface AppProps {
     driver?: TransitionDriver;
     schedule?: (cb: () => void) => void;
     maxDepth?: number;
+    /** See `RouterOptions.selectGuardMs`. */
+    selectGuardMs?: number;
   };
   /** Created by the app if not given (tests may pass their own). */
   focusManager?: FocusManager;
@@ -102,6 +104,7 @@ export function App(props: AppProps): JSX.Element {
     maxDepth: tuning.maxDepth,
     driver: tuning.driver ?? defaultTransitionDriver,
     schedule: tuning.schedule,
+    selectGuardMs: tuning.selectGuardMs,
     onExitRequest: () => {
       if (props.onExitRequest) props.onExitRequest();
       else openExitPrompt();

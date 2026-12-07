@@ -25,8 +25,8 @@ describe('libraryQuery', () => {
     expect(libraryQuery('movies', DEFAULT_FILTERS)).toEqual({
       includeItemTypes: ['Movie'],
       recursive: true,
-      sortBy: ['SortName'],
-      sortOrder: ['Ascending'],
+      sortBy: ['SortName', 'DateCreated'],
+      sortOrder: ['Ascending', 'Ascending'],
       genres: undefined,
       years: undefined,
       isPlayed: undefined,
@@ -35,13 +35,13 @@ describe('libraryQuery', () => {
     expect(libraryQuery('shows', DEFAULT_FILTERS).includeItemTypes).toEqual(['Series']);
   });
 
-  it('appends an ascending title tie-breaker to other sorts (stable paging)', () => {
+  it('appends ascending tie-breakers to every sort (stable paging)', () => {
     const q = libraryQuery(
       'movies',
       filters({ sort: { field: 'releaseDate', direction: 'desc' } }),
     );
-    expect(q.sortBy).toEqual(['ProductionYear', 'PremiereDate', 'SortName']);
-    expect(q.sortOrder).toEqual(['Descending', 'Descending', 'Ascending']);
+    expect(q.sortBy).toEqual(['ProductionYear', 'PremiereDate', 'SortName', 'DateCreated']);
+    expect(q.sortOrder).toEqual(['Descending', 'Descending', 'Ascending', 'Ascending']);
     const added = libraryQuery(
       'shows',
       filters({ sort: { field: 'dateAdded', direction: 'asc' } }),

@@ -11,6 +11,7 @@ export {
 } from './context';
 export {
   createRouter,
+  SELECT_GUARD_MS,
   type ResolvedSharedElement,
   type RouterInternals,
   type RouterOptions,

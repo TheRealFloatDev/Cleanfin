@@ -28,6 +28,11 @@
   z-index: 1;
 }
 
+/* The grid on its way out (a new selection is coming) takes no pointer input. */
+.library__body.is-swapping {
+  pointer-events: none;
+}
+
 /* Rows scrolled under the top edge fade out instead of being cut hard. */
 .library__body::after {
   content: '';

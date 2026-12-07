@@ -173,6 +173,8 @@ export interface FocusableOptions {
   /** Bubbles: a group's handler runs for children without their own. */
   onSelect?: (target: FocusLeaf) => void;
   onLongSelect?: (target: FocusLeaf) => void;
+  /** Input guard: selects in this subtree are swallowed while it returns `false`. */
+  canSelect?: FocusNodeOptions['canSelect'];
   onDirection?: FocusNodeOptions['onDirection'];
   onBack?: FocusNodeOptions['onBack'];
 }
@@ -257,6 +259,9 @@ function coreOptions(
     },
     get onLongSelect() {
       return options.onLongSelect;
+    },
+    get canSelect() {
+      return options.canSelect;
     },
     get onDirection() {
       return options.onDirection;

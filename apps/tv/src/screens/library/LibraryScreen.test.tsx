@@ -7,6 +7,7 @@ import { makeProfile } from '../../test-utils';
 import {
   byTestId,
   focusedText,
+  hold,
   settle,
   startApp,
   step,
@@ -18,23 +19,29 @@ import { libraryStorageKey } from './persistence';
 
 const TOTAL = { value: 150 };
 const FAIL = { value: false };
+/** Movies on "My List" (by index). */
+const FAVORITES = new Set<number>();
+/** Extra latency of first-page requests (cross-fade races). */
+const DELAY = { value: 0 };
 
 /** `TOTAL` movies; "unwatched" matches nothing, sorting is echoed in the names. */
 function moviePage(query: ItemQuery): Promise<Page<MediaItem>> {
   if (FAIL.value) return Promise.reject(new Error('offline'));
-  const total = query.isPlayed === false ? 0 : TOTAL.value;
+  let indices = Array.from({ length: TOTAL.value }, (_, i) => i);
+  if (query.isPlayed === false) indices = [];
+  if (query.isFavorite === true) indices = indices.filter((i) => FAVORITES.has(i));
   const start = query.startIndex ?? 0;
-  const items: MediaItem[] = [];
-  for (let i = start; i < Math.min(total, start + (query.limit ?? 60)); i++) {
-    items.push(
-      item(`m${String(i)}`, {
-        name: `Movie ${String(i)}`,
-        productionYear: 1990 + (i % 30),
-        userData: userData({ played: true }),
-      }),
-    );
-  }
-  return Promise.resolve({ items, totalCount: total, startIndex: start });
+  const items = indices.slice(start, start + (query.limit ?? 60)).map((i) =>
+    item(`m${String(i)}`, {
+      name: `Movie ${String(i)}`,
+      productionYear: 1990 + (i % 30),
+      userData: userData({ played: true, isFavorite: FAVORITES.has(i) }),
+    }),
+  );
+  const page = { items, totalCount: indices.length, startIndex: start };
+  return DELAY.value > 0
+    ? new Promise((resolve) => setTimeout(() => resolve(page), DELAY.value))
+    : Promise.resolve(page);
 }
 
 vi.mock('@cleanfin/core', async (importOriginal) => {
@@ -54,6 +61,12 @@ vi.mock('@cleanfin/core', async (importOriginal) => {
     getSimilarItems: vi.fn(() => Promise.resolve([])),
     getGenres: vi.fn(() => Promise.resolve(['Action', 'Comedy', 'Drama'])),
     getYears: vi.fn(() => Promise.resolve([1990, 1995, 2004, 2019])),
+    setFavorite: vi.fn((_s: unknown, id: string, value: boolean) => {
+      const index = Number(id.slice(1));
+      if (value) FAVORITES.add(index);
+      else FAVORITES.delete(index);
+      return Promise.resolve(userData({ played: true, isFavorite: value }));
+    }),
   };
 });
 
@@ -75,6 +88,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   TOTAL.value = 150;
   FAIL.value = false;
+  DELAY.value = 0;
+  FAVORITES.clear();
 });
 
 afterEach(() => {
@@ -121,8 +136,8 @@ describe('LibraryScreen', () => {
     expect(query).toMatchObject({
       includeItemTypes: ['Movie'],
       recursive: true,
-      sortBy: ['SortName'],
-      sortOrder: ['Ascending'],
+      sortBy: ['SortName', 'DateCreated'],
+      sortOrder: ['Ascending', 'Ascending'],
       startIndex: 0,
     });
     expect(byTestId(host, 'library-count')?.textContent).toBe('150 Movies');
@@ -175,7 +190,8 @@ describe('LibraryScreen', () => {
     await crossFade();
     expect(lastQuery()?.isPlayed).toBe(false);
     expect(byTestId(host, 'library-no-matches')).not.toBeNull();
-    expect(pills(host)).toContain('Reset');
+    // One reset at a time: the no-match state has its own button.
+    expect(pills(host)).not.toContain('Reset');
     await step('ArrowDown');
     expect(focusedText(host)).toBe('Reset Filters');
     await step('Enter');
@@ -247,5 +263,79 @@ describe('LibraryScreen', () => {
     expect(host.querySelector('[data-focused]')?.getAttribute('aria-label')).toBe(label);
     // Fresh data: no list request on the way back (pages are still fresh).
     expect(getItems.mock.calls.length).toBe(calls);
+  });
+
+  const focusedLabel = (host: HTMLElement): string | null | undefined =>
+    host.querySelector('[data-focused]')?.getAttribute('aria-label');
+
+  it('a filter toggled and quickly un-toggled keeps the grid, pills, count and storage in agreement', async () => {
+    const host = await openMovies();
+    DELAY.value = 300;
+    await step('ArrowDown');
+    for (let i = 0; i < 4; i++) await step('ArrowRight');
+    expect(focusedText(host)).toBe('My List');
+    await step('Enter'); // on …
+    await wait(60);
+    await step('Enter'); // … and off again before the swap finished
+    await wait(900);
+    await settle();
+    expect(byTestId(host, 'library-no-matches')).toBeNull();
+    expect(byTestId(host, 'library-count')?.textContent).toBe('150 Movies');
+    expect(host.querySelector('#library-favorites.is-selected, .library-pill.is-selected')).toBeNull();
+    const stored = JSON.parse(
+      must(app).services.platform.storage.get(libraryStorageKey('srv1:anna')) ?? '{}',
+    ) as { kinds: { movies: { favorites: boolean } } };
+    expect(stored.kinds.movies.favorites).toBe(false);
+    expect(host.querySelector<HTMLElement>('.library__body')?.style.opacity ?? '').toBe('');
+    expect(focusedText(host)).toBe('My List');
+  });
+
+  it('the grid on its way out takes no input; focus lands on the new grid once it shows', async () => {
+    FAVORITES.add(3);
+    FAVORITES.add(7);
+    const host = await openMovies();
+    DELAY.value = 300;
+    await step('ArrowDown');
+    await step('ArrowRight');
+    await step('ArrowRight');
+    await step('ArrowRight');
+    await step('ArrowRight');
+    await step('Enter'); // My List on: the old grid fades out
+    await wait(50);
+    expect(host.querySelector('.library__body')?.classList.contains('is-swapping')).toBe(true);
+    await step('ArrowDown'); // the going grid is not reachable
+    expect(focusedText(host)).toBe('My List');
+    expect(byTestId(host, 'library-count')?.textContent).toBe('');
+    await wait(700);
+    await settle();
+    expect(host.querySelector('.library__body')?.classList.contains('is-swapping')).toBe(false);
+    expect(byTestId(host, 'library-count')?.textContent).toBe('2 Movies');
+    await step('ArrowDown');
+    expect(focusedLabel(host)).toContain('Movie 3');
+  });
+
+  it('removing a title from My List while the filter is on updates the list in place', async () => {
+    FAVORITES.add(3);
+    FAVORITES.add(7);
+    FAVORITES.add(9);
+    const host = await openMovies();
+    await step('ArrowDown');
+    for (let i = 0; i < 4; i++) await step('ArrowRight');
+    await step('Enter');
+    await crossFade();
+    expect(byTestId(host, 'library-count')?.textContent).toBe('3 Movies');
+    await step('ArrowDown');
+    await step('ArrowRight');
+    expect(focusedLabel(host)).toContain('Movie 7');
+    await hold('Enter');
+    await settle();
+    for (let i = 0; i < 5 && focusedText(host) !== 'Remove from My List'; i++) await step('ArrowDown');
+    expect(focusedText(host)).toBe('Remove from My List');
+    await step('Enter');
+    for (let i = 0; i < 6; i++) await settle();
+    expect(topScreen(host)).toBe('library');
+    expect(byTestId(host, 'library-count')?.textContent).toBe('2 Movies');
+    // Focus stays at its place: now on the next title.
+    expect(focusedLabel(host)).toContain('Movie 9');
   });
 });

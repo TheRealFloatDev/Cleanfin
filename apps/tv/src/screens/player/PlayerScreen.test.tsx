@@ -183,6 +183,7 @@ async function mount(params: ScreenParams['player'] = { itemId: 'ep1' }) {
     schedule: (cb) => {
       cb();
     },
+    selectGuardMs: 0,
   });
   const host = document.createElement('div');
   document.body.appendChild(host);

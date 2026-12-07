@@ -69,6 +69,7 @@ async function startHome(): Promise<HTMLElement> {
           schedule: (cb) => {
             cb();
           },
+          selectGuardMs: 0,
         }}
       />
     ),

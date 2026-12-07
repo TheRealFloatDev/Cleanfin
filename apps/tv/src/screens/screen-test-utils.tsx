@@ -43,7 +43,7 @@ export async function step(key: string): Promise<void> {
 }
 
 export async function startApp(
-  options: { profiles?: readonly Profile[]; active?: string } = {},
+  options: { profiles?: readonly Profile[]; active?: string; selectGuardMs?: number } = {},
 ): Promise<Harness> {
   localStorage.clear();
   if (options.profiles?.length) {
@@ -64,6 +64,9 @@ export async function startApp(
           schedule: (cb) => {
             cb();
           },
+          // Screen tests press OK right after navigating; the double-OK guard
+          // has its own tests (router, App).
+          selectGuardMs: options.selectGuardMs ?? 0,
         }}
       />
     ),

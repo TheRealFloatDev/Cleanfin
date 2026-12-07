@@ -82,6 +82,7 @@ export function useLibraryList(options: LibraryListOptions): LibraryList {
       libraryPageQuery(session, options.kind, options.filters, options.pageSize, page).queryFn({
         signal,
       }),
+    getId: (item) => item.id,
     onChange: () => {
       const snapshot = list.snapshot();
       setItems(snapshot.items);

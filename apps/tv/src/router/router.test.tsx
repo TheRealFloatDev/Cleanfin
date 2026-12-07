@@ -19,6 +19,7 @@ import {
 } from './context';
 import {
   createRouter,
+  SELECT_GUARD_MS,
   type RouterInternals,
   type TransitionContext,
   type TransitionDriver,
@@ -136,6 +137,8 @@ const mapKey = (e: KeyboardEvent): InputAction | null =>
 // ---- harness ---------------------------------------------------------------
 
 let dispose: (() => void) | undefined;
+/** Manual clock for the select guard. */
+const clock = { now: 0 };
 
 interface Harness {
   router: RouterInternals<TestParams>;
@@ -155,6 +158,8 @@ function mount(
     instant?: boolean;
     driver?: TransitionDriver;
     watchdogMs?: number;
+    /** Double-OK guard; default off (most tests press OK right after a push). */
+    selectGuardMs?: number;
   } = {},
 ): Harness {
   const manual = manualDriver();
@@ -175,6 +180,8 @@ function mount(
         },
     onExitRequest: onExit,
     watchdogMs: options.watchdogMs,
+    selectGuardMs: options.selectGuardMs ?? 0,
+    now: () => clock.now,
   });
   const manager = createFocusManager({ compareOrder: compareDomOrder });
   const host = document.createElement('div');
@@ -234,6 +241,7 @@ const screensInDom = (host: HTMLElement): string[] =>
   Array.from(host.querySelectorAll('.cf-screen')).map((el) => el.getAttribute('data-screen') ?? '');
 
 beforeEach(() => {
+  clock.now = 0;
   hooks.length = 0;
   sourceTile = null;
 });
@@ -387,14 +395,50 @@ describe('input during transitions', () => {
     expect(router.push('c')).toBe(true);
   });
 
-  it('acts at once on an action of the incoming screen (fast-forwards the push)', async () => {
-    const { router, runs, manager, host } = mount();
+  it('ignores OK on an incoming screen the user cannot have seen yet (double OK)', async () => {
+    const { router, runs, manager } = mount({ selectGuardMs: SELECT_GUARD_MS });
+    clock.now = 10_000; // the start screen has long been visible
     await tick();
     press('Enter'); // a1 → push b
     await tick();
     expect(router.transitioning()).toBe('push');
     expect(focusedId(manager)).toBe('b-1');
-    press('Enter'); // "Play" on b while it still flies in → push c right away
+    clock.now += 150;
+    press('Enter'); // the quick second OK of a double press: swallowed
+    await tick();
+    expect(names(router)).toEqual(['a', 'b']);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.cancelled).toBeNull(); // the flight goes on undisturbed
+    clock.now += SELECT_GUARD_MS - 150 - 1;
+    press('Enter');
+    await tick();
+    expect(names(router)).toEqual(['a', 'b']);
+  });
+
+  it('lets D-pad movement reach an incoming screen at once', async () => {
+    const { router, manager } = mount({ selectGuardMs: SELECT_GUARD_MS });
+    clock.now = 10_000;
+    await tick();
+    press('Enter');
+    await tick();
+    expect(router.transitioning()).toBe('push');
+    // b has a single button; moving is allowed (handled, no select fired).
+    press('ArrowDown');
+    await tick();
+    expect(focusedId(manager)).toBe('b-1');
+    expect(names(router)).toEqual(['a', 'b']);
+  });
+
+  it('acts on a deliberate OK on the incoming screen (fast-forwards the push)', async () => {
+    const { router, runs, manager, host } = mount({ selectGuardMs: SELECT_GUARD_MS });
+    clock.now = 10_000;
+    await tick();
+    press('Enter'); // a1 → push b
+    await tick();
+    expect(router.transitioning()).toBe('push');
+    expect(focusedId(manager)).toBe('b-1');
+    clock.now += SELECT_GUARD_MS; // OK → glance → OK on "Play" while b still flies in (slow TV)
+    press('Enter');
     await tick();
     expect(runs[0]?.cancelled).toBe('jump'); // b jumped to its end state
     expect(names(router)).toEqual(['a', 'b', 'c']);
@@ -402,6 +446,7 @@ describe('input during transitions', () => {
     expect(runs[1]?.ctx.entering?.getAttribute('data-screen')).toBe('c');
     const b = host.querySelector<HTMLElement>('[data-screen="b"]');
     expect(b?.style.opacity).toBe(''); // not left half-transparent
+    clock.now += SELECT_GUARD_MS;
     press('Enter'); // c1 has no action: nothing more is pushed
     await tick();
     expect(names(router)).toEqual(['a', 'b', 'c']);
@@ -409,6 +454,42 @@ describe('input during transitions', () => {
     await tick();
     expect(router.transitioning()).toBeNull();
     expect(focusedId(manager)).toBe('c1');
+  });
+
+  it('never counts a held OK (OS key repeat) as a second select', async () => {
+    const { router } = mount({ selectGuardMs: SELECT_GUARD_MS });
+    clock.now = 10_000;
+    await tick();
+    key('Enter', 'keydown');
+    for (let i = 0; i < 5; i++) {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }),
+      );
+    }
+    key('Enter', 'keyup');
+    await tick();
+    clock.now += 1000;
+    await tick();
+    expect(names(router)).toEqual(['a', 'b']);
+  });
+
+  it('guards a screen revealed by Back the same way', async () => {
+    const { router } = mount({ selectGuardMs: SELECT_GUARD_MS });
+    clock.now = 10_000;
+    await tick();
+    router.push('b', { n: 1 });
+    router.settle();
+    clock.now += 1000;
+    router.pop();
+    router.settle();
+    await tick();
+    press('Enter');
+    await tick();
+    expect(names(router)).toEqual(['a']);
+    clock.now += SELECT_GUARD_MS;
+    press('Enter');
+    await tick();
+    expect(names(router)).toEqual(['a', 'b']);
   });
 
   it('fast-forwards a push that has not even started its animation', async () => {

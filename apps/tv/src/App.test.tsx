@@ -63,6 +63,7 @@ async function start(): Promise<{ services: AppServices; host: HTMLElement }> {
           schedule: (cb) => {
             cb();
           },
+          selectGuardMs: 0,
         }}
       />
     ),

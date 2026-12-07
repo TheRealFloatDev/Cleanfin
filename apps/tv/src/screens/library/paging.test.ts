@@ -10,9 +10,12 @@ const flush = async (): Promise<void> => {
   for (let i = 0; i < 6; i++) await Promise.resolve();
 };
 
-function pageOf(page: number, total: number): Page<string> {
+/** `shift` items were inserted at the start of the list (later items move back). */
+function pageOf(page: number, total: number, shift = 0): Page<string> {
   const items: string[] = [];
-  for (let i = page * PAGE; i < Math.min(total, (page + 1) * PAGE); i++) items.push(`item-${i}`);
+  for (let i = page * PAGE; i < Math.min(total, (page + 1) * PAGE); i++) {
+    items.push(i < shift ? `new-${i}` : `item-${i - shift}`);
+  }
   return { items, totalCount: total, startIndex: page * PAGE };
 }
 
@@ -24,6 +27,7 @@ interface Call {
 }
 
 function setup(total = 95, { prefetch = 0 } = {}) {
+  const server = { total, shift: 0 };
   // Like the app's defaults: data stays fresh for a while.
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 5 * 60_000 } },
@@ -43,12 +47,13 @@ function setup(total = 95, { prefetch = 0 } = {}) {
           page,
           signal,
           resolve: () => {
-            resolve(pageOf(page, total));
+            resolve(pageOf(page, server.total, server.shift));
           },
           reject,
         });
       }),
     onChange,
+    getId: (item) => item,
   });
   const answer = async (page: number): Promise<void> => {
     const call = [...calls].reverse().find((c) => c.page === page && !c.signal.aborted);
@@ -56,7 +61,7 @@ function setup(total = 95, { prefetch = 0 } = {}) {
     call.resolve();
     await flush();
   };
-  return { client, calls, list, onChange, answer };
+  return { client, calls, list, onChange, answer, server };
 }
 
 let current: ReturnType<typeof setup> | undefined;
@@ -214,5 +219,72 @@ describe('PagedList', () => {
     await answer(9);
     expect(list.snapshot().items).toHaveLength(95);
     expect(list.snapshot().items[94]).toBe('item-94');
+  });
+
+  it('a page with another total invalidates the other pages (in view now, the rest when in view)', async () => {
+    current = setup(95);
+    const { list, calls, answer, server } = current;
+    list.setWindow({ first: 50, last: 59 });
+    await flush();
+    await answer(5);
+    list.setWindow({ first: 0, last: 9 });
+    await flush();
+    await answer(0);
+    // An item was added at the start of the list before page 1 was asked for.
+    server.total = 96;
+    server.shift = 1;
+    list.setWindow({ first: 0, last: 19 });
+    await flush();
+    await answer(1);
+    const opened = (page: number): number => calls.filter((c) => c.page === page).length;
+    expect(opened(0)).toBe(2); // in view: refetched at once
+    expect(opened(5)).toBe(1); // out of view: not yet
+    expect(list.snapshot().items[0]).toBe('item-0'); // old content stays until replaced
+    await answer(0);
+    expect(list.snapshot().items.slice(0, 2)).toEqual(['new-0', 'item-0']);
+    expect(opened(1)).toBe(1); // what caught up does not start another round
+    list.setWindow({ first: 50, last: 59 });
+    await flush();
+    expect(opened(5)).toBe(2);
+    await answer(5);
+    expect(list.snapshot().items[50]).toBe('item-49');
+  });
+
+  it('a refetched page (refresh on return, a changed favourite) invalidates the other pages', async () => {
+    current = setup(95);
+    const { list, calls, answer, client } = current;
+    list.setWindow({ first: 0, last: 19 });
+    await flush();
+    await answer(0);
+    await answer(1);
+    void client.invalidateQueries({ queryKey: ['test', 0], exact: true });
+    await flush();
+    await answer(0);
+    expect(calls.filter((c) => c.page === 1)).toHaveLength(2);
+    await answer(1);
+    // Settled: no further rounds.
+    await flush();
+    expect(calls).toHaveLength(4);
+  });
+
+  it('shows an item listed by two pages once (the newer page wins) and refreshes the older page', async () => {
+    current = setup(95);
+    const { list, calls, answer, client } = current;
+    list.setWindow({ first: 0, last: 19 });
+    await flush();
+    await answer(0);
+    // Page 1 now (wrongly) also lists item-9 – e.g. an item moved between requests.
+    client.setQueryData(['test', 1], {
+      items: ['item-9', ...pageOf(1, 95).items.slice(1)],
+      totalCount: 95,
+      startIndex: 10,
+    });
+    await flush();
+    const items = list.snapshot().items;
+    expect(items.filter((item) => item === 'item-9')).toHaveLength(1);
+    expect(items[10]).toBe('item-9');
+    expect(items[9]).toBeUndefined();
+    await flush();
+    expect(calls.filter((c) => c.page === 0)).toHaveLength(2);
   });
 });

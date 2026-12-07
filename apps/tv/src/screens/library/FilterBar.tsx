@@ -36,6 +36,11 @@ export interface FilterBarProps {
   visible: boolean;
   /** Show the pills (not for an empty library or a load error). */
   pills: boolean;
+  /**
+   * Offer the Reset pill while filters narrow the list. Off while the
+   * no-match state shows its own "Reset Filters" button: one reset at a time.
+   */
+  reset: boolean;
 }
 
 /**
@@ -113,7 +118,7 @@ export function FilterBar(props: FilterBarProps): JSX.Element {
               props.onChange({ ...props.filters, favorites: !props.filters.favorites });
             }}
           />
-          <Show when={hasActiveFilters(props.filters)}>
+          <Show when={props.reset && hasActiveFilters(props.filters)}>
             <Pill
               id="library-reset"
               label={t('library.reset')}

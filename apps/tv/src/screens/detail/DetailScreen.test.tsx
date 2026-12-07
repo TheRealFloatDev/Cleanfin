@@ -130,6 +130,7 @@ async function openDetail(): Promise<AppServices> {
           schedule: (cb) => {
             cb();
           },
+          selectGuardMs: 0,
         }}
       />
     ),
