@@ -197,6 +197,18 @@
   margin-top: 40px;
 }
 
+/* A collection's main button says "Play"; the title it plays is named here. */
+.detail-header__target {
+  margin: 20px 0 0;
+  max-width: 900px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  color: var(--cf-color-text-secondary);
+}
+
 /* ---- Episodes ------------------------------------------------------------------------ */
 
 .episodes__seasons {

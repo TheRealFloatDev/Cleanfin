@@ -1,4 +1,5 @@
 import { createProfileStore, type MediaItem } from '@cleanfin/core';
+import * as core from '@cleanfin/core';
 import type * as Core from '@cleanfin/core';
 import { createLocalStorage } from '@cleanfin/platform';
 import { render } from 'solid-js/web';
@@ -115,7 +116,7 @@ const selectedPill = (): string | null =>
   document.querySelector('.episodes__pill.is-selected')?.textContent ?? null;
 
 /** Starts the app, waits for home and opens the page of the (only) tile. */
-async function openDetail(): Promise<AppServices> {
+async function openDetail(options: { thenPlay?: boolean } = {}): Promise<AppServices> {
   const store = createProfileStore(createLocalStorage(window));
   store.saveProfile(makeProfile('anna'));
   services = await bootstrap({ window });
@@ -140,12 +141,23 @@ async function openDetail(): Promise<AppServices> {
   s.profileStore.setActiveProfile('srv1:anna');
   await settle(8);
   press('Enter');
+  // "Play" while the page is still flying in (the double-OK guard is off here).
+  if (options.thenPlay) press('Enter');
   await settle();
   expect(document.querySelector('[data-testid=screen-detail]')).not.toBeNull();
   return s;
 }
 
 describe('DetailScreen', () => {
+  it('loads its sections even when covered at once by the player (Back shows a full page)', async () => {
+    state.tile = item('movie', { kind: 'Movie', name: 'A Movie' });
+    const similar = vi.mocked(core.getSimilarItems);
+    similar.mockClear();
+    await openDetail({ thenPlay: true });
+    expect(document.querySelector('[data-testid=screen-player]')).not.toBeNull();
+    expect(similar).toHaveBeenCalled();
+  });
+
   it('keeps the season and the focused episode after marking the last episode of the season watched', async () => {
     await openDetail();
     press('ArrowDown'); // into the episode rail (pre-focused: S1 E2, the next episode)
@@ -251,13 +263,18 @@ describe('DetailScreen', () => {
     expect(document.querySelector('.detail-header__facts')?.textContent).toBe(
       '1977–1983 · 3 Titles',
     );
-    expect(buttonLabels()).toContain('Resume “Part Two”');
+    // A generic main button; the title it plays is named beside it.
+    expect(buttonLabels()).toContain('Resume');
     expect(buttonLabels()).toContain('Start Over');
     expect(buttonLabels()).not.toContain('Mark as Watched');
-    expect(focusedLabel()).toContain('Resume “Part Two”');
+    expect(focusedLabel()).toContain('Resume');
+    expect(
+      document.querySelector('[data-testid=detail-collection-target]')?.textContent,
+    ).toBe('Continues “Part Two”');
     press('ArrowDown');
     await settle(3);
-    expect(focusedLabel()).toContain('Part One');
+    // The rail starts on that title.
+    expect(focusedLabel()).toContain('Part Two');
     press('ArrowUp');
     await settle(3);
     press('Enter');

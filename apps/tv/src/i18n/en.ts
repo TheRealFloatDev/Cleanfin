@@ -205,8 +205,8 @@ export const en = {
     errorShowsTitle: 'Can’t Load TV Shows',
     errorBody: 'Check that the server is running and your TV is connected to the network.',
     collectionCount: { one: '{count} Title', other: '{count} Titles' },
-    playFrom: 'Play “{title}”',
-    resumeFrom: 'Resume “{title}”',
+    playFrom: 'Starts with “{title}”',
+    resumeFrom: 'Continues “{title}”',
   },
 
   search: {

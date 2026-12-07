@@ -200,8 +200,8 @@ export const de: Translation = {
     errorShowsTitle: 'Serien können nicht geladen werden',
     errorBody: 'Prüfe, ob der Server läuft und der Fernseher mit dem Netzwerk verbunden ist.',
     collectionCount: { one: '{count} Titel', other: '{count} Titel' },
-    playFrom: '„{title}“ abspielen',
-    resumeFrom: '„{title}“ fortsetzen',
+    playFrom: 'Beginnt mit „{title}“',
+    resumeFrom: 'Setzt „{title}“ fort',
   },
 
   search: {
