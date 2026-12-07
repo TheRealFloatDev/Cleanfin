@@ -320,6 +320,7 @@ export type {
   PlayerSettings,
   PlayerSnapshot,
   PlayerStatus,
+  QualityNotice,
   StartOptions,
   SubtitleState,
 } from './player/types';

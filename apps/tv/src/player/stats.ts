@@ -8,6 +8,7 @@ import { channelLabel } from '@cleanfin/core';
 import type { I18n, MessageKey } from '../i18n';
 import { bitrateLabel, languageName } from './format';
 import type { PlaybackEngine } from './html-video-backend';
+import { ORIGINAL_BITRATE } from './quality';
 
 export interface StatsRow {
   readonly label: string;
@@ -42,7 +43,8 @@ export interface StatsInput {
     | 'audioStreamIndex'
     | 'subtitleTracks'
     | 'rate'
-  >;
+  > &
+    Partial<Pick<PlayerSnapshot, 'maxBitrateOverride'>>;
   readonly capabilities?: Pick<MediaCapabilities, 'audioPassthrough'> | undefined;
   readonly engine?: PlaybackEngine | undefined;
   /** Live values of the `<video>` element. */
@@ -253,9 +255,16 @@ export function buildStats(input: StatsInput, i18n: StatsI18n): StatsSection[] {
     const bitrate = bitrateLabel(plan.mediaSource.bitrate, i18n);
     if (bitrate) playback.push({ label: i18n.t('player.stats.bitrate'), value: bitrate });
   }
+  // The quality chosen in the player replaces the setting.
+  const override =
+    snapshot.maxBitrateOverride === ORIGINAL_BITRATE
+      ? i18n.t('player.quality.original')
+      : bitrateLabel(snapshot.maxBitrateOverride, i18n);
   playback.push({
     label: i18n.t('player.stats.maxBitrate'),
-    value: bitrateLabel(input.maxBitrate ?? undefined, i18n) ?? i18n.t('player.stats.automatic'),
+    value: override
+      ? i18n.t('player.stats.maxBitrateOverride', { value: override })
+      : (bitrateLabel(input.maxBitrate ?? undefined, i18n) ?? i18n.t('player.stats.automatic')),
   });
   if (snapshot.attempts.length > 1 || snapshot.attempts.some((a) => a.error)) {
     playback.push({

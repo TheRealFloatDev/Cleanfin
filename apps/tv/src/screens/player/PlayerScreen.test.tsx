@@ -104,6 +104,9 @@ function fakeController() {
     scrubCancel: vi.fn(() => false),
     selectAudioTrack: vi.fn(),
     selectSubtitleTrack: vi.fn(),
+    setMaxBitrateOverride: vi.fn<(bitsPerSecond: number | undefined) => void>((bps) => {
+      set({ maxBitrateOverride: bps });
+    }),
     skipSegment: vi.fn(),
     dismissSkip: vi.fn(),
     playNext: vi.fn(),
@@ -309,7 +312,7 @@ describe('PlayerScreen', () => {
     await t.playing();
     await press('ArrowDown');
     await tick();
-    for (let i = 0; i < 4; i++) await press('ArrowRight'); // → Speed tab
+    for (let i = 0; i < 5; i++) await press('ArrowRight'); // → Speed tab
     await tick();
     expect(t.q('player-speed-menu')).not.toBeNull();
     await press('ArrowDown'); // into the list (on "Normal")
@@ -317,6 +320,56 @@ describe('PlayerScreen', () => {
     await press('Enter');
     expect(t.controller.setRate).toHaveBeenCalledWith(1.25);
     expect(t.q('player-panel')).not.toBeNull();
+  });
+
+  it('panel: the quality tab lists the source and lower steps; a choice keeps the panel', async () => {
+    const t = await mount();
+    await t.playing();
+    t.set({
+      item: {
+        ...episode,
+        mediaSources: [
+          {
+            id: 'ep1',
+            bitrate: 8_000_000,
+            streams: [{ type: 'video', index: 0, width: 1920, height: 1080 }],
+          },
+        ],
+      } as unknown as MediaItem,
+    });
+    await press('ArrowDown');
+    await tick();
+    const tabs = [...t.host.querySelectorAll('.panel__tab')].map((el) => el.textContent);
+    expect(tabs.map((label) => label.slice(0, label.length / 2)).join(' · ')).toBe(
+      'Info · Chapters · Audio · Subtitles · Quality · Speed',
+    );
+    for (let i = 0; i < 4; i++) await press('ArrowRight'); // → Quality tab
+    await tick();
+    const menu = t.q('player-quality-menu');
+    expect(menu?.textContent).toContain('Automatic');
+    expect(menu?.textContent).toContain('Original · 1080p · 8 Mbit/s');
+    expect(menu?.textContent).toContain('720p · 4 Mbit/s');
+    expect(menu?.textContent).not.toContain('1080p · 10 Mbit/s');
+    await press('ArrowDown'); // into the list (on "Automatic")
+    await press('ArrowDown'); // 720p · 4 Mbit/s
+    await press('Enter');
+    expect(t.controller.setMaxBitrateOverride).toHaveBeenCalledWith(4_000_000);
+    await tick();
+    expect(t.q('player-panel')).not.toBeNull();
+    expect(t.focused()).toBeDefined();
+    // The server refused: a short notice, playback goes on.
+    t.set({
+      maxBitrateOverride: undefined,
+      qualityNotice: {
+        id: 1,
+        kind: 'rejected',
+        requestedBitrate: 4_000_000,
+        restoredBitrate: undefined,
+      },
+    });
+    await tick();
+    expect(t.q('player-notice')?.textContent).toBe('The server doesn’t allow this quality.');
+    expect(t.q('player-quality-menu')).not.toBeNull();
   });
 
   it('Back: hides the OSD while playing, then leaves and cleans up', async () => {

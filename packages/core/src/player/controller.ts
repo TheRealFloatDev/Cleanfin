@@ -294,6 +294,8 @@ const INITIAL: PlayerSnapshot = {
   recovery: undefined,
   fallback: undefined,
   skippedSubtitle: undefined,
+  maxBitrateOverride: undefined,
+  qualityNotice: undefined,
 };
 
 /**
@@ -339,6 +341,14 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
   let suspendedState: { target: MediaItem | string; options: StartOptions } | undefined;
   /** A subtitle the preferences wanted but that was skipped to avoid burn-in. */
   let autoBurnInCandidate: number | undefined;
+  /** Bitrate limit chosen in the player (replaces the setting); kept for next episodes. */
+  let bitrateOverride: number | undefined;
+  /**
+   * A quality restart that has not played yet: the limit and stage to go
+   * back to if its stream fails.
+   */
+  let qualityChange: { previous: number | undefined; stage: FallbackStage } | undefined;
+  let qualityNoticeId = 0;
 
   // Stream: one per load (stage, restart for seek/track change).
   let loadGen = 0;
@@ -550,6 +560,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     itemAbort = new AbortController();
     dropStream();
     recoveryBudget = undefined;
+    qualityChange = undefined;
     subtitleGen++;
     cancelTimer(scrubTimer);
     scrubTimer = undefined;
@@ -817,7 +828,40 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
 
   // ------------------------------------------------------------ stream loading
 
+  /**
+   * The stream of a quality change failed before it played: restore the
+   * previous limit and stage at the same position (it worked) and tell the
+   * UI. `false` when no quality change is pending.
+   */
+  const revertQualityChange = (): boolean => {
+    const change = qualityChange;
+    if (!change) return false;
+    qualityChange = undefined;
+    const requested = bitrateOverride;
+    bitrateOverride = change.previous;
+    recoveryBudget = undefined;
+    log('quality change failed; restoring the previous limit');
+    set({
+      maxBitrateOverride: change.previous,
+      qualityNotice: {
+        id: ++qualityNoticeId,
+        kind: 'rejected',
+        requestedBitrate: requested,
+        restoredBitrate: change.previous,
+      },
+      error: undefined,
+      recovery: undefined,
+      fallback: undefined,
+    });
+    // The failed stream started where the user was (or a seek moved it since).
+    const position = snapshot.seekTargetSeconds ?? snapshot.positionSeconds;
+    void loadStream({ stage: change.stage, positionSeconds: position, status: 'loading' });
+    return true;
+  };
+
   const fail = (error: PlayerError): void => {
+    // Never the error screen because of a quality change: go back instead.
+    if (revertQualityChange()) return;
     const position = snapshot.positionSeconds;
     finishReporting({ failed: true, positionSeconds: position });
     dropStream();
@@ -860,7 +904,11 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     const gen = loadGen;
     const signal = loadAbort.signal;
     const position = queuedSeek ?? request.positionSeconds;
-    const wanted = { audio: selection.audio, subtitle: selection.subtitle };
+    const wanted = {
+      audio: selection.audio,
+      subtitle: selection.subtitle,
+      bitrate: bitrateOverride,
+    };
 
     const source = item.mediaSources.find((s) => s.id === mediaSourceId) ?? item.mediaSources[0];
     // Direct play starts with the container's default audio track. If another
@@ -886,11 +934,11 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     });
 
     const config = settings();
+    // The player's quality choice replaces the setting (profile and request).
+    const maxStreamingBitrate = bitrateOverride ?? config.maxStreamingBitrate;
     const deviceProfile = buildDeviceProfile(caps, {
       ...config.deviceProfile,
-      ...(config.maxStreamingBitrate !== undefined
-        ? { maxStreamingBitrate: config.maxStreamingBitrate }
-        : {}),
+      ...(maxStreamingBitrate !== undefined ? { maxStreamingBitrate } : {}),
     });
     const request0 = (burnIn: boolean): Promise<PlaybackPlan> =>
       api.getPlaybackInfo(item.id, {
@@ -899,7 +947,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         startSeconds: position,
         audioStreamIndex: selection.audio,
         subtitleStreamIndex: burnIn ? selection.subtitle : -1,
-        maxStreamingBitrate: config.maxStreamingBitrate,
+        maxStreamingBitrate,
         ...STAGE_OPTIONS[stage],
         signal,
       });
@@ -962,8 +1010,12 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       return;
     }
 
-    // Tracks changed while the request was in flight: ask again with them.
-    if (selection.audio !== wanted.audio || selection.subtitle !== wanted.subtitle) {
+    // Tracks or quality changed while the request was in flight: ask again with them.
+    if (
+      selection.audio !== wanted.audio ||
+      selection.subtitle !== wanted.subtitle ||
+      bitrateOverride !== wanted.bitrate
+    ) {
       pendingSeek ??= queuedSeek;
       await loadStream({ ...request, positionSeconds: position });
       return;
@@ -1102,6 +1154,11 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
 
   /** Decides between reloading the same stage, the next stage, or giving up. */
   const handleFailure = (context: FailureContext, failure: Failure): void => {
+    // The stream of a quality change does not work (not a network problem):
+    // back to the previous limit right away instead of trying other stages.
+    if (failure.reason !== 'network' && failure.reason !== 'stall' && revertQualityChange()) {
+      return;
+    }
     const budget = recoveryBudget?.stage === context.stage ? recoveryBudget : undefined;
     const used = budget?.count ?? 0;
     const allowance = recoveryAllowance(context, failure);
@@ -1303,6 +1360,8 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         cancelTimer(watchdog);
         watchdog = undefined;
         recovered = snapshot.recovery !== undefined || snapshot.fallback !== undefined;
+        // The quality change plays: it is the new baseline.
+        qualityChange = undefined;
       }
     }
     const patch: Partial<PlayerSnapshot> = {
@@ -1443,6 +1502,8 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       item: provided,
       playWhenReady: options.paused !== true,
       rate: snapshot.rate,
+      maxBitrateOverride: bitrateOverride,
+      qualityNotice: snapshot.qualityNotice,
     });
 
     selectionOverride = {};
@@ -1686,6 +1747,31 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     restart(); // needs burn-in
   };
 
+  // ------------------------------------------------------------ quality
+
+  const setMaxBitrateOverride = (bitsPerSecond: number | undefined): void => {
+    if (disposed) return;
+    const value =
+      bitsPerSecond !== undefined && Number.isFinite(bitsPerSecond) && bitsPerSecond > 0
+        ? Math.round(bitsPerSecond)
+        : undefined;
+    if (value === bitrateOverride) return;
+    userInput();
+    const previous = bitrateOverride;
+    bitrateOverride = value;
+    set({ maxBitrateOverride: value });
+    const current = stream;
+    // Without a stream (not loaded yet, reconnecting, ended, error, suspended)
+    // the next load uses the new limit; a request in flight asks again.
+    if (!current) return;
+    const position = current.seeking ?? pendingSeek ?? snapshot.positionSeconds;
+    // Keep the oldest working state if changes follow each other quickly.
+    qualityChange ??= { previous, stage: current.stage };
+    // From the first stage: a lower limit lets the server transcode, a higher
+    // one (or automatic) allows direct play again.
+    void loadStream({ stage: 'direct', positionSeconds: position, status: 'loading' });
+  };
+
   // ------------------------------------------------------------ controller
 
   const controller: PlayerController = {
@@ -1799,6 +1885,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
 
     selectAudioTrack,
     selectSubtitleTrack,
+    setMaxBitrateOverride,
 
     skipSegment() {
       if (disposed) return;

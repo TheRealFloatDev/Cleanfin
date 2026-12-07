@@ -115,6 +115,19 @@ describe('stats overlay data', () => {
     expect(rows['Device › Server']).toBe('Jellyfin 10.11.2');
   });
 
+  it('shows the quality chosen in the player as the effective limit', () => {
+    const rows = (override: number | undefined, maxBitrate: number | null): string | undefined =>
+      flat(
+        buildStats(
+          input({ maxBitrate, snapshot: { ...input().snapshot, maxBitrateOverride: override } }),
+          i18n,
+        ),
+      )['Playback › Bitrate limit'];
+    expect(rows(4_000_000, 20_000_000)).toBe('4 Mbit/s (chosen in the player)');
+    expect(rows(undefined, 20_000_000)).toBe('20 Mbit/s');
+    expect(rows(400_000_000, 10_000_000)).toBe('Original (chosen in the player)');
+  });
+
   it('explains a transcode: reasons, target codecs, fallback attempts', () => {
     const transcode = plan({
       method: 'transcode',
