@@ -29,6 +29,8 @@ in a desktop browser and is packaged for Samsung Tizen (untested, see below).
 - **Sign-in:** server address with an on-screen keyboard, Quick Connect (code or QR code
   for your phone) or password; several profiles ("Who's watching?"); expired sessions can
   be signed in again.
+- **Profiles:** name and color per profile, or the server's profile picture; stored in
+  Cleanfin only, not on the server.
 - **Home:** hero, Continue Watching, Up Next, latest movies and shows, context menu (long
   press OK), Magic Remote pointer.
 - **Details:** movies, shows with seasons and episodes, cast, file info, shared-element
@@ -37,10 +39,15 @@ in a desktop browser and is packaged for Samsung Tizen (untested, see below).
 - **Search:** on-screen keyboard or Bluetooth/USB keyboard, grouped live results.
 - **Player:** direct play, remux or transcode depending on the device profile;
   HDR10/HLG/Dolby Vision; audio and subtitle selection; chapters; trickplay previews while
-  seeking; skip intro; next episode; playback info overlay (stream statistics); progress
-  and stop reporting.
-- **Settings:** language (English, German), playback, subtitle style with preview, codec
-  overrides, Dolby Vision in MKV strategy, device info.
+  seeking; skip intro; quality for the current playback in the player panel; next-episode
+  card with countdown, "Play Now" and "Watch Credits"; "Are you still watching?" prompt
+  after several episodes in a row without a button press; a plain pause hides the
+  controls and dims the still frame after 30 s; playback info overlay (stream
+  statistics); progress and stop reporting.
+- **Settings:** language (English, German), optional navigation sounds (on/off, volume),
+  playback (Autoplay Next Episode, Still Watching?, maximum bitrate), subtitle style with
+  preview; advanced: codec overrides, Dolby Vision in MKV strategy, rebuffering (after a
+  stall, wait for 10, 20 or 30 s of buffer; off by default), device info.
 
 ## Supported devices
 

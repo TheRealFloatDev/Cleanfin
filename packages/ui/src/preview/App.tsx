@@ -81,8 +81,8 @@ export function App(): JSX.Element {
       </Switch>
       <Show when={!location.hash.includes('clean')}>
         <div class="pv-hint cf-type-caption">
-          1 Home · 2 Tokens · 3 Bausteine · 4 Motion · 5 Demo · R Bewegung reduzieren:{' '}
-          {reducedMotion() ? 'an' : 'aus'}
+          1 Home · 2 Tokens · 3 Views · 4 Motion · 5 Demo · R Reduce motion:{' '}
+          {reducedMotion() ? 'on' : 'off'}
         </div>
       </Show>
     </Stage>

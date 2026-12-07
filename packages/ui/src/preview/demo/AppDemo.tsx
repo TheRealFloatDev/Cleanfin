@@ -25,10 +25,10 @@ type Tab = 'home' | 'movies' | 'series' | 'search' | 'profile';
 
 const NAV: TopBarItem[] = [
   { key: 'home', label: 'Home' },
-  { key: 'movies', label: 'Filme' },
-  { key: 'series', label: 'Serien' },
-  { key: 'search', label: 'Suche', icon: IconSearch, iconOnly: true },
-  { key: 'profile', label: 'Profil', icon: IconUser, iconOnly: true },
+  { key: 'movies', label: 'Movies' },
+  { key: 'series', label: 'Shows' },
+  { key: 'search', label: 'Search', icon: IconSearch, iconOnly: true },
+  { key: 'profile', label: 'Profile', icon: IconUser, iconOnly: true },
 ];
 
 const KEYS: Record<string, InputAction> = {
@@ -78,7 +78,7 @@ function DemoShell(props: {
   const [atTop, setAtTop] = createSignal(true);
   const [menuFor, setMenuFor] = createSignal<DemoItem | null>(null);
   const [profileOpen, setProfileOpen] = createSignal(false);
-  const [profile, setProfile] = createSignal('Anna');
+  const [profile, setProfile] = createSignal('Demo');
   const [watched, setWatched] = createSignal<ReadonlySet<string>>(new Set());
   const [seriesState, setSeriesState] = createSignal<'error' | 'loading' | 'empty'>('error');
   const toaster = createToaster();
@@ -99,7 +99,7 @@ function DemoShell(props: {
     setTab(key as Tab);
   };
   const open = (item: DemoItem): void => {
-    toaster.show(`Öffne „${item.name}“`, IconInfo);
+    toaster.show(`Opening “${item.name}”`, IconInfo);
   };
   onMount(() => {
     // Start in the content (hero), not in the top bar.
@@ -128,7 +128,7 @@ function DemoShell(props: {
               onOpen={open}
               onMenu={setMenuFor}
               onAddToList={(item) => {
-                toaster.show(`„${item.name}“ zur Liste hinzugefügt`, IconCheck);
+                toaster.show(`Added “${item.name}” to My List`, IconCheck);
               }}
               isWatched={isWatched}
             />
@@ -147,11 +147,11 @@ function DemoShell(props: {
                 <Match when={seriesState() === 'error'}>
                   <ErrorState
                     icon={IconSettings}
-                    title="Server nicht erreichbar"
-                    message="Cleanfin konnte jellyfin.local nicht erreichen. Prüfe, ob der Server läuft."
-                    detail="Fehler 503 · Zeitüberschreitung nach 10 s"
+                    title="Server unreachable"
+                    message="Cleanfin could not reach jellyfin.example.com. Check that the server is running."
+                    detail="Error 503 · timed out after 10 s"
                     action={{
-                      label: 'Erneut versuchen',
+                      label: 'Try again',
                       onSelect: () => {
                         setSeriesState('loading');
                         setTimeout(() => setSeriesState('empty'), 900);
@@ -165,10 +165,10 @@ function DemoShell(props: {
                 <Match when={seriesState() === 'empty'}>
                   <EmptyState
                     icon={IconPlay}
-                    title="Noch keine Serien"
-                    message="Füge eine Serienbibliothek in Jellyfin hinzu, dann erscheint sie hier."
+                    title="No shows yet"
+                    message="Add a TV show library in Jellyfin and it will appear here."
                     action={{
-                      label: 'Filme durchsuchen',
+                      label: 'Browse movies',
                       onSelect: () => {
                         select('movies');
                       },
@@ -183,7 +183,7 @@ function DemoShell(props: {
               onOpen={open}
               onDone={(field, value) => {
                 toaster.show(
-                  value ? `${field}: ${value.length} Zeichen` : `${field} ist leer`,
+                  value ? `${field}: ${value.length} characters` : `${field} is empty`,
                   IconCheck,
                 );
               }}
@@ -201,7 +201,7 @@ function DemoShell(props: {
       >
         <MenuList checkColumn={false}>
           <MenuItem
-            label="Abspielen"
+            label="Play"
             icon={IconPlay}
             onSelect={() => {
               const item = menuFor();
@@ -210,7 +210,7 @@ function DemoShell(props: {
             }}
           />
           <MenuItem
-            label={menuItemWatched() ? 'Als ungesehen markieren' : 'Als gesehen markieren'}
+            label={menuItemWatched() ? 'Mark as unwatched' : 'Mark as watched'}
             icon={IconCheck}
             onSelect={() => {
               const item = menuFor();
@@ -225,12 +225,12 @@ function DemoShell(props: {
             }}
           />
           <MenuItem
-            label="Zu Meine Liste hinzufügen"
+            label="Add to My List"
             icon={IconPlus}
             onSelect={() => {
               const item = menuFor();
               setMenuFor(null);
-              if (item) toaster.show(`„${item.name}“ zur Liste hinzugefügt`, IconCheck);
+              if (item) toaster.show(`Added “${item.name}” to My List`, IconCheck);
             }}
           />
           <MenuItem
@@ -249,20 +249,20 @@ function DemoShell(props: {
         open={profileOpen()}
         onClose={() => setProfileOpen(false)}
         placement="right"
-        title="Wer schaut?"
-        subtitle="Profil wechseln"
+        title="Who's watching?"
+        subtitle="Switch profile"
       >
-        <MenuList preferred={['Anna', 'Ben', 'Kinder'].indexOf(profile())}>
-          <For each={['Anna', 'Ben', 'Kinder'] as const}>
+        <MenuList preferred={['Demo', 'Guest', 'Kids'].indexOf(profile())}>
+          <For each={['Demo', 'Guest', 'Kids'] as const}>
             {(name) => (
               <MenuItem
                 label={name}
-                detail={name === 'Kinder' ? 'FSK 12' : 'jellyfin.local'}
+                detail={name === 'Kids' ? 'PG-13' : 'jellyfin.example.com'}
                 checked={profile() === name}
                 onSelect={() => {
                   setProfile(name);
                   setProfileOpen(false);
-                  toaster.show(`Profil: ${name}`, IconUser);
+                  toaster.show(`Profile: ${name}`, IconUser);
                 }}
               />
             )}
@@ -272,21 +272,21 @@ function DemoShell(props: {
 
       <Dialog
         open={props.exitOpen}
-        title="Cleanfin beenden?"
-        message="Die Wiedergabeposition ist gespeichert."
+        title="Exit Cleanfin?"
+        message="Your playback position is saved."
         onClose={() => {
           props.setExitOpen(false);
         }}
         actions={[
           {
-            label: 'Beenden',
+            label: 'Exit',
             onSelect: () => {
               props.setExitOpen(false);
-              toaster.show('Beenden (Demo)', IconCheck);
+              toaster.show('Exit (demo)', IconCheck);
             },
           },
           {
-            label: 'Abbrechen',
+            label: 'Cancel',
             preferred: true,
             onSelect: () => {
               props.setExitOpen(false);

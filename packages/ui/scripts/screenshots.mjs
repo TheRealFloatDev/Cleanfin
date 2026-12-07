@@ -1,4 +1,4 @@
-// Screenshots of the preview gallery at 1920×1080.
+// JPEG screenshots (quality 80) of the preview gallery at 1920×1080.
 // Start `pnpm --filter @cleanfin/ui dev` first, then:
 //   node scripts/screenshots.mjs [baseUrl] [outDir]
 // Uses a globally installed Playwright (not a dependency of this package).
@@ -85,8 +85,8 @@ for (const [name, hash, steps] of SHOTS) {
   await page.waitForTimeout(1200);
   for (const s of steps) await step(page, s);
   await page.waitForTimeout(1300);
-  const file = join(outDir, `${name}.png`);
-  await page.screenshot({ path: file });
+  const file = join(outDir, `${name}.jpg`);
+  await page.screenshot({ path: file, type: 'jpeg', quality: 80 });
   console.log(file);
 }
 

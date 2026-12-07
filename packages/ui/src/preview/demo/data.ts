@@ -37,7 +37,7 @@ function makeItems(seed: number, n: number, landscape: boolean): DemoItem[] {
       name,
       title,
       subtitle: landscape
-        ? `S${String((k % 4) + 1)} · E${String((k % 9) + 1)} · noch ${String(12 + ((k * 13) % 40))} Min.`
+        ? `S${String((k % 4) + 1)} · E${String((k % 9) + 1)} · ${String(12 + ((k * 13) % 40))} min left`
         : `${String(title.year)} · ${title.genre}`,
       progress: landscape ? ((k * 37 + seed * 11) % 90) / 100 + 0.05 : 0,
       watched: !landscape && (k * 3 + seed) % 7 === 0,
@@ -46,16 +46,16 @@ function makeItems(seed: number, n: number, landscape: boolean): DemoItem[] {
 }
 
 const RAIL_DEFS: [string, 'poster' | 'landscape', number][] = [
-  ['Weiterschauen', 'landscape', 64],
-  ['Meine Liste', 'poster', 72],
-  ['Neu in Filme', 'poster', 96],
-  ['Als Nächstes', 'landscape', 60],
-  ['Neu in Serien', 'poster', 80],
+  ['Continue Watching', 'landscape', 64],
+  ['My List', 'poster', 72],
+  ['New in Movies', 'poster', 96],
+  ['Next Up', 'landscape', 60],
+  ['New in Shows', 'poster', 80],
   ['Science Fiction', 'poster', 120],
-  ['Dokumentationen', 'landscape', 66],
-  ['Ausgezeichnet', 'poster', 90],
-  ['Komödien', 'poster', 75],
-  ['Sammlungen', 'landscape', 62],
+  ['Documentaries', 'landscape', 66],
+  ['Award Winners', 'poster', 90],
+  ['Comedies', 'poster', 75],
+  ['Collections', 'landscape', 62],
 ];
 
 export const RAILS: DemoRail[] = RAIL_DEFS.map(([title, kind, n], i) => ({

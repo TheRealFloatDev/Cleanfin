@@ -21,15 +21,15 @@ export function ComponentsPage(): JSX.Element {
 
   return (
     <div class="pv-page">
-      <h1 class="pv-page__title cf-type-title2">Bausteine</h1>
+      <h1 class="pv-page__title cf-type-title2">Views</h1>
       <p class="pv-page__lead cf-type-callout cf-text-secondary">
-        Rein präsentational: Fokus, Auswahl und Fortschritt kommen als Props.
+        Purely presentational: focus, selection and progress come in as props.
       </p>
 
       <Inline gap={11} style={{ 'margin-top': '40px' }} align="start">
         <Stack gap={7}>
           <div>
-            <h3 class="pv-section-label">Karten · Ruhe und Fokus</h3>
+            <h3 class="pv-section-label">Cards · rest and focus</h3>
             <Inline gap={7} align="start">
               <PosterCardView
                 title={t(5).name}
@@ -48,7 +48,7 @@ export function ComponentsPage(): JSX.Element {
               />
               <LandscapeCardView
                 title={t(1).name}
-                subtitle="S1 · E4 · noch 31 Min."
+                subtitle="S1 · E4 · 31 min left"
                 image={{ src: artFor(t(1)).thumb, blurhash: artFor(t(1)).thumbHash }}
                 logo={artFor(t(1)).logo}
                 progress={0.62}
@@ -59,7 +59,7 @@ export function ComponentsPage(): JSX.Element {
           </div>
           <Inline gap={8} align="start">
             <div>
-              <h3 class="pv-section-label">Platzhalter · Skeleton</h3>
+              <h3 class="pv-section-label">Placeholders · skeleton</h3>
               <Inline gap={4} align="start">
                 <Artwork blurhash={artFor(t(0)).posterHash} width={88} height={132} />
                 <Artwork blurhash={artFor(t(3)).posterHash} width={88} height={132} />
@@ -69,7 +69,7 @@ export function ComponentsPage(): JSX.Element {
               </Inline>
             </div>
             <div>
-              <h3 class="pv-section-label">Glas</h3>
+              <h3 class="pv-section-label">Glass</h3>
               <div class="pv-demo-surface">
                 <img class="pv-demo-surface__bg" src={artFor(t(5)).thumb} alt="" />
                 <GlassSurface
@@ -107,14 +107,14 @@ export function ComponentsPage(): JSX.Element {
             <h3 class="pv-section-label">Buttons</h3>
             <Stack gap={4}>
               <Inline gap={4} align="center">
-                <ButtonView label="Abspielen" icon={IconPlay} />
-                <ButtonView label="Abspielen" icon={IconPlay} focused />
-                <ButtonView icon={IconPlay} ariaLabel="Abspielen" />
-                <ButtonView icon={IconPlay} ariaLabel="Abspielen" focused />
+                <ButtonView label="Play" icon={IconPlay} />
+                <ButtonView label="Play" icon={IconPlay} focused />
+                <ButtonView icon={IconPlay} ariaLabel="Play" />
+                <ButtonView icon={IconPlay} ariaLabel="Play" focused />
               </Inline>
               <Inline gap={4} align="center">
-                <ButtonView label="Meine Liste" icon={IconPlus} variant="secondary" />
-                <ButtonView label="Meine Liste" icon={IconPlus} variant="secondary" focused />
+                <ButtonView label="My List" icon={IconPlus} variant="secondary" />
+                <ButtonView label="My List" icon={IconPlus} variant="secondary" focused />
                 <ButtonView icon={IconInfo} ariaLabel="Info" variant="secondary" />
                 <ButtonView icon={IconInfo} ariaLabel="Info" variant="secondary" focused />
               </Inline>
@@ -125,9 +125,9 @@ export function ComponentsPage(): JSX.Element {
             <GlassSurface blur radius="pill" style={{ padding: '8px', display: 'inline-block' }}>
               <Inline gap={1} align="center">
                 <PillView label="Home" selected />
-                <PillView label="Filme" focused />
-                <PillView label="Serien" />
-                <PillView label="Suche" icon={IconSearch} />
+                <PillView label="Movies" focused />
+                <PillView label="Shows" />
+                <PillView label="Search" icon={IconSearch} />
               </Inline>
             </GlassSurface>
             <Inline gap={2} align="center" style={{ 'margin-top': '24px' }}>
@@ -135,12 +135,12 @@ export function ComponentsPage(): JSX.Element {
               <Badge>HDR10</Badge>
               <Badge>Dolby Vision</Badge>
               <Badge>Atmos</Badge>
-              <Badge variant="filled">FSK 12</Badge>
+              <Badge variant="filled">PG-13</Badge>
               <Badge variant="text">CC</Badge>
             </Inline>
           </div>
           <div>
-            <h3 class="pv-section-label">Fortschritt · Laden</h3>
+            <h3 class="pv-section-label">Progress · loading</h3>
             <Inline gap={7} align="center">
               <ProgressBar value={0.38} style={{ width: '360px' }} />
               <Spinner size={44} />

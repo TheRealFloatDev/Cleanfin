@@ -21,20 +21,20 @@ const SWATCHES: [keyof typeof color, string][] = [
 ];
 
 const TEXT: [keyof typeof color, string][] = [
-  ['textPrimary', 'Primär · 96 %'],
-  ['textSecondary', 'Sekundär · 64 %'],
-  ['textTertiary', 'Tertiär · 42 %'],
+  ['textPrimary', 'Primary · 96 %'],
+  ['textSecondary', 'Secondary · 64 %'],
+  ['textTertiary', 'Tertiary · 42 %'],
 ];
 
 const SAMPLE: Record<TypeRoleName, string> = {
   display: 'Meridian',
   title1: 'Northern Light',
-  title2: 'Weiterschauen',
-  title3: 'Staffel 2',
-  headline: 'Für dich empfohlen',
-  body: 'Ein ruhiger, großzügiger Fließtext.',
-  callout: 'Science Fiction · 2024 · 2 Std.',
-  caption: 'Noch 31 Min. · Untertitel',
+  title2: 'Continue Watching',
+  title3: 'Season 2',
+  headline: 'Recommended for you',
+  body: 'Calm, generously spaced body text.',
+  callout: 'Science Fiction · 2024 · 2 h',
+  caption: '31 min left · Subtitles',
 };
 
 /** Plots a cubic-bezier easing as an SVG curve. */
@@ -76,13 +76,13 @@ export function TokensPage(): JSX.Element {
     <div class="pv-page">
       <h1 class="pv-page__title cf-type-title2">Tokens</h1>
       <p class="pv-page__lead cf-type-callout cf-text-secondary">
-        Echtes Schwarz, Weiß in Abstufungen, keine Akzentfarbe. Farbe kommt aus dem Artwork.
+        True black, graded white, no accent colour. Colour comes from the artwork.
       </p>
 
       <div class="pv-columns">
         <Stack gap={8} style={{ width: '540px' }}>
           <div>
-            <h3 class="pv-section-label">Flächen · Weiß-Alpha</h3>
+            <h3 class="pv-section-label">Surfaces · white alpha</h3>
             <Inline gap={3}>
               <For each={SWATCHES}>
                 {([key, label]) => (
@@ -107,7 +107,7 @@ export function TokensPage(): JSX.Element {
             </Stack>
           </div>
           <div>
-            <h3 class="pv-section-label">Radien</h3>
+            <h3 class="pv-section-label">Radii</h3>
             <Inline gap={5} align="end">
               <For each={['xs', 's', 'm', 'l', 'xl'] as const}>
                 {(name) => (
@@ -128,7 +128,7 @@ export function TokensPage(): JSX.Element {
 
         <Stack gap={8} style={{ width: '400px' }}>
           <div>
-            <h3 class="pv-section-label">Abstände</h3>
+            <h3 class="pv-section-label">Spacing</h3>
             <Stack gap={3}>
               <For each={[2, 3, 4, 5, 6, 7, 8, 9, 10] as const}>
                 {(step) => (
@@ -157,7 +157,7 @@ export function TokensPage(): JSX.Element {
         </Stack>
 
         <div>
-          <h3 class="pv-section-label">Typografie · 3 m Sehabstand</h3>
+          <h3 class="pv-section-label">Typography · 3 m viewing distance</h3>
           <Stack gap={4}>
             <For each={Object.keys(type) as TypeRoleName[]}>
               {(role) => (
@@ -173,7 +173,7 @@ export function TokensPage(): JSX.Element {
             </For>
           </Stack>
           <h3 class="pv-section-label" style={{ 'margin-top': '40px' }}>
-            Kacheln · Maßstab 1:3
+            Tiles · scale 1:3
           </h3>
           <Inline gap={6} align="end">
             <Stack gap={3}>
@@ -197,7 +197,7 @@ export function TokensPage(): JSX.Element {
                 }}
               />
               <span class="cf-type-caption cf-text-tertiary">
-                16:9 {tile.landscapeWidth}×{tile.landscapeHeight} · Abstand {tile.gap}
+                16:9 {tile.landscapeWidth}×{tile.landscapeHeight} · gap {tile.gap}
               </span>
             </Stack>
           </Inline>

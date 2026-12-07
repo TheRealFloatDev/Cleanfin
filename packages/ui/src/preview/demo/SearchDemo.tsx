@@ -11,9 +11,14 @@ import { art, RAILS, type DemoItem } from './data';
 type Field = 'search' | 'url' | 'password';
 
 const FIELDS: { key: Field; label: string; layout: KeyboardLayoutName; placeholder: string }[] = [
-  { key: 'search', label: 'Suche', layout: 'de', placeholder: 'Filme, Serien, Personen' },
-  { key: 'url', label: 'Serveradresse', layout: 'url', placeholder: 'http://jellyfin.local:8096' },
-  { key: 'password', label: 'Passwort', layout: 'en', placeholder: 'Passwort' },
+  { key: 'search', label: 'Search', layout: 'en', placeholder: 'Movies, shows, people' },
+  {
+    key: 'url',
+    label: 'Server address',
+    layout: 'url',
+    placeholder: 'https://jellyfin.example.com',
+  },
+  { key: 'password', label: 'Password', layout: 'en', placeholder: 'Password' },
 ];
 
 const CATALOGUE: DemoItem[] = (() => {
@@ -98,14 +103,14 @@ export function SearchDemo(props: SearchDemoProps): JSX.Element {
             <EmptyState
               class="pv-demo-search__empty"
               icon={IconSearch}
-              title="Keine Treffer"
-              message={`Nichts gefunden für „${values().search}“.`}
+              title="No results"
+              message={`Nothing found for “${values().search}”.`}
             />
           }
         >
           <Rail
             title={
-              values().search.trim() === '' ? 'Beliebt' : `Ergebnisse · ${String(results().length)}`
+              values().search.trim() === '' ? 'Popular' : `Results · ${String(results().length)}`
             }
             items={results()}
             viewportWidth={1060}
