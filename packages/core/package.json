@@ -1,8 +1,14 @@
 {
   "name": "@cleanfin/core",
   "version": "0.0.0",
+  "description": "UI-independent Jellyfin client logic of Cleanfin: API, sign-in, profiles, device profile, player.",
   "private": true,
   "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheRealFloatDev/Cleanfin.git",
+    "directory": "packages/core"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {

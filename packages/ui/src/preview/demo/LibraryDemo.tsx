@@ -36,9 +36,9 @@ export function LibraryDemo(props: LibraryDemoProps): JSX.Element {
   return (
     <div class="pv-demo-library">
       <div class="pv-demo-library__header" classList={{ 'is-hidden': !atTop() }}>
-        <div class="pv-demo-library__title">Filme</div>
+        <div class="pv-demo-library__title">Movies</div>
         <div class="pv-demo-library__count">
-          {LIBRARY_TOTAL} Titel · {items().length} geladen
+          {LIBRARY_TOTAL} titles · {items().length} loaded
         </div>
       </div>
       <Grid

@@ -69,14 +69,14 @@ export function HomeDemo(props: HomeDemoProps): JSX.Element {
           <ButtonRow>
             <Button
               id="hero-play"
-              label="Abspielen"
+              label="Play"
               icon={IconPlay}
               onSelect={() => {
                 props.onOpen(FEATURED);
               }}
             />
             <Button
-              label="Meine Liste"
+              label="My List"
               icon={IconPlus}
               variant="secondary"
               onSelect={() => {

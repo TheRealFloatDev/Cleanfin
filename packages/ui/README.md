@@ -29,7 +29,7 @@ CSS files) and ends up in the single app bundle. `package.json` declares
 
 ```sh
 pnpm --filter @cleanfin/ui dev            # http://localhost:5180/preview/
-node packages/ui/scripts/screenshots.mjs  # while dev runs: 1920×1080 screenshots
+node packages/ui/scripts/screenshots.mjs  # while dev runs: 1920×1080 JPEG screenshots
 ```
 
 Keys: `1` Home mock · `2` Tokens · `3` Views · `4` Motion · `5` App (the
@@ -39,7 +39,7 @@ Motion: `Enter` shared-element transition, `Esc` back, `C` crossfade. Add
 (`src/preview/art.ts`).
 
 **App demo** (`#app`, `src/preview/demo/`) – real focus engine, keyboard and
-mouse: TopBar (Home · Filme · Serien · Suche · Profil, chosen with OK), hero
+mouse: TopBar (Home · Movies · Shows · Search · Profile, chosen with OK), hero
 backdrop + info following the focused tile (debounced), 10 rails of 60–120
 cards, a 2000-item library grid with paged loading (120 per page, 700 ms
 latency), search with the on-screen keyboard (physical typing works too),
@@ -49,15 +49,15 @@ the root, toasts. `Enter` = OK, `Esc`/`Backspace` = Back. Hash options:
 
 | Home (hero)                                     | Home (rows)                                   |
 | ----------------------------------------------- | --------------------------------------------- |
-| ![Home](preview/screenshots/01-home-hero.png)   | ![Rows](preview/screenshots/02-home-rows.png) |
-| ![Views](preview/screenshots/03-components.png) | ![Tokens](preview/screenshots/04-tokens.png)  |
+| ![Home](preview/screenshots/01-home-hero.jpg)   | ![Rows](preview/screenshots/02-home-rows.jpg) |
+| ![Views](preview/screenshots/03-components.jpg) | ![Tokens](preview/screenshots/04-tokens.jpg)  |
 
 | App: home                                              | App: rows (hero follows focus)                     |
 | ------------------------------------------------------ | -------------------------------------------------- |
-| ![App](preview/screenshots/06-app-home.png)            | ![Rows](preview/screenshots/07-app-rows.png)       |
-| ![Sheet](preview/screenshots/08-app-context-sheet.png) | ![Grid](preview/screenshots/09-app-grid.png)       |
-| ![Keyboard](preview/screenshots/10-app-keyboard.png)   | ![Pointer](preview/screenshots/11-app-pointer.png) |
-| ![Profile](preview/screenshots/12-app-profile.png)     |                                                    |
+| ![App](preview/screenshots/06-app-home.jpg)            | ![Rows](preview/screenshots/07-app-rows.jpg)       |
+| ![Sheet](preview/screenshots/08-app-context-sheet.jpg) | ![Grid](preview/screenshots/09-app-grid.jpg)       |
+| ![Keyboard](preview/screenshots/10-app-keyboard.jpg)   | ![Pointer](preview/screenshots/11-app-pointer.jpg) |
+| ![Profile](preview/screenshots/12-app-profile.jpg)     |                                                    |
 
 ## Tokens
 

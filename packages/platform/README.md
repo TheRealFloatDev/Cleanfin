@@ -189,7 +189,7 @@ is ignored up to webOS 25, honoured on webOS 26 and required for store submissio
 webOS 27; `ares-package` warns without it. LG's Device Unique ID page asks for user
 consent before reading the LGUDID. Both calls are guarded (timeout, fallback), so a
 refusal only costs the hardware-derived id / the model name. **Verify on the TV** that
-both succeed for a Developer-Mode app (`docs/geraetetest-a1.md`).
+both succeed for a Developer-Mode app (see "Testing on the TV" below).
 
 No other Luna service is called. Not needed and therefore not used: `webOSTV.js`
 (`webOS.deviceInfo` would need four more ACG groups), Wake Lock / screensaver services,
@@ -298,9 +298,6 @@ OLED55A19LA; jellyfin-web `src/scripts/browserDeviceProfile.js` (reference only)
 
 ## Testing on the TV
 
-The full checklist for the first test on the OLED55A19LA is
-[docs/geraetetest-a1.md](../../docs/geraetetest-a1.md).
-
 1. Install via `pnpm package:webos` and `ares-install`, open DevTools with
    `ares-inspect --app dev.cleanfin.app`.
 2. In the console (the app exposes the platform as needed, or create one):
@@ -312,3 +309,19 @@ The full checklist for the first test on the OLED55A19LA is
 4. Play the test matrix (HEVC HDR10, DV P5/P8 in MP4 and MKV, EAC3 Atmos, DTS,
    TrueHD, AV1, VP9 P2) and compare with the table above. Switch audio tracks in a
    multi-audio MKV/MP4 (`video.audioTracks`) to check `canSwitchAudioTracks`.
+5. The adapter swallows Luna errors, so check both calls directly in the console
+   (`returnValue`, and `errorCode`/`errorText` on failure).
+   `localStorage.getItem('cleanfin:deviceId')` starts with `lg-` (hardware id) or `cf-`
+   (random: Luna too slow or refused).
+
+   ```js
+   function luna(uri, params) {
+     var b = new PalmServiceBridge();
+     b.onservicecallback = function (m) {
+       console.log(uri, m);
+     };
+     b.call(uri, JSON.stringify(params));
+   }
+   luna('luna://com.webos.service.sm/deviceid/getIDs', { idType: ['LGUDID'] });
+   luna('luna://com.webos.service.tv.systemproperty/getSystemInfo', { keys: ['modelName', 'UHD'] });
+   ```

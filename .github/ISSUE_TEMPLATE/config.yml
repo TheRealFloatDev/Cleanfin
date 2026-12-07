@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Jellyfin server problems
+    url: https://jellyfin.org/contact/
+    about: Problems with the Jellyfin server itself (library scans, transcoding setup, plugins) are best asked in Jellyfin's own channels.

@@ -10,7 +10,7 @@ import { clamp, Row, useKeys, pick } from './shared';
 type Zone = 'topbar' | 'hero' | 'row0' | 'row1';
 const ZONES: Zone[] = ['topbar', 'hero', 'row0', 'row1'];
 
-const NAV = ['Home', 'Filme', 'Serien', 'Suche'];
+const NAV = ['Home', 'Movies', 'Shows', 'Search'];
 const HERO_BUTTONS = 3;
 const CONTINUE = [TITLES[1], TITLES[4], TITLES[2], TITLES[11], TITLES[6], TITLES[7]].filter(
   (t): t is Title => t !== undefined,
@@ -18,12 +18,12 @@ const CONTINUE = [TITLES[1], TITLES[4], TITLES[2], TITLES[11], TITLES[6], TITLES
 const MOVIES = TITLES.slice(0, 12);
 const PROGRESS = [0.62, 0.18, 0.85, 0.4, 0.07, 0.5];
 const EPISODES = [
-  'S1 · E4 · noch 31 Min.',
-  'S2 · E1 · noch 48 Min.',
-  'Noch 18 Min.',
-  'S1 · E7 · noch 22 Min.',
-  'Noch 1 Std. 40 Min.',
-  'Noch 46 Min.',
+  'S1 · E4 · 31 min left',
+  'S2 · E1 · 48 min left',
+  '18 min left',
+  'S1 · E7 · 22 min left',
+  '1 h 40 min left',
+  '46 min left',
 ];
 
 /** Mock of the Home screen built only from the presentational views. */
@@ -104,7 +104,7 @@ export function HomePage(): JSX.Element {
               {(label, i) => (
                 <PillView
                   label={label}
-                  icon={label === 'Suche' ? IconSearch : undefined}
+                  icon={label === 'Search' ? IconSearch : undefined}
                   selected={i() === 0}
                   focused={zone() === 'topbar' && cols().topbar === i()}
                   onMouseEnter={() => {
@@ -136,7 +136,7 @@ export function HomePage(): JSX.Element {
           </p>
           <Inline gap={4} align="center" class="pv-hero__actions">
             <ButtonView
-              label="Abspielen"
+              label="Play"
               icon={IconPlay}
               focused={zone() === 'hero' && cols().hero === 0}
               onMouseEnter={() => {
@@ -144,7 +144,7 @@ export function HomePage(): JSX.Element {
               }}
             />
             <ButtonView
-              label="Meine Liste"
+              label="My List"
               icon={IconPlus}
               variant="secondary"
               focused={zone() === 'hero' && cols().hero === 1}
@@ -165,7 +165,7 @@ export function HomePage(): JSX.Element {
         </div>
 
         <Row
-          title="Weiterschauen"
+          title="Continue Watching"
           kind="landscape"
           items={CONTINUE}
           focused={zone() === 'row0' ? cols().row0 : null}
@@ -177,7 +177,7 @@ export function HomePage(): JSX.Element {
           }}
         />
         <Row
-          title="Filme"
+          title="Movies"
           kind="poster"
           items={MOVIES}
           focused={zone() === 'row1' ? cols().row1 : null}

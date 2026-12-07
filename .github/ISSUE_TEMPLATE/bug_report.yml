@@ -1,0 +1,85 @@
+name: Bug report
+description: Something in Cleanfin does not work as expected.
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please check the existing issues first.
+        Problems with the Jellyfin server itself belong to the Jellyfin project (see the links on the previous page).
+
+  - type: input
+    id: version
+    attributes:
+      label: Cleanfin version
+      description: Release tag, or commit hash if you built it yourself. Settings → Device & App shows the app version.
+      placeholder: v0.1.0 or a1b2c3d
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device / TV model
+      description: TV model number, or browser and OS for the web build.
+      placeholder: LG OLED55A19LA / Chrome 120 on Windows
+    validations:
+      required: true
+
+  - type: input
+    id: os-version
+    attributes:
+      label: webOS / Tizen version
+      description: Firmware and platform version if known (TV settings → General → About this TV).
+      placeholder: webOS 6, firmware 03.xx.xx
+
+  - type: input
+    id: server-version
+    attributes:
+      label: Jellyfin server version
+      placeholder: 10.11.0
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Press …
+        3. …
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: playback
+    attributes:
+      label: Playback details (if relevant)
+      description: |
+        For playback problems: container, video and audio codec, HDR format, subtitle format, and whether it was direct play, remux or transcode.
+        The playback info overlay (Settings → Advanced, or long press OK in the player) shows all of this; a photo of it helps.
+      placeholder: 'MKV, HEVC Main10 HDR10, E-AC-3 5.1, PGS subtitles, transcode (reason: …)'
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and screenshots
+      description: |
+        Console output (for webOS: `ares-inspect --app dev.cleanfin.app`), the Jellyfin server log around the time of the problem, screenshots or photos.
+        Please remove access tokens, server addresses and other private data.
+      render: text

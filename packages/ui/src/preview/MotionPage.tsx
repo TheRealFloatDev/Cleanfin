@@ -96,7 +96,7 @@ export function MotionPage(): JSX.Element {
     <div class="pv-page">
       <h1 class="pv-page__title cf-type-title2">Motion</h1>
       <p class="pv-page__lead cf-type-callout cf-text-secondary">
-        Enter: Shared-Element zur Detailseite · Zurück: Esc · C: Crossfade · R: Bewegung reduzieren
+        Enter: shared element to the detail page · Back: Esc · C: crossfade · R: reduce motion
       </p>
 
       <div
@@ -114,14 +114,14 @@ export function MotionPage(): JSX.Element {
         <div style={{ position: 'absolute', left: '48px', bottom: '40px' }}>
           <div class="cf-type-title2">{pick(TITLES, backdrop()).name}</div>
           <div class="cf-type-callout cf-text-secondary">
-            Crossfade erst nach decode() · veraltete Ladevorgänge werden verworfen
+            Crossfade only after decode() · stale loads are discarded
           </div>
         </div>
       </div>
 
       <div style={{ 'margin-left': '-90px', 'padding-left': '90px' }}>
         <Row
-          title="Filme"
+          title="Movies"
           kind="poster"
           items={ROW}
           focused={open() ? null : col()}
@@ -169,8 +169,8 @@ export function MotionPage(): JSX.Element {
               {shown().overview}
             </p>
             <Inline gap={4} style={{ 'margin-top': '16px' }}>
-              <ButtonView label="Abspielen" icon={IconPlay} focused />
-              <ButtonView label="Meine Liste" icon={IconPlus} variant="secondary" />
+              <ButtonView label="Play" icon={IconPlay} focused />
+              <ButtonView label="My List" icon={IconPlus} variant="secondary" />
             </Inline>
           </Stack>
         </div>
