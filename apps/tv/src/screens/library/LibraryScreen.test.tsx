@@ -40,7 +40,11 @@ function moviePage(query: ItemQuery): Promise<Page<MediaItem>> {
   );
   const page = { items, totalCount: indices.length, startIndex: start };
   return DELAY.value > 0
-    ? new Promise((resolve) => setTimeout(() => resolve(page), DELAY.value))
+    ? new Promise((resolve) => {
+        setTimeout(() => {
+          resolve(page);
+        }, DELAY.value);
+      })
     : Promise.resolve(page);
 }
 
@@ -288,7 +292,9 @@ describe('LibraryScreen', () => {
     await settle();
     expect(byTestId(host, 'library-no-matches')).toBeNull();
     expect(byTestId(host, 'library-count')?.textContent).toBe('150 Movies');
-    expect(host.querySelector('#library-favorites.is-selected, .library-pill.is-selected')).toBeNull();
+    expect(
+      host.querySelector('#library-favorites.is-selected, .library-pill.is-selected'),
+    ).toBeNull();
     const stored = JSON.parse(
       must(app).services.platform.storage.get(libraryStorageKey('srv1:anna')) ?? '{}',
     ) as { kinds: { movies: { favorites: boolean } } };
@@ -336,7 +342,8 @@ describe('LibraryScreen', () => {
     expect(focusedLabel(host)).toContain('Movie 7');
     await hold('Enter');
     await settle();
-    for (let i = 0; i < 5 && focusedText(host) !== 'Remove from My List'; i++) await step('ArrowDown');
+    for (let i = 0; i < 5 && focusedText(host) !== 'Remove from My List'; i++)
+      await step('ArrowDown');
     expect(focusedText(host)).toBe('Remove from My List');
     await step('Enter');
     for (let i = 0; i < 6; i++) await settle();

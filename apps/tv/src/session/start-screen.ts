@@ -69,7 +69,7 @@ export function takeRestartResume(
   profileIds: readonly string[],
   now = Date.now(),
 ): RestartResume | null {
-  let raw: string | null = null;
+  let raw: string | null;
   try {
     raw = storage.get(RESTART_RESUME_KEY);
     if (raw !== null) storage.remove(RESTART_RESUME_KEY);

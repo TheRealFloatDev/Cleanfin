@@ -23,7 +23,9 @@ vi.mock('@cleanfin/core', async (importOriginal) => {
   const page = <T,>(items: T[]) =>
     Promise.resolve({ items, totalCount: items.length, startIndex: 0 });
   const titles = (prefix: string, n: number) =>
-    Array.from({ length: n }, (_, i) => item(`${prefix}${String(i)}`, { name: `${prefix} ${String(i)}` }));
+    Array.from({ length: n }, (_, i) =>
+      item(`${prefix}${String(i)}`, { name: `${prefix} ${String(i)}` }),
+    );
   return {
     ...actual,
     getLibraries: vi.fn(() => Promise.resolve([library('movies', 'movies', 'Movies')])),
@@ -64,7 +66,7 @@ async function start(): Promise<Harness> {
 async function open(section: (typeof NAV)[number]): Promise<void> {
   for (let i = 0; i < 4 && !onTopBar(); i++) await step('ArrowUp');
   expect(onTopBar()).toBe(true);
-  for (let i = 0; i < NAV.length; i++) await step('ArrowLeft');
+  for (const key of NAV.map(() => 'ArrowLeft')) await step(key);
   for (let i = 0; i < NAV.indexOf(section); i++) await step('ArrowRight');
   await step('Enter');
   for (let i = 0; i < 4; i++) await settle();
@@ -75,26 +77,29 @@ describe('Back on the main sections', () => {
     ['Movies', 'library'],
     ['Shows', 'library'],
     ['Settings', 'settings'],
-  ] as const)('%s: content → top bar → Home (focus on its top bar), never the exit question', async (section, screen) => {
-    const h = await start();
-    await open(section);
-    expect(topScreen(h.host)).toBe(screen);
-    // Into the content.
-    for (let i = 0; i < 3 && onTopBar(); i++) await step('ArrowDown');
-    expect(onTopBar()).toBe(false);
-    await step('Escape');
-    expect(topScreen(h.host)).toBe(screen);
-    expect(onTopBar()).toBe(true);
-    expect(exitPrompt(h)).toBe(false);
-    await step('Escape');
-    await settle();
-    expect(topScreen(h.host)).toBe('home');
-    expect(onTopBar()).toBe(true);
-    expect(exitPrompt(h)).toBe(false);
-    // Home's top bar: now Back asks to exit.
-    await step('Escape');
-    expect(exitPrompt(h)).toBe(true);
-  });
+  ] as const)(
+    '%s: content → top bar → Home (focus on its top bar), never the exit question',
+    async (section, screen) => {
+      const h = await start();
+      await open(section);
+      expect(topScreen(h.host)).toBe(screen);
+      // Into the content.
+      for (let i = 0; i < 3 && onTopBar(); i++) await step('ArrowDown');
+      expect(onTopBar()).toBe(false);
+      await step('Escape');
+      expect(topScreen(h.host)).toBe(screen);
+      expect(onTopBar()).toBe(true);
+      expect(exitPrompt(h)).toBe(false);
+      await step('Escape');
+      await settle();
+      expect(topScreen(h.host)).toBe('home');
+      expect(onTopBar()).toBe(true);
+      expect(exitPrompt(h)).toBe(false);
+      // Home's top bar: now Back asks to exit.
+      await step('Escape');
+      expect(exitPrompt(h)).toBe(true);
+    },
+  );
 
   it('Search: keyboard → top bar → Home as it was left (Search opened from Home)', async () => {
     const h = await start();

@@ -140,7 +140,9 @@ describe('SearchScreen', () => {
     expect(railTitles(h)).toEqual(['Recently Added']);
     // Newest first: only the date runs descending (ties in A–Z order).
     expect(
-      vi.mocked(core.getItems).mock.calls.find(([, q]) => q.includeItemTypes?.includes('Movie'))?.[1],
+      vi
+        .mocked(core.getItems)
+        .mock.calls.find(([, q]) => q?.includeItemTypes?.includes('Movie'))?.[1],
     ).toMatchObject({
       sortBy: ['DateCreated', 'SortName'],
       sortOrder: ['Descending', 'Ascending'],

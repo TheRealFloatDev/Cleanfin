@@ -463,7 +463,12 @@ describe('input during transitions', () => {
     key('Enter', 'keydown');
     for (let i = 0; i < 5; i++) {
       document.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }),
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        }),
       );
     }
     key('Enter', 'keyup');

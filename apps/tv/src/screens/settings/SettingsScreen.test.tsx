@@ -213,7 +213,7 @@ describe('settings screen', () => {
     const original = window.location;
     Object.defineProperty(window, 'location', {
       configurable: true,
-      value: { ...original, reload },
+      value: { href: original.href, reload },
     });
     try {
       await click(row(host, 'advanced'));

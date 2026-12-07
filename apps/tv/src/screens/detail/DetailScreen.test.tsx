@@ -268,9 +268,9 @@ describe('DetailScreen', () => {
     expect(buttonLabels()).toContain('Start Over');
     expect(buttonLabels()).not.toContain('Mark as Watched');
     expect(focusedLabel()).toContain('Resume');
-    expect(
-      document.querySelector('[data-testid=detail-collection-target]')?.textContent,
-    ).toBe('Continues “Part Two”');
+    expect(document.querySelector('[data-testid=detail-collection-target]')?.textContent).toBe(
+      'Continues “Part Two”',
+    );
     press('ArrowDown');
     await settle(3);
     // The rail starts on that title.

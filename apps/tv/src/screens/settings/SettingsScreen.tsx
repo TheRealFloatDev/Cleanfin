@@ -250,8 +250,10 @@ export function SettingsScreen(props: ScreenProps<ScreenParams['settings']>): JS
   };
 
   // Back after a restart: the Advanced page is open again (Back leads to the main list).
+  // eslint-disable-next-line solid/reactivity -- the start page is read once
+  const startPage = props.params?.page;
   setStack(
-    props.params?.page === 'advanced'
+    startPage === 'advanced'
       ? [makeEntry(mainPage(ctx)), makeEntry(advancedPage(ctx))]
       : [makeEntry(mainPage(ctx))],
   );

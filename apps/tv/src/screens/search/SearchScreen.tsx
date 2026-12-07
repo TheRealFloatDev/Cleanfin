@@ -570,12 +570,7 @@ export function SearchScreen(): JSX.Element {
 
   return (
     <div class="search" data-testid="screen-search">
-      <FocusGroup
-        orientation="vertical"
-        class="search__focus"
-        preferredChild={1}
-        onBack={onBack}
-      >
+      <FocusGroup orientation="vertical" class="search__focus" preferredChild={1} onBack={onBack}>
         <TopNav active="search" />
         <FocusGroup orientation="horizontal" class="search__body">
           <div class="search__left">

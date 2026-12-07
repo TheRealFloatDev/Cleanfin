@@ -619,7 +619,8 @@ export const de: Translation = {
   settingsScreen: {
     title: 'Einstellungen',
     intro: 'Änderungen gelten sofort.',
-    saveFailed: 'Diese Änderung konnte nicht gespeichert werden und geht beim nächsten Start verloren.',
+    saveFailed:
+      'Diese Änderung konnte nicht gespeichert werden und geht beim nächsten Start verloren.',
     sections: {
       general: 'Allgemein',
       playback: 'Wiedergabe',

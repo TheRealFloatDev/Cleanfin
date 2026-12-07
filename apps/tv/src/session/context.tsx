@@ -95,6 +95,7 @@ export function SessionProvider(props: SessionProviderProps): JSX.Element {
   const { store, device, client, queryClient } = props;
   const [snapshot, setSnapshot] = createSignal(store.get());
   onCleanup(
+    // eslint-disable-next-line solid/reactivity -- a store callback, not a tracked scope
     store.subscribe((next) => {
       const previous = untrack(snapshot);
       const previousId = previous.activeProfileId;
