@@ -102,7 +102,7 @@ function audioGraph() {
   };
 }
 
-const move: NavigateEvent ={ type: 'move', inputMode: 'keys', repeat: false, direction: 'down' };
+const move: NavigateEvent = { type: 'move', inputMode: 'keys', repeat: false, direction: 'down' };
 
 let dispose: (() => void) | undefined;
 afterEach(() => {

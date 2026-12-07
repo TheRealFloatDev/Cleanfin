@@ -365,9 +365,7 @@ describe('quality override', () => {
     release();
     await flush();
     // Re-asked with the limit, still past the stage that failed.
-    expect(t.fake.take()).toEqual([
-      'playbackInfo ep1 remux start=0 a=1 s=-1',
-    ]);
+    expect(t.fake.take()).toEqual(['playbackInfo ep1 remux start=0 a=1 s=-1']);
     expect(last(t.fake.playbackRequests)?.maxStreamingBitrate).toBe(LIMIT);
     expect(t.controller.get()).toMatchObject({ stage: 'remux', maxBitrateOverride: LIMIT });
   });
