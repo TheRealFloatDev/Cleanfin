@@ -4,6 +4,7 @@
  * store at once (persisted, applied live); there is no "Save".
  */
 import type { MediaCapabilities, Platform } from '@cleanfin/platform';
+import { SOUND_LAB_VARIANTS, type SoundLabStatus, type SoundLabVariant } from '@cleanfin/ui';
 import type { JSX } from 'solid-js';
 import type { I18n } from '../../i18n';
 import {
@@ -24,7 +25,12 @@ import {
 import { playUiTestTone, previewUiSoundVolume } from '../../ui-sounds/ui-sounds';
 import { IconUnlocked } from '../onboarding/insecure';
 import { summarizeCapabilities } from './device-info';
-import { soundOutputDetails, soundOutputSummary, type SoundOutputInfo } from './sound-info';
+import {
+  soundLabStatusText,
+  soundOutputDetails,
+  soundOutputSummary,
+  type SoundOutputInfo,
+} from './sound-info';
 import type { SettingsPage, SettingsRow } from './types';
 
 /** Languages offered for audio and subtitles (ISO 639-2, as Jellyfin labels streams). */
@@ -56,6 +62,9 @@ export interface PagesContext {
   readonly device: () => DeviceDetails;
   /** State of the navigation sounds' audio paths (refreshed while Advanced is open). */
   readonly uiSound: () => SoundOutputInfo | undefined;
+  /** The sound lab while its page is open: what the browser reported per variant. */
+  readonly soundLabStatus: (variant: SoundLabVariant) => SoundLabStatus | undefined;
+  runSoundLab(variant: SoundLabVariant): void;
   /** Left pane for profile rows and subtitle-style rows. */
   readonly profileAside: () => JSX.Element;
   readonly subtitleAside: () => JSX.Element;
@@ -664,7 +673,37 @@ function uiSoundRows(ctx: PagesContext): SettingsRow[] {
         playUiTestTone('element');
       },
     },
+    pageRow(ctx, {
+      key: 'soundLab',
+      label: () => t('settingsScreen.soundLab.label'),
+      description: () => t('settingsScreen.soundLab.description'),
+      page: () => soundLabPage(ctx),
+    }),
   ];
+}
+
+/**
+ * The sound lab: ten buttons, each playing the test tone in one
+ * constellation; under each, what the browser reports (live). Opening the
+ * page tears the engine down, leaving it brings the selected one back
+ * (`SettingsScreen`).
+ */
+export function soundLabPage(ctx: PagesContext): SettingsPage {
+  const { t } = ctx.i18n;
+  return {
+    key: 'soundLab',
+    title: () => t('settingsScreen.soundLab.label'),
+    rows: SOUND_LAB_VARIANTS.map((variant): SettingsRow => ({
+      key: `soundLab-${String(variant)}`,
+      label: () => t(`settingsScreen.soundLab.v${variant}`),
+      description: () =>
+        `${t(`settingsScreen.soundLab.v${variant}Hint`)} ${t('settingsScreen.soundLab.hint')}`,
+      note: () => soundLabStatusText(t, ctx.soundLabStatus(variant)),
+      onSelect: () => {
+        ctx.runSoundLab(variant);
+      },
+    })),
+  };
 }
 
 function codecsPage(ctx: PagesContext): SettingsPage {

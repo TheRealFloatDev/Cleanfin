@@ -142,6 +142,7 @@ function Row(props: {
       class="st-row"
       classList={{
         'st-row--spaced': props.row.spaced === true,
+        'st-row--note': props.row.note !== undefined,
         'st-row--disabled': props.row.disabled?.() === true,
       }}
       role={props.checks ? 'menuitemradio' : 'button'}
@@ -169,7 +170,17 @@ function RowContent(props: { row: SettingsRow; checks: boolean }): JSX.Element {
           </Show>
         </span>
       </Show>
-      <span class="st-row__label cf-truncate">{props.row.label()}</span>
+      <Show
+        when={props.row.note}
+        fallback={<span class="st-row__label cf-truncate">{props.row.label()}</span>}
+      >
+        {(note) => (
+          <span class="st-row__text">
+            <span class="st-row__label cf-truncate">{props.row.label()}</span>
+            <span class="st-row__note cf-truncate">{note()()}</span>
+          </span>
+        )}
+      </Show>
       <Show when={props.row.value?.()}>
         {(value) => (
           <span class="st-row__value">

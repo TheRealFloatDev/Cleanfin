@@ -16,14 +16,16 @@ export type ReduceMotionSetting = 'system' | 'on' | 'off';
 /** Volume step of the navigation sounds. */
 export type UiSoundVolumeSetting = 'low' | 'medium' | 'high';
 /**
- * How the navigation sounds are played: `auto` picks per platform (TVs: audio
- * elements; browser: WebAudio if it really runs), or forced.
+ * How the navigation sounds are played: `auto` picks per platform (TVs: the
+ * classic engine; browser: WebAudio if it really runs), or forced: `legacy`
+ * („Klassisch", the engine as last heard on the LG A1), `element`, `webaudio`.
  */
-export type UiSoundBackendSetting = 'auto' | 'webaudio' | 'element';
+export type UiSoundBackendSetting = 'auto' | 'legacy' | 'element' | 'webaudio';
 export const UI_SOUND_BACKEND_OPTIONS: readonly UiSoundBackendSetting[] = [
   'auto',
-  'webaudio',
+  'legacy',
   'element',
+  'webaudio',
 ];
 /** Same values as `DolbyVisionMkvStrategy` in `@cleanfin/core`. */
 export type DolbyVisionMkvSetting = 'remux' | 'hdr10Fallback' | 'directPlay';

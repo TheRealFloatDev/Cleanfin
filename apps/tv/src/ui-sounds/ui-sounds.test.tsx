@@ -1,6 +1,7 @@
 import type { KeyValueStorage } from '@cleanfin/core';
 import type { NavigateEvent } from '@cleanfin/focus';
 import {
+  createAudioContextRegistry,
   createUiSoundEngine,
   type AudioContextLike,
   type UiSound,
@@ -8,10 +9,16 @@ import {
   type UiSoundEngine,
   type UiSoundVolume,
 } from '@cleanfin/ui';
-import { createEffect, createRoot, createSignal } from 'solid-js';
+import { createComputed, createEffect, createRoot, createSignal } from 'solid-js';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createSettingsStore } from '../settings';
-import { bindUiSounds, isPlayerScreen, playUiTestTone, previewUiSoundVolume } from './ui-sounds';
+import {
+  bindUiSounds,
+  isPlayerScreen,
+  openSoundLab,
+  playUiTestTone,
+  previewUiSoundVolume,
+} from './ui-sounds';
 
 function memoryStorage(): KeyValueStorage {
   const data = new Map<string, string>();
@@ -31,8 +38,27 @@ function fakeEngine(initiallyEnabled = false) {
   let enabled = initiallyEnabled;
   let volume: UiSoundVolume = 'medium';
   let backend: UiSoundBackendChoice = 'auto';
+  let platform = 'browser';
+  let lab = false;
   const engine: UiSoundEngine & { log: string[]; muted: boolean } = {
     log,
+    engineKind: () =>
+      backend === 'auto'
+        ? platform === 'webos' || platform === 'tizen'
+          ? 'legacy'
+          : 'webaudio'
+        : backend,
+    enterLab: () => {
+      lab = true;
+      log.push('enterLab');
+    },
+    leaveLab: () => {
+      lab = false;
+      log.push('leaveLab');
+    },
+    get inLab() {
+      return lab;
+    },
     get enabled() {
       return enabled;
     },
@@ -47,7 +73,7 @@ function fakeEngine(initiallyEnabled = false) {
     muted: false,
     setMuted(next: boolean) {
       engine.muted = next;
-      log.push(next ? 'mute' : 'unmute');
+      log.push(`${next ? 'mute' : 'unmute'}:${engine.engineKind()}`);
     },
     setEnabled: (next: boolean) => {
       enabled = next;
@@ -61,7 +87,10 @@ function fakeEngine(initiallyEnabled = false) {
     setBackend: (next: UiSoundBackendChoice) => {
       backend = next;
     },
-    setPlatform: (id: string) => log.push(`platform:${id}`),
+    setPlatform: (id: string) => {
+      platform = id;
+      log.push(`platform:${id}`);
+    },
     testTone: (path) => log.push(`test:${path}`),
     diagnostics: () => {
       throw new Error('not used');
@@ -123,15 +152,16 @@ afterEach(() => {
   dispose = undefined;
 });
 
-function setup() {
+function setup(backend: UiSoundBackendChoice = 'auto') {
   const engine = fakeEngine();
   const settings = createSettingsStore(memoryStorage());
+  settings.update({ advanced: { uiSoundBackend: backend } });
   const [player, setPlayer] = createSignal(false);
   const [hidden, setHidden] = createSignal(false);
   const target = new EventTarget();
   const controller = createRoot((d) => {
     dispose = d;
-    return bindUiSounds({
+    const c = bindUiSounds({
       engine,
       settings,
       isPlayerActive: player,
@@ -139,6 +169,11 @@ function setup() {
       platformId: 'webos',
       keyTarget: target,
     });
+    // A computation created after the binding: runs before every effect.
+    createComputed(() => {
+      if (player()) engine.log.push('computed');
+    });
+    return c;
   });
   const initial = [...engine.log];
   engine.log.length = 0; // the platform and the initial `unmute`
@@ -167,12 +202,14 @@ function pendingResumes(ctx: { state: string }) {
 describe('app navigation sounds', () => {
   it('follow the settings live', () => {
     const { engine, settings, controller, initial } = setup();
-    expect(initial).toEqual(['platform:webos', 'unmute']);
+    expect(initial).toEqual(['platform:webos', 'unmute:legacy']);
     expect(engine.enabled).toBe(true);
     expect(engine.volume).toBe('medium');
     expect(engine.backend).toBe('auto');
     settings.update({ advanced: { uiSoundBackend: 'element' } });
     expect(engine.backend).toBe('element');
+    settings.update({ advanced: { uiSoundBackend: 'legacy' } });
+    expect(engine.backend).toBe('legacy');
     controller.handle(move);
     expect(engine.log).toEqual(['play:move']);
     settings.set('uiSoundVolume', 'low');
@@ -182,25 +219,77 @@ describe('app navigation sounds', () => {
   });
 
   it('are silent while the player is the active screen and release the audio output', () => {
-    const { engine, setPlayer, controller, target } = setup();
+    const { engine, setPlayer, controller, target } = setup('element');
     setPlayer(true);
-    expect(engine.log).toEqual(['mute']);
+    // Newer engines: muted synchronously, before any other computation.
+    expect(engine.log).toEqual(['mute:element', 'computed']);
+    engine.log.length = 0;
     target.dispatchEvent(new Event('keydown'));
     controller.handle(move);
     controller.handle({ ...move, type: 'back' });
-    expect(engine.log).toEqual(['mute']); // no resume, no sound
+    expect(engine.log).toEqual([]); // no resume, no sound
     setPlayer(false);
     target.dispatchEvent(new Event('keydown'));
     controller.handle(move);
-    expect(engine.log).toEqual(['mute', 'unmute', 'resume', 'play:move']);
+    expect(engine.log).toEqual(['unmute:element', 'resume', 'play:move']);
+  });
+
+  it('the classic engine (auto on webOS) is muted by an effect, as at 883ff75', () => {
+    const { engine, setPlayer, controller, target, initial } = setup();
+    // The initial unmute came from the effect, after the settings were applied.
+    expect(initial).toEqual(['platform:webos', 'unmute:legacy']);
+    setPlayer(true);
+    // An effect: after every computation of the update.
+    expect(engine.log).toEqual(['computed', 'mute:legacy']);
+    engine.log.length = 0;
+    target.dispatchEvent(new Event('keydown'));
+    controller.handle(move);
+    expect(engine.log).toEqual([]);
+    setPlayer(false);
+    expect(engine.log).toEqual(['unmute:legacy']);
   });
 
   it('release the audio output while the app is hidden', () => {
     const { engine, setHidden } = setup();
     setHidden(true);
-    expect(engine.log).toEqual(['mute']);
+    expect(engine.log).toEqual(['mute:legacy']);
     setHidden(false);
-    expect(engine.log).toEqual(['mute', 'unmute']);
+    expect(engine.log).toEqual(['mute:legacy', 'unmute:legacy']);
+  });
+
+  it('the sound lab tears the engine down while open and brings it back on close', () => {
+    const engine = fakeEngine(true);
+    const created: string[] = [];
+    const { lab, close } = openSoundLab(engine, {
+      createAudio: () => {
+        created.push('audio');
+        return {
+          src: '',
+          volume: 1,
+          loop: false,
+          preload: '',
+          currentTime: 0,
+          paused: true,
+          readyState: 0,
+          play: () => Promise.resolve(),
+          pause: () => undefined,
+          load: () => undefined,
+          removeAttribute: () => undefined,
+          addEventListener: () => undefined,
+        };
+      },
+      createBlobUrl: () => 'blob:tone',
+      contexts: createAudioContextRegistry(),
+    });
+    expect(engine.log).toEqual(['enterLab']);
+    lab.run(1);
+    // Every run starts from the baseline: the engine torn down again.
+    expect(engine.log).toEqual(['enterLab', 'enterLab']);
+    expect(created).toEqual(['audio']);
+    close();
+    close();
+    // Closing restores the baseline once more (lab elements removed), then the engine.
+    expect(engine.log).toEqual(['enterLab', 'enterLab', 'enterLab', 'leaveLab']);
   });
 
   it('OK that opens the player: its blip is dropped and the context ends up suspended', async () => {
@@ -353,16 +442,18 @@ describe('app navigation sounds', () => {
     return { elements, createAudio };
   }
 
-  function webosSetup() {
+  function webosSetup(backend: UiSoundBackendChoice = 'element') {
     const { elements, createAudio } = fakeElements();
     let now = 0;
     const engine = createUiSoundEngine({
       createAudio,
       createBlobUrl: () => 'blob:x',
+      contexts: createAudioContextRegistry(),
       platformId: 'webos',
       now: () => (now += 100),
     });
-    const settings = createSettingsStore(memoryStorage()); // auto
+    const settings = createSettingsStore(memoryStorage());
+    settings.update({ advanced: { uiSoundBackend: backend } });
     const [player, setPlayer] = createSignal(false);
     const [hidden, setHidden] = createSignal(false);
     const target = new EventTarget();
@@ -398,9 +489,40 @@ describe('app navigation sounds', () => {
     };
   }
 
-  it('webOS, auto: the element pool is loaded at once; every source is given back before the player runs', () => {
+  it('webOS, auto = classic: the 883ff75 pool, only paused in the player, never released', () => {
+    vi.useFakeTimers(); // before the controller captures `Date.now`
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const { engine, elements, setPlayer, target, controller, seenByPlayer, attached, plays } =
+      webosSetup('auto');
+    expect(engine.engineKind()).toBe('legacy');
+    expect(engine.diagnostics()).toMatchObject({ active: 'legacy', audioContext: 'none' });
+    // Ten preloaded elements and the keep-alive, all with their source.
+    expect(elements).toHaveLength(11);
+    expect(attached()).toBe(11);
+    vi.setSystemTime(Date.now() + 1000);
+    target.dispatchEvent(new Event('keydown'));
+    controller.handle(move);
+    expect(plays()).toBe(2); // keep-alive + the tick
+    setPlayer(true);
+    // The player finds them paused, sources kept (as at 883ff75).
+    expect(seenByPlayer).toEqual([elements.map(() => 'blob:x')]);
+    expect(elements.every((e) => e.ops.includes('pause'))).toBe(true);
+    expect(elements.some((e) => e.ops.includes('removeSrc'))).toBe(false);
+    setPlayer(false);
+    vi.setSystemTime(Date.now() + 1000);
+    target.dispatchEvent(new Event('keydown'));
+    controller.handle(move);
+    expect(plays()).toBe(4); // keep-alive again + the tick
+    expect(elements).toHaveLength(11);
+    expect(elements.some((e) => e.ops.includes('removeSrc'))).toBe(false);
+  });
+
+  it('webOS, Audio-Element: the element pool is loaded at once; every source is given back before the player runs', () => {
     const { engine, elements, setPlayer, target, controller, seenByPlayer, attached } =
       webosSetup();
+    expect(engine.engineKind()).toBe('element');
     // Before any key: the whole pool and the keep-alive hold their source.
     expect(engine.diagnostics().active).toBe('element');
     expect(elements).toHaveLength(11);

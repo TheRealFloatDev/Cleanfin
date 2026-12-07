@@ -67,18 +67,22 @@ describe('settings model', () => {
       parseSettings(
         JSON.stringify({ version: 2, settings: { advanced: { uiSoundBackend: value } } }),
       );
-    for (const ok of ['auto', 'webaudio', 'element'] as const) {
+    for (const ok of ['auto', 'legacy', 'webaudio', 'element'] as const) {
       expect(read(ok)).toMatchObject({
         status: 'ok',
         settings: { advanced: { uiSoundBackend: ok } },
       });
     }
-    for (const bad of ['html', 1, null, true]) {
+    for (const bad of ['html', 'classic', 1, null, true]) {
       expect(read(bad)).toMatchObject({
         status: 'repaired',
         settings: { advanced: { uiSoundBackend: 'auto' } },
       });
     }
+    expect(
+      applyPatch(DEFAULT_SETTINGS, { advanced: { uiSoundBackend: 'legacy' } }).advanced
+        .uiSoundBackend,
+    ).toBe('legacy');
     const patched = applyPatch(DEFAULT_SETTINGS, { advanced: { uiSoundBackend: 'element' } });
     expect(patched.advanced.uiSoundBackend).toBe('element');
     expect(
