@@ -115,6 +115,65 @@ describe('Rail', () => {
   });
 });
 
+describe('Rail resetKey', () => {
+  it('returns a reused rail to its start when the content identity changes', async () => {
+    const [state, setState] = createSignal({ key: 'q1', list: items(30) });
+    h = mountWithFocus(() => (
+      <Rail
+        id="rail"
+        items={state().list}
+        resetKey={state().key}
+        renderItem={(item, index) => <PosterCard index={index()} title={item().name} />}
+      />
+    ));
+    await tick();
+    const track = trackOf(h.host);
+    const slot = h.host.querySelector('.cf-rail__slot');
+    await pressN('ArrowRight', 8);
+    expect(translateX(track)).toBeLessThan(0);
+    // Same identity, new array: nothing moves.
+    setState({ key: 'q1', list: items(30) });
+    await tick();
+    expect(translateX(track)).toBeLessThan(0);
+    // New identity: back to the first tile, without re-mounting the slots.
+    setState({ key: 'q2', list: items(30, 100) });
+    await tick();
+    expect(translateX(track)).toBe(0);
+    expect(h.host.querySelector('.cf-rail__slot')).toBe(slot);
+  });
+
+  it('ignores a remembered position of an older identity when re-mounted in a RailList', async () => {
+    const [key, setKey] = createSignal('q1');
+    const [sections, setSections] = createSignal(['r']);
+    h = mountWithFocus(() => (
+      <RailList
+        anchor={0}
+        sections={sections().map((k) => ({
+          key: k,
+          height: 500,
+          render: () => (
+            <Rail
+              items={items(30)}
+              resetKey={key()}
+              renderItem={(item, index) => <PosterCard index={index()} title={item().name} />}
+            />
+          ),
+        }))}
+      />
+    ));
+    await tick();
+    await pressN('ArrowRight', 6);
+    expect(focusedElement()?.getAttribute('aria-label')).toContain('Item 6');
+    // Unmount (section gone), change identity, mount again.
+    setSections([]);
+    await tick();
+    setKey('q2');
+    setSections(['r']);
+    await tick();
+    expect(translateX(trackOf(h.host))).toBe(0);
+  });
+});
+
 describe('Grid', () => {
   it('loads more near the end and keeps focus on the same index', async () => {
     const [loaded, setLoaded] = createSignal<Item[]>(items(120));

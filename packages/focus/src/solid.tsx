@@ -26,6 +26,7 @@ import {
   type FocusScopeOptions as CoreScopeOptions,
   type MediaHandler,
   type NodeRef,
+  type TextEdit,
 } from './manager';
 import { createPointerController, type PointerControllerOptions } from './pointer';
 import type { FocusReason, InputAction, InputMode, Orientation, Rect } from './types';
@@ -121,6 +122,32 @@ export function useFocusedNode(): Accessor<FocusLeaf | null> {
 /** Registers a media-key handler for the lifetime of the calling owner. */
 export function useMediaHandler(handler: MediaHandler): void {
   onCleanup(useFocusManager().pushMediaHandler(handler));
+}
+
+export interface TextInputOptions {
+  /**
+   * The node whose layer owns the text. Default: the surrounding group
+   * (`useFocusParent()`), e.g. the screen's scope.
+   */
+  owner?: FocusNode;
+}
+
+/**
+ * Text-input mode for the lifetime of the calling owner: printable keys,
+ * Space and Backspace/Delete typed on a physical keyboard go to `onEdit`
+ * (wherever focus is in the owner's layer) instead of being mapped to
+ * actions – Backspace edits instead of going back. Escape / the remote's Back
+ * key keep working. Inactive while the layer is covered (another screen, an
+ * open menu). Return `true` from `onEdit` if the edit was applied; the key
+ * is consumed either way.
+ */
+export function useTextInput(
+  onEdit: (edit: TextEdit) => unknown,
+  options?: TextInputOptions,
+): void {
+  const manager = useFocusManager();
+  const owner = options?.owner ?? useFocusParent();
+  onCleanup(manager.pushTextInput({ owner, onEdit }));
 }
 
 // ---------------------------------------------------------------------------

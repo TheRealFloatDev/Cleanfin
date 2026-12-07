@@ -150,8 +150,17 @@ export const de: Translation = {
 
   search: {
     title: 'Suche',
-    placeholder: 'Filme, Serien, Personen',
-    noResults: 'Keine Ergebnisse für „{query}“',
+    placeholder: 'Filme, Serien, Episoden',
+    noResults: 'Keine Treffer für „{query}“',
+    noResultsHint: 'Prüfe die Schreibweise oder versuche ein kürzeres Wort.',
+    errorTitle: 'Die Suche ist gerade nicht verfügbar',
+    errorBody: 'Der Server hat nicht geantwortet.',
+    recent: 'Zuletzt gesucht',
+    clearRecent: 'Alle löschen',
+    recentHint: 'OK gedrückt halten zum Entfernen',
+    recentRemoved: '„{query}“ aus dem Suchverlauf entfernt',
+    recentCleared: 'Suchverlauf gelöscht',
+    suggestions: 'Neu hinzugefügt',
     groups: {
       movies: 'Filme',
       shows: 'Serien',

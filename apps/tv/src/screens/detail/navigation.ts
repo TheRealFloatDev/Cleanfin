@@ -28,8 +28,11 @@ export interface PlayOptions {
 export interface MediaNavigation {
   /** Opens the detail page; with `art` the backdrop grows out of the tile. */
   openDetail(item: MediaItem, art?: HTMLElement): void;
-  /** Opens the detail page of a show by id (e.g. "Go to show" on an episode); `art` as above. */
-  openShow(seriesId: string, title?: string, art?: HTMLElement): void;
+  /**
+   * Opens the detail page of a show by id (e.g. "Go to show" on an episode); `art` as
+   * above. With `episode` the page opens on that episode (its season, focused).
+   */
+  openShow(seriesId: string, title?: string, art?: HTMLElement, episode?: MediaItem): void;
   play(item: MediaItem, options?: PlayOptions): void;
   /** Plays a local trailer (a separate item, see `useLocalTrailers`) from its start. */
   playTrailer(trailer: MediaItem): void;
@@ -59,8 +62,12 @@ export function useMediaNavigation(): MediaNavigation {
         flightFrom(art),
       );
     },
-    openShow: (seriesId, title, art) => {
-      router.push('detail', { itemId: seriesId, title, kind: 'Series' }, flightFrom(art));
+    openShow: (seriesId, title, art, episode) => {
+      router.push(
+        'detail',
+        { itemId: seriesId, title, kind: 'Series', ...(episode ? { episode } : {}) },
+        flightFrom(art),
+      );
     },
     play: (item, options = {}) => {
       router.push('player', {

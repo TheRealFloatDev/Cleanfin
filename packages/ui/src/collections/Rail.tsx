@@ -90,6 +90,13 @@ export interface RailProps<T> {
   preloadAhead?: number;
   /** Index focused on first entry (default 0). */
   initialIndex?: number;
+  /**
+   * Content identity. When it changes (e.g. new search results in a reused
+   * rail), the rail returns to `initialIndex` – scroll position and the
+   * remembered tile – without being re-mounted; a remembered position of an
+   * unmounted rail (`RailList`) is dropped as well. Default: never resets.
+   */
+  resetKey?: unknown;
   /** Page arrows at the edges in pointer mode (default true). */
   arrows?: boolean;
   /** Accessible names of the page arrows (default: `UiLabelsProvider`, else English). */
@@ -147,7 +154,10 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
     leading: props.inset ?? safeArea.x,
   }));
 
-  const memory = untrack(() => section?.memory());
+  const memory = untrack(() => {
+    const m = section?.memory();
+    return m && m.resetKey === props.resetKey ? m : undefined;
+  });
   let focusedIndex = memory?.index ?? untrack(() => props.initialIndex) ?? 0;
   const initialOffset = untrack(
     () => memory?.offset ?? anchoredOffset(metrics(), focusedIndex, anchor()),
@@ -155,6 +165,10 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
   const scroller = createAxisScroller({ axis: 'x', initial: initialOffset });
   const [target, setTarget] = createSignal(initialOffset);
   const [lag, updateLag] = createLag(scroller);
+
+  const remember = (index: number, offset: number): void => {
+    section?.remember({ index, offset, resetKey: props.resetKey });
+  };
 
   const scrollTo = (offset: number, animate: boolean): void => {
     const m = metrics();
@@ -164,7 +178,7 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
       updateLag(buffer() * m.pitch);
       setTarget(next);
     });
-    section?.remember({ index: focusedIndex, offset: next });
+    remember(focusedIndex, next);
   };
 
   // Items removed / count changed: keep the offset valid.
@@ -262,7 +276,7 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
       } else if (reason === 'programmatic' && !isFullyVisible(m, index, target())) {
         scrollTo(anchored, true);
       }
-      section?.remember({ index, offset: target() });
+      remember(index, target());
     },
     onRevealIndex: (index) => {
       scrollTo(anchoredOffset(metrics(), index, anchor()), true);
@@ -303,6 +317,21 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
     },
   });
 
+  // New content in the same rail: back to the start (the slots are reused).
+  const resetKey = createMemo(() => props.resetKey);
+  createEffect(
+    on(
+      resetKey,
+      () => {
+        const start = clamp(untrack(() => props.initialIndex) ?? 0, 0, Math.max(0, count() - 1));
+        focusedIndex = start;
+        scrollTo(anchoredOffset(metrics(), start, anchor()), false);
+        group.node.update({ rememberedIndex: start });
+      },
+      { defer: true },
+    ),
+  );
+
   /**
    * After a pointer scroll (page arrow, horizontal wheel): if the focused tile
    * left the view, the first fully visible tile in the direction of travel
@@ -332,7 +361,7 @@ export function Rail<T>(props: RailProps<T>): JSX.Element {
     // Focus is elsewhere: entering the rail later lands on the visible tile.
     focusedIndex = index;
     group.node.update({ rememberedIndex: index });
-    section?.remember({ index, offset: target() });
+    remember(index, target());
   }
 
   const page = (dir: -1 | 1): void => {

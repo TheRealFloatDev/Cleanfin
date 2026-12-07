@@ -8,7 +8,7 @@ import './placeholders.css';
 
 /*
  * Simple stand-ins for screens other packages build later (player, library
- * grid, search, settings). They keep navigation complete: the main sections
+ * grid, settings). They keep navigation complete: the main sections
  * have the top bar, the player returns with Back.
  */
 
@@ -36,11 +36,6 @@ export function LibraryScreen(props: ScreenProps<ScreenParams['library']>): JSX.
       testId={`screen-library-${props.params.kind}`}
     />
   );
-}
-
-export function SearchScreen(): JSX.Element {
-  const { t } = useI18n();
-  return <SectionPlaceholder active="search" title={t('nav.search')} testId="screen-search" />;
 }
 
 export function SettingsScreen(): JSX.Element {

@@ -17,6 +17,7 @@ import {
   createSignal,
   For,
   onCleanup,
+  onMount,
   Show,
   untrack,
   type Accessor,
@@ -43,6 +44,8 @@ export interface SeriesEpisodesProps {
   enabled: Accessor<boolean>;
   onPlay: (episode: MediaItem) => void;
   onMenu: (episode: MediaItem, season: MediaItem | undefined) => void;
+  /** The episode rail of the selected season is there (with its tiles); `railId` is its focus id. */
+  onRailReady?: (railId: string) => void;
 }
 
 /**
@@ -227,38 +230,43 @@ export function SeriesEpisodes(props: SeriesEpisodesProps): JSX.Element {
               </Show>
             }
           >
-            {(id) => (
-              <Rail<MediaItem>
-                id={`episodes-${id}`}
-                kind="landscape"
-                items={episodes.data}
-                initialIndex={initialEpisodeIndex(episodes.data ?? [], props.nextEpisode())}
-                imageUrl={(e) => landscapeImage(props.host, e).src}
-                onItemFocus={(e) => setFocused(e)}
-                onSelect={(e) => {
-                  props.onPlay(e);
-                }}
-                onLongSelect={(e) => {
-                  props.onMenu(e, season());
-                }}
-                renderItem={(item, index) => {
-                  const image = () => landscapeImage(props.host, item());
-                  const duration = (): number => item().durationSeconds ?? 0;
-                  return (
-                    <LandscapeCard
-                      index={index()}
-                      title={episodeTitle(item())}
-                      subtitle={duration() > 0 ? formatDuration(duration()) : undefined}
-                      image={image().src}
-                      blurhash={image().blurhash}
-                      progress={itemProgress(item())}
-                      watched={isPlayed(item())}
-                      meta="always"
-                    />
-                  );
-                }}
-              />
-            )}
+            {(id) => {
+              onMount(() => {
+                props.onRailReady?.(`episodes-${id}`);
+              });
+              return (
+                <Rail<MediaItem>
+                  id={`episodes-${id}`}
+                  kind="landscape"
+                  items={episodes.data}
+                  initialIndex={initialEpisodeIndex(episodes.data ?? [], props.nextEpisode())}
+                  imageUrl={(e) => landscapeImage(props.host, e).src}
+                  onItemFocus={(e) => setFocused(e)}
+                  onSelect={(e) => {
+                    props.onPlay(e);
+                  }}
+                  onLongSelect={(e) => {
+                    props.onMenu(e, season());
+                  }}
+                  renderItem={(item, index) => {
+                    const image = () => landscapeImage(props.host, item());
+                    const duration = (): number => item().durationSeconds ?? 0;
+                    return (
+                      <LandscapeCard
+                        index={index()}
+                        title={episodeTitle(item())}
+                        subtitle={duration() > 0 ? formatDuration(duration()) : undefined}
+                        image={image().src}
+                        blurhash={image().blurhash}
+                        progress={itemProgress(item())}
+                        watched={isPlayed(item())}
+                        meta="always"
+                      />
+                    );
+                  }}
+                />
+              );
+            }}
           </Show>
         </SectionContext.Provider>
       </div>

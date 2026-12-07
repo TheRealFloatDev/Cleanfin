@@ -1,0 +1,209 @@
+/* Search screen (prefix search). Layout in px on the 1920×1080 stage; see SearchScreen.tsx. */
+
+.search {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+  background: var(--cf-color-bg);
+}
+
+.search__focus,
+.search__body {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
+/* ---- Left column: query + keyboard --------------------------------------------- */
+
+.search__left {
+  position: absolute;
+  top: 176px;
+  left: var(--cf-safe-area-x);
+  width: 496px;
+}
+
+.search-query {
+  height: 64px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--cf-color-hairline);
+}
+
+/* Short text starts left; long text keeps its end (and the caret) in view. */
+.search-query__scroll {
+  display: flex;
+  justify-content: flex-end;
+  height: 100%;
+  overflow: hidden;
+}
+
+.search-query__line {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-width: 100%;
+  white-space: pre;
+  font-size: var(--cf-type-title2-size);
+  line-height: 64px;
+  font-weight: var(--cf-type-title2-weight);
+  letter-spacing: var(--cf-type-title2-tracking);
+  color: var(--cf-color-text-primary);
+}
+
+.search-query.is-empty .search-query__scroll {
+  justify-content: flex-start;
+}
+
+.search-query__placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--cf-type-title3-size);
+  font-weight: var(--cf-font-weight-regular);
+  letter-spacing: 0;
+  color: var(--cf-color-text-tertiary);
+}
+
+.search-query__caret {
+  flex: none;
+  width: 3px;
+  height: 50px;
+  margin: 0 3px 0 2px;
+  border-radius: 2px;
+  background: var(--cf-color-text-primary);
+  opacity: 0;
+}
+
+.search-query.is-live .search-query__caret {
+  animation: search-caret 1060ms steps(1, end) infinite;
+}
+
+@keyframes search-caret {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+.search__keyboard {
+  margin-top: 48px;
+}
+
+/* ---- Right column: results ------------------------------------------------------- */
+
+/* Clipped: tiles scrolled to the left never slide over the keyboard. */
+.search__results {
+  position: absolute;
+  bottom: 0;
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity var(--cf-duration-fade) var(--cf-easing-standard);
+}
+
+/*
+ * The previous results stay while the next ones load, dimmed – after a short
+ * delay, so fast answers (and cached queries) never flicker.
+ */
+.search__results.is-stale {
+  opacity: 0.42;
+  transition: opacity var(--cf-duration-fade) var(--cf-easing-standard) 160ms;
+}
+
+/* ---- Recent searches ----------------------------------------------------------- */
+
+.search-recent__head {
+  display: flex;
+  align-items: baseline;
+  height: 40px;
+  margin-bottom: var(--cf-tile-row-title-gap);
+  white-space: nowrap;
+}
+
+.search-recent__title {
+  margin: 0;
+  font-size: var(--cf-type-headline-size);
+  line-height: 40px;
+  font-weight: var(--cf-type-headline-weight);
+  letter-spacing: var(--cf-type-headline-tracking);
+  color: var(--cf-color-text-primary);
+}
+
+/* How to remove one: shown only while the row has the focus. */
+.search-recent__hint {
+  margin-left: 24px;
+  font-size: var(--cf-type-caption-size);
+  line-height: 40px;
+  color: var(--cf-color-text-tertiary);
+  opacity: 0;
+  transition: opacity var(--cf-duration-fade) var(--cf-easing-standard);
+}
+
+[data-focus-within] > .search-recent .search-recent__hint {
+  opacity: 1;
+}
+
+.search-recent__viewport {
+  height: 56px;
+}
+
+.search-recent__track {
+  position: relative;
+  display: flex;
+  height: 56px;
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--cf-duration-screen) var(--cf-easing-standard);
+}
+
+.search-recent__pill {
+  flex: none;
+  margin-right: 12px;
+  border-radius: 28px;
+  background: var(--cf-color-surface1);
+  color: var(--cf-color-text-primary);
+}
+
+/* The quiet action at the end: no surface, dimmer text. */
+.search-recent__clear {
+  margin-left: 12px;
+  background: none;
+  color: var(--cf-color-text-tertiary);
+}
+
+/* ---- Messages (no results, error) ------------------------------------------------ */
+
+.search-message {
+  padding-top: 4px;
+}
+
+.search-message__title {
+  display: flex;
+  align-items: center;
+  font-size: var(--cf-type-title3-size);
+  line-height: var(--cf-type-title3-line);
+  font-weight: var(--cf-type-title3-weight);
+  letter-spacing: var(--cf-type-title3-tracking);
+  color: var(--cf-color-text-primary);
+}
+
+.search-message__title > svg {
+  flex: none;
+  margin-right: 16px;
+  color: var(--cf-color-text-secondary);
+}
+
+.search-message__body {
+  margin: 12px 0 0;
+  font-size: var(--cf-type-body-size);
+  line-height: var(--cf-type-body-line);
+  color: var(--cf-color-text-secondary);
+}
+
+.search-message__actions {
+  margin-top: 36px;
+}

@@ -227,6 +227,26 @@ export interface FocusManagerOptions {
 /** Return `true` if the action was handled (stops propagation down the stack). */
 export type MediaHandler = (action: MediaAction) => unknown;
 
+/** A text edit typed on a physical keyboard (see {@link FocusManager.pushTextInput}). */
+export type TextEdit =
+  { readonly type: 'insert'; readonly text: string } | { readonly type: 'delete' };
+
+/**
+ * Text-input mode: a screen that edits text without a native input (e.g. a
+ * search query typed with an on-screen keyboard) receives printable keys,
+ * Space and Backspace typed on a physical keyboard, wherever focus is on it.
+ */
+export interface TextInputHandler {
+  /**
+   * The node whose layer owns the text (usually the screen's group). The
+   * handler only receives input while `owner` is inside the topmost active
+   * scope: not while its screen is covered or a modal (menu, dialog) is open.
+   */
+  readonly owner: FocusNode;
+  /** Return `true` if the edit was taken (the key is then consumed). */
+  onEdit(edit: TextEdit): unknown;
+}
+
 /** A click this soon (ms) after the OK key was released belongs to that key press. */
 export const SELECT_KEY_CLICK_GRACE_MS = 100;
 
@@ -266,6 +286,16 @@ export interface FocusManager {
   dispatch(action: InputAction): boolean;
   /** Global media-key handler stack; the most recently pushed runs first. */
   pushMediaHandler(handler: MediaHandler): () => void;
+  /**
+   * Registers a text-input handler (text-input mode); returns `remove()`.
+   * The most recently pushed handler whose owner is in the topmost active
+   * scope receives the edits.
+   */
+  pushTextInput(handler: TextInputHandler): () => void;
+  /** Is a text-input handler receiving edits right now (input controllers ask before mapping keys)? */
+  isTextInputActive(): boolean;
+  /** Offers a typed edit to the active text-input handler. `true` if it took it. */
+  textInput(edit: TextEdit): boolean;
   setInputMode(mode: InputMode): void;
   /**
    * Input controllers report the OK key state here, so the pointer controller
@@ -453,6 +483,7 @@ class ManagerImpl implements FocusManager {
   private readonly shadowedIds = new Map<string, NodeImpl[]>();
   private readonly stack: ContainerImpl[] = [];
   private readonly mediaHandlers: MediaHandler[] = [];
+  private readonly textHandlers: TextInputHandler[] = [];
 
   private focusedLeaf: LeafImpl | null = null;
   private gen = 0;
@@ -1630,6 +1661,37 @@ class ManagerImpl implements FocusManager {
       const at = this.mediaHandlers.lastIndexOf(handler);
       if (at >= 0) this.mediaHandlers.splice(at, 1);
     };
+  }
+
+  pushTextInput(handler: TextInputHandler): () => void {
+    this.textHandlers.push(handler);
+    return () => {
+      const at = this.textHandlers.lastIndexOf(handler);
+      if (at >= 0) this.textHandlers.splice(at, 1);
+    };
+  }
+
+  /** The handler typing goes to: the newest one whose owner is in the top layer. */
+  private activeTextHandler(): TextInputHandler | null {
+    const handlers = this.textHandlers;
+    if (handlers.length === 0) return null;
+    this.flush();
+    const top = this.topScope();
+    for (let i = handlers.length - 1; i >= 0; i--) {
+      const handler = handlers[i];
+      if (!handler) continue;
+      const owner = this.resolveRef(handler.owner);
+      if (owner && this.inActiveScopes(owner) && this.isInside(owner, top)) return handler;
+    }
+    return null;
+  }
+
+  isTextInputActive(): boolean {
+    return this.activeTextHandler() !== null;
+  }
+
+  textInput(edit: TextEdit): boolean {
+    return this.activeTextHandler()?.onEdit(edit) === true;
   }
 
   setInputMode(mode: InputMode): void {

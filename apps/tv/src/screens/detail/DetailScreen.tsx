@@ -1,5 +1,5 @@
 import type { MediaItem } from '@cleanfin/core';
-import { createFocusable, FocusGroup } from '@cleanfin/focus';
+import { createFocusable, FocusGroup, useFocusManager } from '@cleanfin/focus';
 import {
   Badge,
   Button,
@@ -26,6 +26,7 @@ import {
   createSignal,
   For,
   Match,
+  onCleanup,
   Show,
   Switch,
   type Accessor,
@@ -221,6 +222,28 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
     );
   }
 
+  // Opened for one episode (search hit): once its rail is there, the episode gets the
+  // focus – unless the user already moved on this page.
+  const manager = useFocusManager();
+  let episodeFocused = params.episode === undefined;
+  if (!episodeFocused) {
+    const USER_INPUT = ['keydown', 'pointerdown', 'wheel'] as const;
+    const moved = (): void => {
+      episodeFocused = true;
+      stopWatching();
+    };
+    const stopWatching = (): void => {
+      for (const type of USER_INPUT) window.removeEventListener(type, moved, true);
+    };
+    for (const type of USER_INPUT) window.addEventListener(type, moved, true);
+    onCleanup(stopWatching);
+  }
+  const focusEpisode = (railId: string): void => {
+    if (episodeFocused) return;
+    episodeFocused = true;
+    manager.focus(railId);
+  };
+
   const openMenu = (target: MediaItem, season?: MediaItem): void => {
     setMenu({ item: target, season });
   };
@@ -234,7 +257,8 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
           <SeriesEpisodes
             seriesId={params.itemId}
             host={session.api}
-            nextEpisode={nextEpisodeValue}
+            nextEpisode={() => params.episode ?? nextEpisodeValue()}
+            onRailReady={focusEpisode}
             enabled={enabled}
             onPlay={(episode) => {
               navigation.play(episode);

@@ -1,4 +1,4 @@
-import type { FocusManager } from './manager';
+import type { FocusManager, TextEdit } from './manager';
 import type { Direction, InputAction } from './types';
 
 /** Self-managed key repeat for held D-pad keys (the OS repeat is ignored). */
@@ -76,6 +76,38 @@ export interface InputControllerOptions {
 export interface InputController {
   /** Stop listening and cancel timers. */
   dispose(): void;
+}
+
+/** Native controls that edit text themselves (their keys are never taken). */
+function isNativeEditable(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const el = target as Partial<HTMLElement>;
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
+}
+
+/**
+ * The text edit a physical key press means in text-input mode, or `null`:
+ * printable characters (one code point, incl. Space), Backspace and Delete
+ * (delete the last character). Never: modifier shortcuts, IME composition,
+ * Enter, Escape, arrows, TV remote keys (their `key` is a name or
+ * `Unidentified`), or keys aimed at a native text field.
+ */
+export function textEditFromKey(
+  e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'isComposing'> & {
+    readonly keyCode?: number;
+    readonly target?: EventTarget | null;
+  },
+): TextEdit | null {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.keyCode === 229) {
+    return null;
+  }
+  if (isNativeEditable(e.target ?? null)) return null;
+  const key = typeof e.key === 'string' ? e.key : '';
+  if (key === 'Backspace' || key === 'Delete') return { type: 'delete' };
+  if (key === 'Spacebar') return { type: 'insert', text: ' ' };
+  if (key !== '' && Array.from(key).length === 1) return { type: 'insert', text: key };
+  return null;
 }
 
 function isDirection(action: InputAction): action is Direction {
@@ -226,9 +258,21 @@ export function createInputController(
   // ---- back / media: ignore OS repeats ----
   const down = new Map<InputAction, KeyState>();
 
+  /** Keys consumed as text: their keyup is consumed too (Backspace must not reach "back"). */
+  const textKeys = new Set<string>();
+
   const onKeyDown = (event: Event): void => {
     const e = event as KeyboardEvent;
     if (e.defaultPrevented) return;
+    // Text-input mode first: Backspace deletes instead of going back, Space
+    // and letters type instead of being media shortcuts.
+    const edit = textEditFromKey(e);
+    if (edit && manager.isTextInputActive()) {
+      e.preventDefault();
+      textKeys.add(e.key);
+      manager.textInput(edit);
+      return;
+    }
     const action = options.mapKey(e);
     if (!action) return;
     if (e.repeat) repeatFlagSeen = true;
@@ -281,6 +325,10 @@ export function createInputController(
 
   const onKeyUp = (event: Event): void => {
     const e = event as KeyboardEvent;
+    if (textKeys.delete(e.key)) {
+      e.preventDefault();
+      return;
+    }
     const action = options.mapKey(e);
     if (!action) return;
     if (isDirection(action)) {
@@ -301,6 +349,7 @@ export function createInputController(
   };
 
   const reset = (): void => {
+    textKeys.clear();
     stopRepeat();
     cancelSelect();
     down.clear();

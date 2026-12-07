@@ -32,6 +32,8 @@ export {
   type NeighborOverride,
   type NodeRef,
   SELECT_KEY_CLICK_GRACE_MS,
+  type TextEdit,
+  type TextInputHandler,
 } from './manager';
 export { bindElement, compareDomOrder, elementRect, getElement, nodeFromElement } from './dom';
 export {
@@ -42,6 +44,7 @@ export {
   type InputControllerOptions,
   type KeyRepeatOptions,
   type KeyWatchdogOptions,
+  textEditFromKey,
 } from './input';
 export {
   createPointerController,
@@ -60,6 +63,8 @@ export {
   useFocusParent,
   useInputMode,
   useMediaHandler,
+  useTextInput,
+  type TextInputOptions,
   type Focusable,
   type FocusableOptions,
   type FocusGroupOptions,

@@ -7,6 +7,8 @@ export interface SectionMemory {
   index: number;
   /** Horizontal scroll offset (px). */
   offset: number;
+  /** The rail's `resetKey` when this was remembered (stale memory is ignored). */
+  resetKey?: unknown;
 }
 
 /**

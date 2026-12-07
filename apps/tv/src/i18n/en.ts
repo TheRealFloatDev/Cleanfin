@@ -155,8 +155,17 @@ export const en = {
 
   search: {
     title: 'Search',
-    placeholder: 'Movies, shows, people',
+    placeholder: 'Movies, shows, episodes',
     noResults: 'No results for “{query}”',
+    noResultsHint: 'Check the spelling, or try a shorter word.',
+    errorTitle: 'Search isn’t available right now',
+    errorBody: 'The server didn’t answer.',
+    recent: 'Recent Searches',
+    clearRecent: 'Clear All',
+    recentHint: 'Hold OK to remove',
+    recentRemoved: 'Removed “{query}” from recent searches',
+    recentCleared: 'Recent searches cleared',
+    suggestions: 'Recently Added',
     groups: {
       movies: 'Movies',
       shows: 'TV Shows',

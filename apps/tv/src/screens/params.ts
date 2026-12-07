@@ -39,6 +39,8 @@ export interface ScreenParams {
     readonly item?: MediaItem;
     readonly title?: string;
     readonly kind?: ItemKind;
+    /** A show opened for one of its episodes (search hit): that season and episode get the focus. */
+    readonly episode?: MediaItem;
   };
   /** Full-screen player. `startFromBeginning` ignores the resume position. */
   player: {

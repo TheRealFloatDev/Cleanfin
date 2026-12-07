@@ -250,6 +250,24 @@ useMediaHandler(handler: (action: MediaAction) => unknown): void // true = handl
 
 `MediaAction` = `'play' | 'pause' | 'playPause' | 'stop' | 'fastForward' | 'rewind'`.
 
+#### Text input mode
+
+```ts
+useTextInput(onEdit: (edit: TextEdit) => unknown, options?: { owner?: FocusNode }): void
+// TextEdit = { type: 'insert'; text: string } | { type: 'delete' }
+```
+
+While a handler is registered, physical typing reaches it **wherever the focus is**,
+without a native `<input>` or the system IME: printable keys and Space insert,
+Backspace/Delete delete. These keys (and their keyups) are consumed before
+navigation, so Backspace edits instead of going back; Escape / webOS Back (461),
+arrows and Enter keep working as usual. A handler is active only while its owner
+(default: the nearest group) is inside the topmost active scope: a screen pushed
+on top or a modal menu silences it. The newest active handler wins. Modifier
+chords, IME composition (`keyCode 229`) and native editable targets are ignored.
+Core: `manager.pushTextInput({ owner, onEdit }) → dispose`, `isTextInputActive()`,
+`textInput(edit)`; `textEditFromKey(event)` maps a `KeyboardEvent`.
+
 ### CSS hooks
 
 | Attribute                         | Where                                 |

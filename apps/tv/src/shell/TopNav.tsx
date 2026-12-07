@@ -24,8 +24,9 @@ export interface TopNavProps {
  * The tvOS-style top bar of the main sections: Home · Movies · Shows ·
  * Search · Settings · Profile. Lives inside each main screen (it scrolls away
  * with it and is absent on detail pages). OK switches the section by
- * replacing the stack root – sections never stack up; the profile entry
- * leaves the profile ("Who's watching?").
+ * replacing the stack root – sections never stack up; Search is pushed on top
+ * (Back returns to the section and focus it was opened from); the profile
+ * entry leaves the profile ("Who's watching?").
  */
 export function TopNav(props: TopNavProps): JSX.Element {
   const { t } = useI18n();
@@ -70,7 +71,8 @@ export function TopNav(props: TopNavProps): JSX.Element {
         router.reset('library', { kind: 'shows' });
         break;
       case 'search':
-        router.reset('search');
+        // Search is a detour, not a section: Back returns to where it was opened.
+        router.push('search');
         break;
       case 'settings':
         router.reset('settings');
