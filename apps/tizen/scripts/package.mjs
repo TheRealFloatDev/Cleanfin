@@ -48,6 +48,17 @@ cpSync(tvBuild, appDir, { recursive: true, filter: (src) => !src.endsWith('.map'
 cpSync(join(root, 'config.xml'), join(appDir, 'config.xml'));
 cpSync(join(root, 'assets', 'icon.png'), join(appDir, 'icon.png'));
 
+// Samsung TV launcher icon: 512×423 PNG.
+const icon = readFileSync(join(appDir, 'icon.png'));
+if (
+  icon.subarray(1, 4).toString('latin1') !== 'PNG' ||
+  icon.readUInt32BE(16) !== 512 ||
+  icon.readUInt32BE(20) !== 423
+) {
+  console.error('icon.png: expected a 512x423 PNG (pnpm --filter @cleanfin/webos icons)');
+  process.exit(1);
+}
+
 /** @param {string} dir @returns {string[]} sorted paths relative to `dir` */
 function listFiles(dir, prefix = '') {
   return readdirSync(dir, { withFileTypes: true })

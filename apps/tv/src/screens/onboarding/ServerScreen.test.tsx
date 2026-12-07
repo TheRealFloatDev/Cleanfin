@@ -56,6 +56,9 @@ describe('server screen', () => {
     const { host, services } = await startApp();
     expect(topScreen(host)).toBe('onboarding');
     expect(focusedText(host)).toBe('1'); // first key of the URL layout
+    const logo = host.querySelector('.ob-header .cf-logo-mark');
+    expect(logo?.getAttribute('role')).toBe('img');
+    expect(logo?.getAttribute('aria-label')).toBe('Cleanfin');
 
     typeText('jf.example.com');
     press('Enter');

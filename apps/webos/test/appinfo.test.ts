@@ -43,4 +43,16 @@ describe('appinfo.json', () => {
     expect(pngSize('largeIcon.png')).toEqual([130, 130]);
     expect(pngSize('splash.png')).toEqual([1920, 1080]);
   });
+
+  it('ships the brand artwork from assets/brand/png (scripts/render-icons.mjs copies it)', () => {
+    const brand = join(root, '..', '..', 'assets', 'brand', 'png');
+    const same = (asset: string, supplied: string): boolean =>
+      readFileSync(join(root, 'assets', asset)).equals(readFileSync(join(brand, supplied)));
+    expect(same('icon.png', 'icon-80.png')).toBe(true);
+    expect(same('largeIcon.png', 'icon-130.png')).toBe(true);
+    expect(same('splash.png', 'splash-1920x1080.png')).toBe(true);
+    // Launch-point colour: the middle of the icon tile's gradient (#2A2A2D → #0B0B0C).
+    expect(appinfo.iconColor).toBe('#1b1b1c');
+    expect(appinfo.splashBackground).toBe('splash.png');
+  });
 });

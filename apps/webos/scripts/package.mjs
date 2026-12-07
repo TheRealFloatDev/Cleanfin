@@ -90,7 +90,7 @@ function readAr(buf) {
   return members;
 }
 
-/** @param {Buffer} buf @returns {{ name: string, size: number }[]} regular files of a tar */
+/** @param {Buffer} buf @returns {{ name: string, size: number, data: Buffer }[]} regular files of a tar */
 function readTar(buf) {
   const files = [];
   let pos = 0;
@@ -110,7 +110,8 @@ function readTar(buf) {
     longName = '';
     const body = buf.subarray(pos + 512, pos + 512 + size);
     if (type === 'L') longName = body.toString('utf8').replace(/\0.*$/s, '');
-    else if (type === '0' || type === '') files.push({ name: name.replace(/^\.\//, ''), size });
+    else if (type === '0' || type === '')
+      files.push({ name: name.replace(/^\.\//, ''), size, data: body });
     pos += 512 + Math.ceil(size / 512) * 512;
   }
   return files;
@@ -123,11 +124,31 @@ if (!members.has('control.tar.gz') || !data) {
   process.exit(1);
 }
 const files = readTar(gunzipSync(data));
+/** @type {{ name: string }[]} */
 const forbidden = files.filter((f) => /\.map$|\.md$|screenshots\//.test(f.name));
 const appPrefix = `usr/palm/applications/${appId}/`;
-for (const required of ['appinfo.json', 'index.html', 'icon.png', 'largeIcon.png', 'splash.png']) {
+for (const required of ['appinfo.json', 'index.html']) {
   if (!files.some((f) => f.name === appPrefix + required))
-    forbidden.push({ name: `missing ${appPrefix}${required}`, size: 0 });
+    forbidden.push({ name: `missing ${appPrefix}${required}` });
+}
+// Launcher icons and splash in the sizes of LG's appinfo.json reference.
+/** @type {Array<[file: string, width: number, height: number]>} */
+const images = [
+  ['icon.png', 80, 80],
+  ['largeIcon.png', 130, 130],
+  ['splash.png', 1920, 1080],
+];
+for (const [image, width, height] of images) {
+  const png = files.find((f) => f.name === appPrefix + image)?.data;
+  if (!png) {
+    forbidden.push({ name: `missing ${appPrefix}${image}` });
+  } else if (png.subarray(1, 4).toString('latin1') !== 'PNG') {
+    forbidden.push({ name: `${appPrefix}${image}: not a PNG` });
+  } else if (png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) {
+    forbidden.push({
+      name: `${appPrefix}${image}: ${String(png.readUInt32BE(16))}x${String(png.readUInt32BE(20))}, expected ${String(width)}x${String(height)}`,
+    });
+  }
 }
 console.log(`webOS package: ${ipk} (${String(statSync(ipk).size)} B)`);
 for (const f of files) console.log(`  ${String(f.size).padStart(9)}  ${f.name}`);

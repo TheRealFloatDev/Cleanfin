@@ -173,6 +173,8 @@ export type { HeroBackdropProps, HeroBadge, HeroInfoProps } from './hero/Hero';
 
 // Icons
 export * from './icons/icons';
+export { LOGO_MARK_PATH, LogoMark } from './icons/brand';
+export type { LogoMarkProps } from './icons/brand';
 
 // Utilities
 export { Lru } from './util/lru';

@@ -3,6 +3,7 @@ import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Artwork } from '../image/Artwork';
 import { ImagePreloader, type LoadableImage } from '../image/preloader';
+import { LOGO_MARK_PATH, LogoMark } from '../icons/brand';
 import { IconPlay, icons } from '../icons/icons';
 import { AspectBox, Inline, Stack } from '../layout/layout';
 import { deferred, flushPromises, type Deferred } from '../test-utils';
@@ -254,6 +255,25 @@ describe('controls and misc', () => {
       expect(svg?.getAttribute('viewBox')).toBe('0 0 24 24');
       expect(svg?.getAttribute('aria-hidden')).toBe('true');
     }
+  });
+
+  it('renders the logo mark with an accessible name and its 272:288 proportions', () => {
+    const { host } = mount(() => (
+      <>
+        <LogoMark size={72} />
+        <LogoMark title={null} />
+      </>
+    ));
+    const [named, decorative] = Array.from(host.querySelectorAll('svg'));
+    expect(named?.getAttribute('role')).toBe('img');
+    expect(named?.getAttribute('aria-label')).toBe('Cleanfin');
+    expect(named?.getAttribute('viewBox')).toBe('120 112 272 288');
+    expect([named?.getAttribute('width'), named?.getAttribute('height')]).toEqual(['68', '72']);
+    expect(named?.querySelector('path')?.getAttribute('d')).toBe(LOGO_MARK_PATH);
+    expect(named?.querySelector('path')?.getAttribute('fill')).toBe('currentColor');
+    expect(decorative?.getAttribute('aria-hidden')).toBe('true');
+    expect(decorative?.getAttribute('aria-label')).toBeNull();
+    expect(decorative?.getAttribute('height')).toBe('48');
   });
 });
 

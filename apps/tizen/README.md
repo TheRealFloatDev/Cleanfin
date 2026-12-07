@@ -17,12 +17,12 @@ mit Tizen Studio signieren lässt.
 
 ## Was das Paket enthält
 
-| Datei             | Inhalt                                                                              |
-| ----------------- | ----------------------------------------------------------------------------------- |
-| `config.xml`      | Widget-ID, App-ID `CleanfinTV.Cleanfin`, Profil `tv-samsung`, Rechte, Einstellungen |
-| `icon.png`        | 512×423, aus `apps/webos/scripts/generate-icons.mjs`                                |
-| `index.html`      | Tizen-Build (`vite build --mode tizen`): ein klassisches Skript, ohne hls.js        |
-| `assets/*.js/css` | App-Bundle (Chromium-68-Syntax + Polyfills, siehe `apps/tv/README.md`)              |
+| Datei             | Inhalt                                                                                 |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| `config.xml`      | Widget-ID, App-ID `CleanfinTV.Cleanfin`, Profil `tv-samsung`, Rechte, Einstellungen    |
+| `icon.png`        | 512×423, aus `assets/brand/icon.svg` gerendert (`pnpm --filter @cleanfin/webos icons`) |
+| `index.html`      | Tizen-Build (`vite build --mode tizen`): ein klassisches Skript, ohne hls.js           |
+| `assets/*.js/css` | App-Bundle (Chromium-68-Syntax + Polyfills, siehe `apps/tv/README.md`)                 |
 
 Rechte in `config.xml`:
 

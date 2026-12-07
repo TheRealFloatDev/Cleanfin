@@ -9,9 +9,10 @@
 //   Chromium 68 (class fields, numeric separators), the polyfill prelude
 //   (scripts/tv-polyfills.js) is the first statement, and no hls.js; `dist/`
 //   keeps hls.js
+// - <link> hrefs (stylesheet, favicon) are relative and exist
 // - no source maps or docs/screenshots leak into what the TV packages copy
 //   (maps are excluded by the packaging scripts; anything else is an error)
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'acorn';
@@ -65,6 +66,12 @@ function verify(dist, { name, tv, webapis }) {
       errors.push(`${name}/index.html: script src is not relative: ${tag}`);
   }
   if (/modulepreload/.test(html)) errors.push(`${name}/index.html: contains modulepreload link`);
+  // Stylesheet and favicon: relative (`base: './'`) and emitted next to the bundle.
+  for (const [tag, href] of html.matchAll(/<link\b[^>]*\shref="([^"]*)"[^>]*>/g)) {
+    if (!href?.startsWith('./'))
+      errors.push(`${name}/index.html: link href is not relative: ${tag}`);
+    else if (!existsSync(join(dist, href))) errors.push(`${name}/index.html: ${href} missing`);
+  }
 
   for (const file of listFiles(dist)) {
     if (!/^(index\.html|assets\/[^/]+\.(js|css|map|woff2?|svg|png|jpe?g|webp))$/.test(file))

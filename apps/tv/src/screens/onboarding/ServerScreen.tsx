@@ -1,6 +1,14 @@
 import type { ServerInfo } from '@cleanfin/core';
 import { FocusGroup } from '@cleanfin/focus';
-import { Button, ButtonRow, Dialog, OnScreenKeyboard, Pill, TextField } from '@cleanfin/ui';
+import {
+  Button,
+  ButtonRow,
+  Dialog,
+  LogoMark,
+  OnScreenKeyboard,
+  Pill,
+  TextField,
+} from '@cleanfin/ui';
 import { createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js';
 import { useI18n } from '../../i18n';
 import { useRouter, type ScreenProps } from '../../router';
@@ -151,7 +159,7 @@ export function ServerScreen(props: ScreenProps<ScreenParams['onboarding']>): JS
   return (
     <div class="ob-screen" data-testid="screen-onboarding">
       <header class="ob-header">
-        <p class="ob-eyebrow">{t('app.name')}</p>
+        <LogoMark size={56} title={t('app.name')} class="ob-brand" />
         <h1 class="ob-title">
           {props.params?.addServer ? t('onboarding.addServerTitle') : t('onboarding.welcomeTitle')}
         </h1>

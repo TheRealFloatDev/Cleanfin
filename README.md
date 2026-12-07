@@ -1,4 +1,9 @@
-# Cleanfin
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/wordmark.svg">
+    <img src="assets/brand/wordmark-mono-black.svg" alt="Cleanfin" height="56">
+  </picture>
+</h1>
 
 Cleanfin ist ein [Jellyfin](https://jellyfin.org)-Client für Fernseher: dunkel, ruhig,
 bildbetont und für die Fernbedienung gebaut. Die Oberfläche ist eine Web-App (SolidJS +
@@ -138,6 +143,10 @@ UI-Bausteine allein zeigt die Komponenten-Vorschau mit Demodaten, ganz ohne Serv
 | `pnpm package:tizen` | Build + unsigniertes `.wgt` (`apps/tizen/dist`)                                            |
 | `pnpm package`       | Build + beide Pakete                                                                       |
 
+`pnpm --filter @cleanfin/webos icons` schreibt die TV-Icons und das Startbild aus
+`assets/brand/`: die PNG-Exporte dort werden kopiert, fehlende Größen (Tizen, 512×423)
+aus den SVGs mit Playwright-Chromium gerendert.
+
 CI (`.github/workflows/ci.yml`) führt bei jedem Push Lint, Format, Typecheck, Tests,
 Build und Paketierung aus und hängt `.ipk`, `.wgt` und den Web-Build als Artefakte an.
 Ein Tag `v1.2.3` startet `.github/workflows/release.yml`: Version aus dem Tag in
@@ -157,6 +166,7 @@ apps/
   tv/         Die App (Vite): Bildschirme, Router, Player, Einstellungen, i18n (de/en)
   webos/      appinfo.json, Icons, .ipk-Paketierung
   tizen/      config.xml, Icon, .wgt-Paketierung
+assets/brand/ Logo (SVG, PNG-Exporte) und Markenregeln (BRAND.md)
 docs/         Gerätetest-Checkliste
 ```
 

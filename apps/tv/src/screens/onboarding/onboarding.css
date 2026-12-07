@@ -35,6 +35,17 @@
   color: var(--cf-color-text-tertiary);
 }
 
+/*
+ * Welcome screen: the flat mark takes the eyebrow's place. Pulled up by the
+ * difference to the eyebrow line (56 − 24 × 1.32 ≈ 24 px), so the title sits at
+ * the same height as on the sign-in screens; the 16 px to the title keep the
+ * mark's clear space (¼ of its height, assets/brand/BRAND.md).
+ */
+.ob-brand {
+  margin: -24px auto 0;
+  color: #fff; /* plain white: the mark is never tinted */
+}
+
 .ob-title {
   margin: 16px 0 0;
   font-size: var(--cf-type-title1-size);

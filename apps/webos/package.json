@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "package": "node scripts/package.mjs",
-    "icons": "node scripts/generate-icons.mjs",
+    "icons": "node scripts/render-icons.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
   },
