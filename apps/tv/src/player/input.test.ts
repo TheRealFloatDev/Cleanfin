@@ -26,6 +26,7 @@ function setup(initial: Partial<Snap> = {}, options: { pinned?: boolean } = {}) 
     ...initial,
   };
   let osdVisible = false;
+  let dimmed = false;
   let clock = 0;
   const controller = {
     get: () => snap as PlayerSnapshot,
@@ -45,7 +46,9 @@ function setup(initial: Partial<Snap> = {}, options: { pinned?: boolean } = {}) 
     visible: () => osdVisible,
     show: vi.fn(() => {
       osdVisible = true;
+      dimmed = false;
     }),
+    dimmed: () => dimmed,
     hide: vi.fn(() => {
       if (options.pinned === true) return false;
       osdVisible = false;
@@ -70,6 +73,10 @@ function setup(initial: Partial<Snap> = {}, options: { pinned?: boolean } = {}) 
     snap,
     setOsd: (v: boolean) => {
       osdVisible = v;
+    },
+    dim: () => {
+      osdVisible = false;
+      dimmed = true;
     },
     tick: (ms: number) => {
       clock += ms;
@@ -228,6 +235,59 @@ describe('media keys', () => {
     input.media('playPause');
     expect(controller.scrubCommit).toHaveBeenCalled();
     expect(controller.togglePlay).not.toHaveBeenCalled();
+  });
+});
+
+describe('dimmed pause (pause idle)', () => {
+  const paused = { status: 'paused', playWhenReady: false } as Partial<Snap>;
+
+  it('every other key only brings the controls back', () => {
+    const { input, controller, deps, osd, dim } = setup(paused);
+    const keys: (() => unknown)[] = [
+      () => input.direction('left'),
+      () => input.direction('right'),
+      () => input.direction('up'),
+      () => input.direction('down'),
+      () => input.back(),
+      () => {
+        input.longSelect();
+      },
+      () => input.media('pause'),
+      () => input.media('stop'),
+      () => input.media('fastForward'),
+      () => input.media('rewind'),
+    ];
+    for (const key of keys) {
+      dim();
+      key();
+      expect(osd.dimmed()).toBe(false);
+      expect(osd.visible()).toBe(true);
+    }
+    expect(osd.show).toHaveBeenCalledTimes(keys.length);
+    expect(controller.seek).not.toHaveBeenCalled();
+    expect(controller.scrubStep).not.toHaveBeenCalled();
+    expect(controller.pause).not.toHaveBeenCalled();
+    expect(controller.togglePlay).not.toHaveBeenCalled();
+    expect(deps.openPanel).not.toHaveBeenCalled();
+    expect(deps.exit).not.toHaveBeenCalled();
+    expect(deps.toggleStats).not.toHaveBeenCalled();
+    expect(controller.notifyUserActivity).toHaveBeenCalledTimes(keys.length);
+  });
+
+  it('OK, Play and Play/Pause resume at once', () => {
+    const { input, controller, deps, osd, dim } = setup(paused);
+    dim();
+    input.select();
+    expect(controller.togglePlay).toHaveBeenCalledTimes(1);
+    expect(deps.feedback).toHaveBeenLastCalledWith('play');
+    expect(osd.dimmed()).toBe(false);
+    dim();
+    input.media('playPause');
+    expect(controller.togglePlay).toHaveBeenCalledTimes(2);
+    dim();
+    input.media('play');
+    expect(controller.play).toHaveBeenCalledTimes(1);
+    expect(osd.dimmed()).toBe(false);
   });
 });
 

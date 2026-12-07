@@ -231,6 +231,16 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
       beendet, Fortschritt gespeichert (Stoppmeldung per `keepalive`-Fetch bei
       `pagehide`). _Notieren:_ gespeicherte Position, ob die Sitzung im Dashboard
       hängen bleibt.
+- [ ] **Pause: Steuerung blendet aus, Bild wird abgedunkelt (OLED-Schutz).** _Tun:_
+      während der Wiedergabe mit OK pausieren, 30 s nichts drücken; dann Pfeil rechts;
+      erneut 30 s warten, dann Zurück; erneut 30 s warten, dann OK. Zweiter Durchlauf:
+      pausiert bis zum LG-Bildschirmschoner liegen lassen. _Erwartet:_ nach 30 s
+      verschwinden Fortschrittsbalken und Steuerung, das Standbild wird sichtbar dunkler
+      (ca. halbe Helligkeit, sanfte Blende; mit „Bewegung reduzieren“ sofort). Pfeil und
+      Zurück holen nur die Steuerung zurück (kein Sprung, kein Verlassen des Players),
+      OK setzt die Wiedergabe direkt fort. Der LG-Bildschirmschoner erscheint wie bisher
+      nach der Systemzeit. Mit offenem Panel (Pfeil runter) wird nie abgedunkelt.
+      _Notieren:_ ob die Abdunklung sichtbar ruckelt, Zeit bis zum Schoner.
 
 - [ ] **Qualität im Player.** _Tun:_ M1 direkt abspielen, Panel → Qualität →
       „1080p · 10 Mbit/s“, danach „720p · 4 Mbit/s“, zurück auf „Automatisch“.
@@ -294,9 +304,10 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
     hing und lud neu.
   - Pro Ton ein frisches `data:`-URI-Element: hörbar, aber abgehackt und sehr leise.
 
-- [ ] **Navigationstöne: Tonausgabe prüfen (zuerst).** Beim ersten Test auf dem A1
-      waren die Töne völlig stumm, auch die Probe bei „Laut“. Die Töne können jetzt auf
-      zwei Wegen ausgegeben werden: _WebAudio_ (wie bisher) oder _Audio-Element_
+- [ ] **Navigationstöne: Tonausgabe prüfen (zuerst).** Der wiederhergestellte
+      Ton-Stack aus `883ff75` ist auf dem A1 bestätigt: Töne hörbar, beide Testtöne
+      hörbar, App stabil. Die Prüfung dient als Gegenprobe nach Änderungen. Die Töne
+      können auf zwei Wegen ausgegeben werden: _WebAudio_ (wie bisher) oder _Audio-Element_
       (derselbe Weg wie Video und Titelmusik). _Tun:_
   1. Einstellungen → Erweitert, ganz unten Abschnitt „Navigationstöne“.
   2. „Testton (Audio-Element)“ mit OK auslösen: 1 s ansteigender Ton (440 → 660 Hz,

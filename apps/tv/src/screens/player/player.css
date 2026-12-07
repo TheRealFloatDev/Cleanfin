@@ -29,6 +29,31 @@
   background: #000;
 }
 
+/*
+ * Pause idle (OLED care): a plain black layer dims the still frame while the
+ * controls are hidden. Opacity only, never a filter over the video.
+ */
+.player__dim {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--cf-duration-screen) var(--cf-easing-standard);
+}
+
+.player.is-dimmed .player__dim {
+  opacity: 0.5;
+  transition-duration: 1200ms;
+}
+
+:root[data-cf-motion='reduced'] .player__dim {
+  transition: none;
+}
+
 .player__backdrop {
   position: absolute;
   top: 0;
