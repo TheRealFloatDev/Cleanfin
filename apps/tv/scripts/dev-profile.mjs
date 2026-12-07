@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * DEVELOPMENT ONLY – signs in to a Jellyfin server and prints a Cleanfin
- * profile as JSON, for browser checks of screens behind the sign-in while
- * the onboarding is not available:
+ * profile as JSON, for browser checks of screens behind the sign-in without
+ * going through the onboarding:
  *
  *   NODE_USE_ENV_PROXY=1 node apps/tv/scripts/dev-profile.mjs \
  *     --server https://demo.jellyfin.org/stable --user demo --password '' > /tmp/profile.json

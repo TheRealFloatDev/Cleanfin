@@ -1,8 +1,14 @@
 {
   "name": "@cleanfin/tv",
   "version": "0.0.0",
+  "description": "Cleanfin TV app shell: screens, router, player and settings (SolidJS).",
   "private": true,
   "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheRealFloatDev/Cleanfin.git",
+    "directory": "apps/tv"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

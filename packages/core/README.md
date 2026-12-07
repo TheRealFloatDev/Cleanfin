@@ -775,7 +775,7 @@ backend timeline (seconds):
 `nextFallbackStage(stage, plan)`, `seekModeOf(plan)` and
 `usesServerEncoding(plan)` are exported for tests and custom UIs.
 
-#### Änderungen für Backend-Adapter (Player review fixes)
+#### Changes for backend adapters (player review fixes)
 
 All changes are **additive and optional**; an existing adapter keeps working
 unchanged and the controller tolerates every new field/event being absent.

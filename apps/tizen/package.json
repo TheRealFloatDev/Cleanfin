@@ -1,8 +1,14 @@
 {
   "name": "@cleanfin/tizen",
   "version": "0.0.0",
+  "description": "Samsung Tizen packaging (unsigned .wgt) of Cleanfin.",
   "private": true,
   "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheRealFloatDev/Cleanfin.git",
+    "directory": "apps/tizen"
+  },
   "type": "module",
   "scripts": {
     "package": "node scripts/package.mjs",

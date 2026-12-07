@@ -59,7 +59,7 @@ router/           stack router, RouterView, transitions, shared elements, lifecy
 i18n/             typed dictionaries (en, de), translator, formatters, I18nProvider
 settings/         versioned settings model + persisted Solid store
 session/          profiles/session hooks, solid-query client, start-screen logic
-screens/          screen params + registry (placeholder screens for now)
+screens/          screen params, registry and the screens
 shell/            FocusButton, layers (sheet/modal/toast), ErrorScreen, ExitPrompt
 dev/              DebugOverlay (DEV only, not in the production bundle)
 ```
@@ -236,5 +236,4 @@ Modal kinds trap focus; Back closes the top layer by default.
 ## Debug overlay
 
 DEV builds only: `Ctrl+Shift+D` or `F9` toggles FPS, input mode, focused node
-and the router stack. The home placeholder also has a DEV-only "Simulate error"
-button for the error boundary.
+and the router stack.

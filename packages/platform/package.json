@@ -1,8 +1,14 @@
 {
   "name": "@cleanfin/platform",
   "version": "0.0.0",
+  "description": "Platform adapters (browser, webOS, Tizen) for Cleanfin: keys, storage, media capabilities.",
   "private": true,
   "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheRealFloatDev/Cleanfin.git",
+    "directory": "packages/platform"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {

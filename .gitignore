@@ -3,6 +3,7 @@ dist/
 build/
 coverage/
 *.ipk
+*.wgt
 *.tsbuildinfo
 .vite/
 .eslintcache
@@ -14,5 +15,6 @@ coverage/
 .env
 .env.*
 
-# Local agent worktrees
+# Local agent worktrees and settings
 .claude/worktrees/
+.claude/settings.local.json

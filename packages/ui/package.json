@@ -1,8 +1,14 @@
 {
   "name": "@cleanfin/ui",
   "version": "0.0.0",
+  "description": "Cleanfin design tokens, motion helpers and Solid components for TV.",
   "private": true,
   "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheRealFloatDev/Cleanfin.git",
+    "directory": "packages/ui"
+  },
   "type": "module",
   "sideEffects": [
     "**/*.css"

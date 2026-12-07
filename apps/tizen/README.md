@@ -1,89 +1,87 @@
 # @cleanfin/tizen
 
-Samsung-Tizen-Paket von Cleanfin: `config.xml`, Launcher-Icon und ein Skript, das aus dem
-Tizen-Build von `apps/tv` ein **unsigniertes** `.wgt` baut.
+Samsung Tizen package of Cleanfin: `config.xml`, launcher icon and a script that builds an
+**unsigned** `.wgt` from the Tizen build of `apps/tv`.
 
-> **Ungetestet.** Es stand kein Samsung-Fernseher zur Verfügung. Gebaut und per Unit-Test
-> geprüft sind nur Paketstruktur, `config.xml` und der Plattform-Adapter gegen
-> nachgebaute Tizen-APIs. Installation, Tasten, Wiedergabe und Bildschirmschoner sind auf
-> echter Hardware nicht verifiziert.
+> **Untested.** No Samsung TV was available. Only the package structure, `config.xml` and
+> the platform adapter (against mocked Tizen APIs) are built and covered by unit tests.
+> Installation, keys, playback and the screensaver are not verified on real hardware.
 
 ```sh
-pnpm package:tizen          # Build + apps/tizen/dist/Cleanfin_<version>_unsigned.wgt
+pnpm package:tizen          # build + apps/tizen/dist/Cleanfin_<version>_unsigned.wgt
 ```
 
-Das Skript legt außerdem `apps/tizen/build/app/` an (Inhalt des Widgets), das sich direkt
-mit Tizen Studio signieren lässt.
+The script also creates `apps/tizen/build/app/` (the widget contents), which can be signed
+directly with Tizen Studio.
 
-## Was das Paket enthält
+## Package contents
 
-| Datei             | Inhalt                                                                                 |
+| File              | Contents                                                                               |
 | ----------------- | -------------------------------------------------------------------------------------- |
-| `config.xml`      | Widget-ID, App-ID `CleanfinTV.Cleanfin`, Profil `tv-samsung`, Rechte, Einstellungen    |
-| `icon.png`        | 512×423, aus `assets/brand/icon.svg` gerendert (`pnpm --filter @cleanfin/webos icons`) |
-| `index.html`      | Tizen-Build (`vite build --mode tizen`): ein klassisches Skript, ohne hls.js           |
-| `assets/*.js/css` | App-Bundle (Chromium-68-Syntax + Polyfills, siehe `apps/tv/README.md`)                 |
+| `config.xml`      | Widget ID, app ID `CleanfinTV.Cleanfin`, profile `tv-samsung`, privileges, settings    |
+| `icon.png`        | 512×423, rendered from `assets/brand/icon.svg` (`pnpm --filter @cleanfin/webos icons`) |
+| `index.html`      | Tizen build (`vite build --mode tizen`): one classic script, without hls.js            |
+| `assets/*.js/css` | App bundle (Chromium 68 syntax + polyfills, see [apps/tv/README.md](../tv/README.md))  |
 
-Rechte in `config.xml`:
+Privileges in `config.xml`:
 
-- `http://tizen.org/privilege/internet` – Zugriff auf den Jellyfin-Server
-  (zusammen mit `<access origin="*" subdomains="true"/>`, da die Serveradresse frei ist).
-- `http://tizen.org/privilege/tv.inputdevice` – `tizen.tvinputdevice.registerKey()` für
-  die Medientasten.
+- `http://tizen.org/privilege/internet`: access to the Jellyfin server (together with
+  `<access origin="*" subdomains="true"/>`, since the server address is user-defined).
+- `http://tizen.org/privilege/tv.inputdevice`: `tizen.tvinputdevice.registerKey()` for the
+  media keys.
 
-`required_version="3.0"` und der Paketname (`CleanfinTV`, genau 10 alphanumerische
-Zeichen) sind Annahmen nach Samsungs Konventionen; bei Bedarf in `config.xml` ändern.
+`required_version="3.0"` and the package name (`CleanfinTV`, exactly 10 alphanumeric
+characters) are assumptions based on Samsung's conventions; change them in `config.xml` if
+needed.
 
-## Plattform-Unterschiede (Tizen-Build)
+## Platform differences (Tizen build)
 
-- **Wiedergabe:** weiterhin `<video>`, kein AVPlay. HLS spielt der Fernseher nativ
-  (`hlsFactory` ist auf Tizen `null`, das Bundle enthält kein hls.js). Ob `<video>` auf
-  Tizen alle Formate abspielt, die `canPlayType` meldet (HEVC/HDR/Dolby Vision, AC3/EAC3),
-  ist offen; das Geräteprofil stammt aus `canPlayType`/MSE-Abfragen wie im Browser, eine
-  Tizen-Fähigkeitstabelle gibt es nicht. AVPlay wäre für DV/HDR und Passthrough der
-  verlässlichere Weg, bräuchte aber ein eigenes Player-Backend.
-- **Tasten:** Der Adapter (`packages/platform/src/tizen.ts`) registriert beim Start
-  MediaPlayPause, MediaPlay, MediaPause, MediaStop, MediaFastForward und MediaRewind
-  (nur die, die `getSupportedKeys()` meldet). Zurück (10009) und Pfeiltasten brauchen
-  keine Registrierung.
-- **Beenden:** `tizen.application.getCurrentApplication().exit()`.
-- **Bildschirmschoner:** `webapis.appcommon.setScreenSaver()`; dafür lädt der Tizen-Build
-  `$WEBAPIS/webapis/webapis.js` (gibt es nur auf dem Fernseher).
+- **Playback:** still `<video>`, no AVPlay. The TV plays HLS natively (`hlsFactory` is
+  `null` on Tizen, the bundle contains no hls.js). Whether `<video>` on Tizen plays every
+  format that `canPlayType` reports (HEVC/HDR/Dolby Vision, AC3/EAC3) is open; the device
+  profile comes from `canPlayType`/MSE queries as in the browser, there is no Tizen
+  capability table. AVPlay would be the more reliable path for DV/HDR and passthrough, but
+  would need its own player backend.
+- **Keys:** the adapter (`packages/platform/src/tizen.ts`) registers MediaPlayPause,
+  MediaPlay, MediaPause, MediaStop, MediaFastForward and MediaRewind at startup (only those
+  that `getSupportedKeys()` reports). Back (10009) and the arrow keys need no registration.
+- **Exit:** `tizen.application.getCurrentApplication().exit()`.
+- **Screensaver:** `webapis.appcommon.setScreenSaver()`; for this the Tizen build loads
+  `$WEBAPIS/webapis/webapis.js` (only available on the TV).
 
-## Signieren und installieren (Tizen Studio)
+## Sign and install (Tizen Studio)
 
-Samsung-Fernseher installieren nur signierte Widgets. Das Zertifikat ist an dein
-Samsung-Konto und die DUID des Fernsehers gebunden und muss selbst erstellt werden.
+Samsung TVs only install signed widgets. The certificate is bound to your Samsung account
+and the TV's DUID and has to be created by you.
 
-1. [Tizen Studio](https://developer.tizen.org/development/tizen-studio/download) mit der
-   CLI installieren, im Package Manager die **TV Extensions** und den
-   **Samsung Certificate Extension** hinzufügen.
-2. Am Fernseher den Entwicklermodus einschalten: _Apps_ öffnen, auf der Fernbedienung
-   `1 2 3 4 5` eingeben, _Developer mode_ auf _On_, die IP des Rechners eintragen,
-   Fernseher neu starten.
-3. Fernseher verbinden: `sdb connect <IP-des-Fernsehers>` (oder im Device Manager von
-   Tizen Studio). `sdb devices` muss ihn zeigen.
-4. Im **Certificate Manager** ein **Samsung**-Zertifikatsprofil anlegen (Typ _TV_), dabei
-   den verbundenen Fernseher auswählen, damit seine DUID im Distributor-Zertifikat steht.
-5. Signieren – entweder das Verzeichnis oder das unsignierte Paket:
+1. Install [Tizen Studio](https://developer.tizen.org/development/tizen-studio/download)
+   with the CLI; in the Package Manager add the **TV Extensions** and the **Samsung
+   Certificate Extension**.
+2. Enable developer mode on the TV: open _Apps_, enter `1 2 3 4 5` on the remote, set
+   _Developer mode_ to _On_, enter your computer's IP address and restart the TV.
+3. Connect the TV: `sdb connect <tv-ip>` (or use Tizen Studio's Device Manager).
+   `sdb devices` must list it.
+4. In the **Certificate Manager** create a **Samsung** certificate profile (type _TV_) and
+   select the connected TV so that its DUID ends up in the distributor certificate.
+5. Sign either the directory or the unsigned package:
 
    ```sh
-   tizen package -t wgt -s <Profilname> -- apps/tizen/build/app
-   # erzeugt apps/tizen/build/app/Cleanfin.wgt
+   tizen package -t wgt -s <profile-name> -- apps/tizen/build/app
+   # creates apps/tizen/build/app/Cleanfin.wgt
    ```
 
-6. Installieren und starten:
+6. Install and launch:
 
    ```sh
    tizen install -n Cleanfin.wgt -- apps/tizen/build/app
    tizen run -p CleanfinTV.Cleanfin
    ```
 
-Debuggen: Tizen Studio → _Run As → Tizen Web Application (Debug)_ oder
-`sdb shell 0 debug CleanfinTV.Cleanfin` und die ausgegebene Portnummer in Chrome öffnen
-(`http://<IP-des-Fernsehers>:<Port>`).
+Debugging: Tizen Studio → _Run As → Tizen Web Application (Debug)_, or
+`sdb shell 0 debug CleanfinTV.Cleanfin` and open the printed port in Chrome
+(`http://<tv-ip>:<port>`).
 
-Nicht verifiziert (offene Punkte für den ersten Gerätetest): Installation des Pakets,
-Netzwerkzugriff mit `access origin="*"` auf HTTP-Server im LAN, Medientasten,
-Bildschirmschoner während der Wiedergabe, `visibilitychange` beim Wechsel der App,
-natives HLS und Direct Play über `<video>`, Fernbedienungszeiger (Smart Remote).
+Not verified (open points for a first device test; reports welcome): installing the
+package, network access with `access origin="*"` to HTTP servers on the LAN, media keys,
+screensaver during playback, `visibilitychange` when switching apps, native HLS and direct
+play via `<video>`, the remote's pointer (Smart Remote).

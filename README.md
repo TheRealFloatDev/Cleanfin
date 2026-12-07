@@ -5,190 +5,249 @@
   </picture>
 </h1>
 
-Cleanfin ist ein [Jellyfin](https://jellyfin.org)-Client für Fernseher: dunkel, ruhig,
-bildbetont und für die Fernbedienung gebaut. Die Oberfläche ist eine Web-App (SolidJS +
-TypeScript) auf einer festen 1920×1080-Bühne. Hauptziel ist der LG OLED55A19LA (webOS 6,
-Chromium 79), installiert über den Developer Mode – **ohne Root/Jailbreak**. Dieselbe
-Oberfläche läuft im Desktop-Browser und (ungetestet) auf Samsung Tizen.
+[![CI](https://github.com/TheRealFloatDev/Cleanfin/actions/workflows/ci.yml/badge.svg)](https://github.com/TheRealFloatDev/Cleanfin/actions/workflows/ci.yml)
+[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
-**Stand:** in Entwicklung, noch kein Release auf einem Gerät abgenommen. Was nur am
-Fernseher geprüft werden kann, steht in [docs/geraetetest-a1.md](docs/geraetetest-a1.md).
+A calm, content-first [Jellyfin](https://jellyfin.org) client for TVs, built for the remote.
+Its main target is LG webOS, installed through LG's Developer Mode (no root, no jailbreak).
 
-## Funktionen
+![Home screen](docs/screenshots/home.jpg)
 
-- **Anmeldung:** Serveradresse mit eigener Bildschirmtastatur, Quick Connect (Code
-  oder QR-Code fürs Handy) oder Passwort, mehrere Profile („Wer schaut?“), abgelaufene Sitzungen neu anmelden.
-- **Startseite:** Hero, „Weiterschauen“, „Als Nächstes“, neue Filme/Serien,
-  Kontextmenü (lange OK-Taste), Magic-Remote-Zeiger.
-- **Detailseite:** Filme, Serien mit Staffeln und Folgen, Besetzung, Dateiinfo,
-  Shared-Element-Übergang vom Kachelbild, Titelmusik (optional).
-- **Bibliotheken:** Film- und Serienraster mit Sortierung, Genre-Filter, Sammlungen.
-- **Suche:** Bildschirmtastatur oder Bluetooth-/USB-Tastatur, gruppierte Live-Ergebnisse.
-- **Player:** Direct Play, Remux und Transcoding nach Geräteprofil, HDR10/HLG/Dolby
-  Vision, Audio-/Untertitelwahl, Kapitel, Trickplay beim Spulen, Intro überspringen,
-  nächste Folge, Wiedergabe-Info (Stream-Statistik), Fortschritts- und Stoppmeldungen.
-- **Einstellungen:** Sprache, Wiedergabe, Untertitelstil mit Vorschau, Codec-Overrides,
-  Dolby-Vision-in-MKV-Strategie, Geräteinfo.
+|                                                   |                                                      |
+| ------------------------------------------------- | ---------------------------------------------------- |
+| ![Who's watching?](docs/screenshots/profiles.jpg) | ![Details](docs/screenshots/details.jpg)             |
+| ![Movie library](docs/screenshots/library.jpg)    | ![Player with controls](docs/screenshots/player.jpg) |
+| ![Search](docs/screenshots/search.jpg)            | ![Settings](docs/screenshots/settings.jpg)           |
 
-|                                                                |                                                                       |
-| -------------------------------------------------------------- | --------------------------------------------------------------------- |
-| ![Startseite](apps/tv/docs/screenshots/home/01-startseite.png) | ![Detailseite](apps/tv/docs/screenshots/detail/01-film.png)           |
-| ![Player](apps/tv/docs/screenshots/player/01-osd.png)          | ![Bibliothek](apps/tv/docs/screenshots/library/01-filme-raster.png)   |
-| ![Suche](apps/tv/docs/screenshots/search/02-ergebnisse.png)    | ![Einstellungen](apps/tv/docs/screenshots/settings/01-uebersicht.png) |
+The UI is a web app (SolidJS + TypeScript) on a fixed 1920×1080 stage. The same code runs
+in a desktop browser and is packaged for Samsung Tizen (untested, see below).
 
-## Voraussetzungen
+**Status:** early development (0.0.x releases); expect rough edges.
 
-| Was           | Anforderung                                                                         |
-| ------------- | ----------------------------------------------------------------------------------- |
-| Server        | Jellyfin **≥ 10.11** (ältere Server werden bei der Anmeldung abgelehnt)             |
-| LG webOS      | webOS 6 (2021, Chromium 79) ist das Ziel; webOS 5 (Chromium 68) nach bestem Bemühen |
-| Samsung Tizen | Paket wird gebaut, auf keinem Gerät getestet (siehe [apps/tizen](apps/tizen))       |
-| Browser       | aktueller Chrome/Edge/Firefox/Safari (Entwicklung, Desktop-Nutzung)                 |
-| Entwicklung   | Node.js ≥ 22.12, pnpm 10 (Version steht in `package.json` → `packageManager`)       |
+## Features
 
-## Installation auf einem LG-Fernseher (Developer Mode, ohne Jailbreak)
+- **Sign-in:** server address with an on-screen keyboard, Quick Connect (code or QR code
+  for your phone) or password; several profiles ("Who's watching?"); expired sessions can
+  be signed in again.
+- **Home:** hero, Continue Watching, Up Next, latest movies and shows, context menu (long
+  press OK), Magic Remote pointer.
+- **Details:** movies, shows with seasons and episodes, cast, file info, shared-element
+  transition from the tile artwork, optional theme music.
+- **Libraries:** movie and show grids with sorting, genre filter, collections.
+- **Search:** on-screen keyboard or Bluetooth/USB keyboard, grouped live results.
+- **Player:** direct play, remux or transcode depending on the device profile;
+  HDR10/HLG/Dolby Vision; audio and subtitle selection; chapters; trickplay previews while
+  seeking; skip intro; next episode; playback info overlay (stream statistics); progress
+  and stop reporting.
+- **Settings:** language (English, German), playback, subtitle style with preview, codec
+  overrides, Dolby Vision in MKV strategy, device info.
 
-Der Developer Mode ist LGs offizieller Weg, eigene Apps zu installieren. Fernseher und
-Rechner müssen im selben Netz sein.
+## Supported devices
 
-1. **LG-Entwicklerkonto** auf [webostv.developer.lge.com](https://webostv.developer.lge.com)
-   anlegen (kostenlos).
-2. **Developer-Mode-App** aus dem LG Content Store auf dem Fernseher installieren, öffnen
-   und mit dem Konto anmelden.
-3. In der App **Dev Mode Status** auf _ON_ stellen; der Fernseher startet neu. Danach die
-   App wieder öffnen und **Key Server** auf _ON_ stellen. Die App zeigt die IP-Adresse des
-   Fernsehers und eine Passphrase (6 Zeichen).
-4. **Paket bauen** (auf dem Rechner, im Repository):
+| Device                                              | Status                                                                                                      |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| LG OLED A1 (OLED55A19LA), webOS 6, Chromium 79      | **Tested** on a real TV                                                                                     |
+| Other LG TVs, webOS 5 (Chromium 68) and older/newer | Untested. The TV build targets `chrome68` with a few polyfills, so webOS 5 should load; reports are welcome |
+| Samsung Tizen                                       | Packaged as an unsigned `.wgt`, **not tested on any device** (see [apps/tizen](apps/tizen/README.md))       |
+| Desktop browser (Chrome, Edge, Firefox, Safari)     | Used for development                                                                                        |
 
-   ```sh
-   pnpm install
-   pnpm package:webos      # → apps/webos/dist/dev.cleanfin.app_<version>_all.ipk
-   ```
+**Server:** Jellyfin **10.11 or newer**. Older servers are rejected at sign-in.
 
-   Fertige Pakete gibt es auch als Artefakt jedes CI-Laufs und an jedem GitHub-Release.
+## Install on an LG TV (Developer Mode)
 
-5. **Fernseher einrichten** (das webOS-CLI ist eine Dev-Abhängigkeit von `apps/webos`):
+Developer Mode is LG's official way to install your own apps. The TV and your computer
+must be on the same network.
 
-   ```sh
-   cd apps/webos
-   pnpm exec ares-setup-device -a tv -i "host=192.168.1.50" -i "port=9922" -i "username=prisoner" -i "default=true"
-   pnpm exec ares-novacom --device tv --getkey   # Passphrase aus der Developer-Mode-App eingeben
-   pnpm exec ares-device --device tv --system-info   # Verbindungstest
-   ```
+### 1. Get the package
 
-   IP-Adresse durch die des Fernsehers ersetzen. `ares-setup-device` ohne Argumente
-   fragt die Werte interaktiv ab.
+- **Download** the `.ipk` from the [Releases](https://github.com/TheRealFloatDev/Cleanfin/releases)
+  page (also attached as an artifact to every CI run), or
+- **build it from source** (Node.js 22.12+ and pnpm 10, see [CONTRIBUTING.md](CONTRIBUTING.md)):
 
-6. **Installieren und starten:**
+  ```sh
+  pnpm install
+  pnpm package:webos      # → apps/webos/dist/dev.cleanfin.app_<version>_all.ipk
+  ```
 
-   ```sh
-   pnpm exec ares-install --device tv dist/dev.cleanfin.app_0.0.1_all.ipk
-   pnpm exec ares-launch --device tv dev.cleanfin.app
-   ```
+### 2. Enable Developer Mode on the TV
 
-   Cleanfin erscheint danach auch in der App-Leiste des Fernsehers.
+1. Create a free account at [webostv.developer.lge.com](https://webostv.developer.lge.com).
+2. Install the **Developer Mode** app from the LG Content Store on the TV, open it and
+   sign in with that account.
+3. Switch **Dev Mode Status** to _ON_; the TV restarts. Open the app again and switch
+   **Key Server** to _ON_. The app shows the TV's IP address and a six-character
+   passphrase.
 
-7. **Remote-DevTools** (Konsole, Netzwerk, Performance):
+### 3. Install with LG's CLI
 
-   ```sh
-   pnpm exec ares-inspect --device tv --app dev.cleanfin.app --open
-   ```
+LG's webOS CLI (`ares-*` commands) is a dev dependency of `apps/webos`, so after
+`pnpm install` you can run it from there. If you only downloaded the `.ipk`, install the
+CLI globally instead (`npm install -g @webos-tools/cli`) and drop the `pnpm exec` prefix.
 
-   Ohne `--open` wird die URL nur ausgegeben; sie in Chrome/Chromium öffnen.
+```sh
+cd apps/webos
+pnpm exec ares-setup-device -a tv -i "host=192.168.1.50" -i "port=9922" -i "username=prisoner" -i "default=true"
+pnpm exec ares-novacom --device tv --getkey         # enter the passphrase from the Developer Mode app
+pnpm exec ares-device --device tv --system-info     # connection test
+pnpm exec ares-install --device tv dist/dev.cleanfin.app_<version>_all.ipk
+pnpm exec ares-launch --device tv dev.cleanfin.app
+```
 
-**Die Developer-Mode-Sitzung läuft ab.** LG gewährt eine Sitzung von bis zu 1000 Stunden
-(gut 41 Tage); die Restzeit steht in der Developer-Mode-App unter _Remain Session_. Läuft
-sie ab, schaltet der Fernseher den Developer Mode beim nächsten Neustart ab und
-**deinstalliert alle selbst installierten Apps, also auch Cleanfin**. Darum regelmäßig die
-Developer-Mode-App öffnen und **Extend** drücken (der Fernseher muss dabei online sein;
-eine bereits abgelaufene Sitzung lässt sich nicht verlängern). Alternativ von der
-Kommandozeile: `pnpm exec ares-launch --device tv com.palmdts.devmode -p "extend=true"`.
-Nach einer Neuinstallation müssen Server und Profile neu eingerichtet werden. Die
-Geräte-ID wird beim ersten Start aus der LG-Hardware-ID abgeleitet (wenn der Fernseher
-sie innerhalb von 600 ms liefert) und ist dann nach einer Neuinstallation dieselbe.
+Replace the IP address with your TV's. `ares-setup-device` without arguments asks for the
+values interactively. Cleanfin then also appears in the TV's app bar.
 
-Aktualisieren: neues `.ipk` mit `ares-install` installieren (ersetzt die alte Version;
-ob Profile und Einstellungen dabei erhalten bleiben, steht auf der Gerätetest-Liste).
-Entfernen: `pnpm exec ares-install --device tv --remove dev.cleanfin.app`.
+Remote DevTools (console, network, performance):
 
-## Entwicklung im Browser
+```sh
+pnpm exec ares-inspect --device tv --app dev.cleanfin.app --open
+```
+
+Without `--open` the URL is only printed; open it in Chrome/Chromium.
+
+**Update:** install the new `.ipk` with `ares-install` (it replaces the old version).
+**Remove:** `pnpm exec ares-install --device tv --remove dev.cleanfin.app`.
+
+### The Developer Mode session expires
+
+LG grants a session of up to 1000 hours (about 41 days); the remaining time is shown in
+the Developer Mode app under _Remain Session_. When it runs out, the TV turns Developer
+Mode off at the next restart and **removes all side-loaded apps, including Cleanfin**.
+Open the Developer Mode app regularly and press **Extend** (the TV must be online; an
+expired session cannot be extended). From the command line:
+
+```sh
+pnpm exec ares-launch --device tv com.palmdts.devmode -p "extend=true"
+```
+
+After a reinstall, servers and profiles have to be set up again. The device ID is derived
+from the LG hardware ID on first start (if the TV returns it within 600 ms), so it stays
+the same across reinstalls.
+
+## Tizen
+
+`pnpm package:tizen` builds an **unsigned** `.wgt` (`apps/tizen/dist/`). Samsung TVs only
+install signed widgets; signing requires your own Samsung certificate. Nothing has been
+verified on Samsung hardware yet. See [apps/tizen/README.md](apps/tizen/README.md) for
+signing and installation steps and the list of open points.
+
+## Known device notes
+
+Things learned on the tested LG A1 that may matter on other TVs:
+
+- **UI sounds** play through `HTMLAudioElement`. WebAudio was silent on the tested TV, so
+  the `auto` sound backend picks the audio element on webOS and Tizen (Settings → Advanced
+  lets you switch).
+- **Screensaver / OLED protection** is left to the TV: webOS has no public API to suppress
+  its screensaver, which stays away during full-screen playback and appears when paused
+  or in menus. After 30 s of pause the player also hides its controls and dims the frame.
+- **webOS version detection:** the A1 reports `platformVersionMajor` 3 (its firmware
+  major, not the webOS version), so Cleanfin derives the webOS version from the Chromium
+  version in the user agent first.
+- **Expired tokens from `file://`:** Jellyfin sometimes sends a 401 without CORS headers,
+  which the app sees as a network error. Cleanfin probes the token to tell "signed out"
+  from "server unreachable".
+- **Magic Remote:** a press sends `keydown(OK)` → `click` → `keyup(OK)`; the click is
+  ignored so one press is one action.
+- **No system keyboard:** the app renders its own keyboard and has no `<input>` elements,
+  so the webOS IME never opens.
+- **Codecs:** DTS is never reported to the server by default (it can be forced in
+  Settings → Advanced → Codecs). Dolby Vision in MKV is remuxed by default because webOS
+  before 25 does not play it as Dolby Vision.
+
+The media capability table per webOS version and its sources are in
+[packages/platform/README.md](packages/platform/README.md).
+
+## Development
 
 ```sh
 pnpm install
-pnpm dev                # Vite-Dev-Server für apps/tv: http://localhost:5173
+pnpm dev                # Vite dev server for apps/tv: http://localhost:5173
 ```
 
-Die App braucht einen Jellyfin-Server. Zum Ausprobieren eignet sich der öffentliche
-Demo-Server `https://demo.jellyfin.org/stable` (Benutzer `demo`, leeres Passwort). Bedienung
-mit Pfeiltasten, Enter (OK), Escape/Backspace (Zurück), Leertaste (Play/Pause); die Maus
-entspricht dem Magic-Remote-Zeiger. In Entwicklungs-Builds blendet `Ctrl+Shift+D` oder
-`F9` ein Debug-Overlay ein (FPS, Eingabemodus, Fokus, Router-Stapel).
+The app needs a Jellyfin server. The public demo server works for trying it out:
+`https://demo.jellyfin.org/stable` (user `demo`, empty password). Use the arrow keys,
+Enter (OK), Escape/Backspace (Back) and Space (play/pause); the mouse acts as the Magic
+Remote pointer. In development builds `Ctrl+Shift+D` or `F9` toggles a debug overlay
+(FPS, input mode, focus, router stack).
 
-Ohne Anmeldung durch die Oberfläche klicken: `apps/tv/scripts/dev-profile.mjs` holt ein
-Profil vom Demo-Server, das der Dev-Build beim Start übernimmt (Details im Skript). Die
-UI-Bausteine allein zeigt die Komponenten-Vorschau mit Demodaten, ganz ohne Server:
+`apps/tv/scripts/dev-profile.mjs` and `apps/tv/scripts/dev-player-profile.mjs` print a
+ready profile for a server, so screens behind the sign-in can be opened directly in the dev
+build (details in the scripts). The UI component preview runs without any server:
 `pnpm --filter @cleanfin/ui dev`.
 
-## Skripte
+| Command              | Purpose                                                                                  |
+| -------------------- | ---------------------------------------------------------------------------------------- |
+| `pnpm dev`           | Dev server (apps/tv)                                                                     |
+| `pnpm lint`          | ESLint incl. Chromium 79 API check, CSS check for Chromium 79                            |
+| `pnpm typecheck`     | TypeScript in all packages and tooling                                                   |
+| `pnpm test`          | Vitest, all packages                                                                     |
+| `pnpm format:check`  | Prettier (`pnpm format` writes)                                                          |
+| `pnpm build`         | Browser build (`apps/tv/dist`), webOS and Tizen builds (`apps/tv/build/*`), bundle check |
+| `pnpm package:webos` | Build + `.ipk` (`apps/webos/dist`)                                                       |
+| `pnpm package:tizen` | Build + unsigned `.wgt` (`apps/tizen/dist`)                                              |
+| `pnpm package`       | Build + both packages                                                                    |
 
-| Befehl               | Zweck                                                                                      |
-| -------------------- | ------------------------------------------------------------------------------------------ |
-| `pnpm dev`           | Dev-Server (apps/tv)                                                                       |
-| `pnpm lint`          | ESLint inkl. Chromium-79-API-Prüfung, CSS-Prüfung für Chromium 79                          |
-| `pnpm typecheck`     | TypeScript in allen Paketen und Tooling                                                    |
-| `pnpm test`          | Vitest, alle Pakete                                                                        |
-| `pnpm format:check`  | Prettier (`pnpm format` schreibt)                                                          |
-| `pnpm build`         | Browser-Build (`apps/tv/dist`), webOS- und Tizen-Build (`apps/tv/build/*`), Bundle-Prüfung |
-| `pnpm package:webos` | Build + `.ipk` (`apps/webos/dist`)                                                         |
-| `pnpm package:tizen` | Build + unsigniertes `.wgt` (`apps/tizen/dist`)                                            |
-| `pnpm package`       | Build + beide Pakete                                                                       |
+`pnpm --filter @cleanfin/webos icons` regenerates the TV icons and splash image from
+`assets/brand/` (the splash is copied from the PNG exports; the webOS icons and the Tizen
+icon are rendered with Playwright's Chromium).
 
-`pnpm --filter @cleanfin/webos icons` schreibt die TV-Icons und das Startbild aus
-`assets/brand/`: das Startbild wird aus den PNG-Exporten kopiert, die webOS-Icons (nur das Zeichen,
-transparent; die Kachel füllt webOS mit `iconColor`) und das Tizen-Icon (512×423) werden mit
-Playwright-Chromium gerendert.
+**CI** (`.github/workflows/ci.yml`) runs lint, format, typecheck, tests, build and
+packaging on every push and pull request, and attaches the `.ipk`, the `.wgt` and the web
+build as artifacts.
 
-CI (`.github/workflows/ci.yml`) führt bei jedem Push Lint, Format, Typecheck, Tests,
-Build und Paketierung aus und hängt `.ipk`, `.wgt` und den Web-Build als Artefakte an.
-Ein Tag `v1.2.3` startet `.github/workflows/release.yml`: Version aus dem Tag in
-`package.json`, `appinfo.json` und `config.xml` schreiben, bauen, `.ipk` und `.wgt` an ein
-GitHub-Release hängen (Tags mit `-`, z. B. `v1.0.0-rc.1`, werden Vorabversionen; die
-TV-Pakete bekommen dann `1.0.0`).
+**Releases:** pushing a tag `v1.2.3` starts `.github/workflows/release.yml`. It writes the
+version from the tag into `package.json`, `appinfo.json` and `config.xml`
+(`pnpm version:stamp`), builds, and attaches the `.ipk` and `.wgt` to a GitHub release.
+Tags with a `-` (e.g. `v1.0.0-rc.1`) become pre-releases; the TV packages then get
+`1.0.0`.
 
-## Projektstruktur
+## Project structure
 
 ```
 packages/
-  core/       Logik ohne UI/DOM: Jellyfin-API, Anmeldung, Profile, Geräteprofil, Player-Zustandsmaschine
-  platform/   Plattform-Schnittstelle + Adapter (Browser, webOS, Tizen): Tasten, Speicher, Codecs
-  focus/      Räumliche Navigation (D-Pad, Zeiger, Tastenwiederholung) + Solid-Bindings
-  ui/         Design-Tokens, Bewegung, Solid-Komponenten, Bildschirmtastatur
+  core/       Logic without UI/DOM: Jellyfin API, sign-in, profiles, device profile, player state machine
+  platform/   Platform interface + adapters (browser, webOS, Tizen): keys, storage, codecs
+  focus/      Spatial navigation (D-pad, pointer, key repeat) + Solid bindings
+  ui/         Design tokens, motion, Solid components, on-screen keyboard
 apps/
-  tv/         Die App (Vite): Bildschirme, Router, Player, Einstellungen, i18n (de/en)
-  webos/      appinfo.json, Icons, .ipk-Paketierung
-  tizen/      config.xml, Icon, .wgt-Paketierung
-assets/brand/ Logo (SVG, PNG-Exporte) und Markenregeln (BRAND.md)
-docs/         Gerätetest-Checkliste
+  tv/         The app (Vite): screens, router, player, settings, i18n (en/de)
+  webos/      appinfo.json, icons, .ipk packaging
+  tizen/      config.xml, icon, .wgt packaging
+assets/brand/ Logo (SVG, PNG exports) and brand rules (BRAND.md)
+docs/         README screenshots
 ```
 
-## Architektur
+## Architecture
 
-- Die Workspace-Pakete werden als TypeScript-Quellen eingebunden; Vite bündelt alles in
-  `apps/tv` zu **einem klassischen Skript** (kein `type="module"`, keine dynamischen
-  Importe), weil webOS die App von `file://` lädt.
-- Drei Builds: Browser (`dist/`, mit hls.js, Chromium 79), webOS und Tizen
-  (`build/webos`, `build/tizen`: ohne hls.js – TVs spielen HLS nativ –, Syntax für
-  Chromium 68 plus kleine Polyfills). `apps/tv/scripts/verify-bundle.mjs` prüft das.
-- `@cleanfin/core` entscheidet anhand der Geräte-Fähigkeiten aus `@cleanfin/platform`
-  über Direct Play, Remux oder Transcoding und steuert die Wiedergabe; `apps/tv` liefert
-  das `<video>`-Backend und die Oberfläche.
-- Fokus und Eingabe laufen über `@cleanfin/focus` (eigene Tastenwiederholung, lange
-  OK-Taste, Magic Remote), die Bausteine kommen aus `@cleanfin/ui`.
+- Workspace packages are consumed as TypeScript sources; Vite bundles everything in
+  `apps/tv` into **one classic script** (no `type="module"`, no dynamic imports), because
+  webOS loads the app from `file://`.
+- Three builds: browser (`dist/`, with hls.js, Chromium 79), webOS and Tizen
+  (`build/webos`, `build/tizen`: without hls.js, since TVs play HLS natively; syntax for
+  Chromium 68 plus small polyfills). `apps/tv/scripts/verify-bundle.mjs` checks this.
+- `@cleanfin/core` decides between direct play, remux and transcoding based on the device
+  capabilities from `@cleanfin/platform` and drives playback; `apps/tv` provides the
+  `<video>` backend and the UI.
+- Focus and input go through `@cleanfin/focus` (own key repeat, long press OK, Magic
+  Remote); the building blocks come from `@cleanfin/ui`.
 
 Details: [core](packages/core/README.md) · [platform](packages/platform/README.md) ·
 [focus](packages/focus/README.md) · [ui](packages/ui/README.md) ·
 [tv](apps/tv/README.md) · [tizen](apps/tizen/README.md)
 
-## Lizenz
+## Contributing
+
+Issues and pull requests are welcome. Reports from TVs other than the LG A1 are
+especially useful. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Disclaimer
+
+Cleanfin is an independent, unofficial client. It is not affiliated with, endorsed by or
+sponsored by the Jellyfin project, LG Electronics or Samsung. Jellyfin, LG, webOS, Samsung
+and Tizen are trademarks of their respective owners. The screenshots show the public
+Jellyfin demo server and its library; the films and artwork belong to their respective
+rights holders.
+
+## License
 
 [GPL-3.0-only](LICENSE)
