@@ -1,0 +1,143 @@
+.cf-menu {
+  position: relative;
+}
+
+.cf-menu__item {
+  position: relative;
+  height: 72px;
+  border-radius: var(--cf-radius-l);
+  color: var(--cf-color-text-primary);
+  transform: scale(1);
+  transition: transform var(--cf-duration-focus) var(--cf-easing-spring);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.cf-menu__item + .cf-menu__item {
+  margin-top: 4px;
+}
+
+.cf-menu__item[data-focused] {
+  transform: scale(var(--cf-focus-control-scale));
+}
+
+.cf-menu__item.is-disabled {
+  opacity: 0.4;
+}
+
+.cf-menu__row {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 24px 0 16px;
+  box-sizing: border-box;
+  font-size: var(--cf-type-callout-size);
+  line-height: 1;
+  font-weight: var(--cf-font-weight-medium);
+  letter-spacing: var(--cf-type-callout-tracking);
+}
+
+.cf-menu__fill {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: inherit;
+  background: var(--cf-color-fill);
+  color: var(--cf-color-text-inverse);
+  box-shadow: var(--cf-shadow-control);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.cf-menu__item[data-focused] .cf-menu__fill {
+  opacity: 1;
+}
+
+.cf-menu__fill .cf-menu__detail,
+.cf-menu__fill .cf-menu__detail-icon {
+  color: rgba(10, 10, 10, 0.6);
+}
+
+.cf-menu__check {
+  display: none;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: 16px;
+}
+
+.cf-menu--checks .cf-menu__check {
+  display: block;
+}
+
+.cf-menu__icon {
+  flex: none;
+  margin-right: 16px;
+}
+
+.cf-menu__label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/*
+ * The detail uses whatever the label leaves free (a server address in full);
+ * only when both do not fit does it give way first (shrink 3 : 1) and truncate.
+ */
+.cf-menu__detail {
+  flex: 0 3 auto;
+  min-width: 0;
+  margin-left: 24px;
+  color: var(--cf-color-text-secondary);
+  font-weight: var(--cf-font-weight-regular);
+}
+
+.cf-menu__detail-icon {
+  flex: none;
+  margin-left: 10px;
+  margin-right: -4px;
+  color: var(--cf-color-text-secondary);
+}
+
+/* ---- Scrolling menu (MenuList maxRows) ------------------------------------ */
+
+/* Clips vertically; the side padding keeps the focused row's scale unclipped. */
+.cf-menu-scroll {
+  position: relative;
+  margin: -6px -20px;
+  padding: 6px 20px;
+  overflow: hidden;
+  box-sizing: content-box;
+}
+
+.cf-menu-scroll__track {
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.cf-menu-scroll__fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 56px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--cf-duration-fade) var(--cf-easing-standard);
+}
+
+.cf-menu-scroll__fade--top {
+  top: 0;
+  background: linear-gradient(180deg, rgba(38, 38, 40, 1), rgba(38, 38, 40, 0));
+}
+
+.cf-menu-scroll__fade--bottom {
+  bottom: 0;
+  background: linear-gradient(0deg, rgba(27, 27, 29, 1), rgba(27, 27, 29, 0));
+}
+
+.cf-menu-scroll.has-above .cf-menu-scroll__fade--top,
+.cf-menu-scroll.has-below .cf-menu-scroll__fade--bottom {
+  opacity: 1;
+}

@@ -1,0 +1,41 @@
+/* Stack router (see RouterView.tsx). */
+
+.cf-router {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+}
+
+/*
+ * Every screen is an opaque full-stage layer. `contain: strict` keeps layout
+ * and paint of one screen from touching the others (Chromium 52+).
+ */
+.cf-screen {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  contain: strict;
+  background: var(--cf-color-bg);
+  transform-origin: 50% 50%;
+}
+
+/* Directly below the top: laid out (instant return, measurable), never painted. */
+.cf-screen--hidden {
+  visibility: hidden;
+}
+
+/* Deeper in the stack: no style or layout work at all. */
+.cf-screen--parked {
+  display: none;
+}
+
+/* Covered or leaving screens never react to the pointer. */
+.cf-screen--inactive {
+  pointer-events: none;
+}

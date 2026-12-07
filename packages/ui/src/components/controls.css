@@ -1,0 +1,178 @@
+/*
+ * Buttons and pills. Layers: shadow (opacity) · content · fill (opacity,
+ * carries an inverse copy of the content). The whole control scales slightly
+ * on focus. Only transform/opacity transition.
+ */
+
+.cf-control {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  box-sizing: border-box;
+  white-space: nowrap;
+  transform: scale(1);
+  transition: transform var(--cf-duration-focus) var(--cf-easing-spring);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.cf-control.is-focused,
+.cf-control[data-focused] {
+  transform: scale(var(--cf-focus-control-scale));
+}
+
+.cf-control__content {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+.cf-control__icon + .cf-control__label {
+  margin-left: 12px;
+}
+
+.cf-control__label {
+  font-weight: var(--cf-font-weight-semibold);
+}
+
+.cf-control__fill,
+.cf-control__shadow,
+.cf-pill__selection {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.cf-control__fill {
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.cf-control__content--inverse {
+  color: var(--cf-color-text-inverse);
+}
+
+.cf-control__shadow {
+  box-shadow: var(--cf-shadow-control);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.cf-control.is-focused .cf-control__fill,
+.cf-control[data-focused] .cf-control__fill,
+.cf-control.is-focused .cf-control__shadow,
+.cf-control[data-focused] .cf-control__shadow {
+  opacity: 1;
+}
+
+/* ---- Button -------------------------------------------------------------- */
+
+.cf-button {
+  height: 72px;
+  min-width: 72px;
+  padding: 0 40px;
+  border-radius: var(--cf-radius-l);
+  background: var(--cf-color-surface2);
+  color: var(--cf-color-text-primary);
+  font-size: var(--cf-type-callout-size);
+  line-height: 1;
+  letter-spacing: var(--cf-type-callout-tracking);
+}
+
+.cf-button--icon {
+  width: 72px;
+  padding: 0;
+  border-radius: 36px;
+}
+
+.cf-button--primary .cf-control__fill {
+  background: var(--cf-color-fill);
+}
+
+.cf-button--primary .cf-control__fill .cf-control__content {
+  padding: 0 40px;
+  box-sizing: border-box;
+}
+.cf-button--primary.cf-button--icon .cf-control__fill .cf-control__content {
+  padding: 0;
+}
+
+.cf-button--secondary .cf-control__fill {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.cf-button.is-disabled {
+  opacity: 0.4;
+}
+
+/* ---- Pill ---------------------------------------------------------------- */
+
+.cf-pill {
+  height: 56px;
+  padding: 0 28px;
+  border-radius: 28px;
+  color: var(--cf-color-text-secondary);
+  font-size: var(--cf-type-callout-size);
+  line-height: 1;
+  letter-spacing: var(--cf-type-callout-tracking);
+}
+
+.cf-pill.is-selected {
+  color: var(--cf-color-text-primary);
+}
+
+.cf-pill__selection {
+  background: var(--cf-color-surface2);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.cf-pill.is-selected .cf-pill__selection {
+  opacity: 1;
+}
+
+.cf-pill .cf-control__fill {
+  background: var(--cf-color-fill);
+}
+
+.cf-pill .cf-control__fill .cf-control__content {
+  padding: 0 28px;
+  box-sizing: border-box;
+}
+
+/* Icon-only pill (search, profile): a circle. */
+.cf-pill--icon {
+  width: 56px;
+  padding: 0;
+}
+.cf-pill--icon .cf-control__fill .cf-control__content {
+  padding: 0;
+}
+
+.cf-pill__image {
+  display: block;
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+  object-fit: cover;
+}
+.cf-pill__image + .cf-control__label,
+.cf-pill__art + .cf-control__label {
+  margin-left: 12px;
+}
+
+/* Custom pill artwork (profile avatar): a 40 px circle like the image. */
+.cf-pill__art {
+  display: block;
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+  overflow: hidden;
+}

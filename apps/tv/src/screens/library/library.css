@@ -1,0 +1,138 @@
+/* Movies / TV Shows grid (prefix library). Layout in px on the 1920×1080 stage. */
+
+.library {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+  background: var(--cf-color-bg);
+}
+
+.library__focus {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
+/* The grid fills the stage; its first row starts below the pill row (paddingTop). */
+.library__body {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  z-index: 1;
+}
+
+/* The grid on its way out (a new selection is coming) takes no pointer input. */
+.library__body.is-swapping {
+  pointer-events: none;
+}
+
+/* Rows scrolled under the top edge fade out instead of being cut hard. */
+.library__body::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 120px;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0));
+  opacity: 0;
+  transition: opacity var(--cf-duration-screen) var(--cf-easing-standard);
+}
+
+.library.is-scrolled .library__body::after {
+  opacity: 1;
+}
+
+.library__state {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+/*
+ * The pill row: quieter and smaller than the top bar's pills, left-aligned
+ * with the grid; the count sits right-aligned on the same line. Slides away
+ * with the top bar while the grid is scrolled.
+ */
+.library-filters {
+  position: absolute;
+  top: 156px;
+  left: var(--cf-safe-area-x);
+  right: var(--cf-safe-area-x);
+  height: 48px;
+  display: flex;
+  align-items: center;
+  z-index: 2;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity var(--cf-duration-screen) var(--cf-easing-standard),
+    transform var(--cf-duration-screen) var(--cf-easing-standard);
+}
+
+.library-filters.is-hidden {
+  opacity: 0;
+  transform: translate3d(0, -32px, 0);
+  pointer-events: none;
+}
+
+:root[data-cf-motion='reduced'] .library-filters.is-hidden {
+  transform: none;
+}
+
+.library-filters__pills {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+
+/* The first pill's text lines up with the poster edge below it. */
+.library-filters__pills {
+  margin-left: -20px;
+}
+
+.library-pill + .library-pill {
+  margin-left: 8px;
+}
+
+.library-pill.cf-pill {
+  height: 48px;
+  padding: 0 20px;
+  border-radius: 24px;
+  font-size: var(--cf-type-caption-size);
+  letter-spacing: var(--cf-type-caption-tracking);
+  color: var(--cf-color-text-tertiary);
+}
+
+.library-pill.cf-pill.is-selected {
+  color: var(--cf-color-text-primary);
+}
+
+.library-pill.cf-pill .cf-control__fill .cf-control__content {
+  padding: 0 20px;
+}
+
+.library-filters__count {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  font-size: var(--cf-type-caption-size);
+  line-height: 48px;
+  letter-spacing: var(--cf-type-caption-tracking);
+  color: var(--cf-color-text-tertiary);
+  white-space: nowrap;
+}

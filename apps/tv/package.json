@@ -1,0 +1,30 @@
+{
+  "name": "@cleanfin/tv",
+  "version": "0.0.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && vite build --mode webos && vite build --mode tizen && node scripts/verify-bundle.mjs",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@cleanfin/core": "workspace:*",
+    "@cleanfin/focus": "workspace:*",
+    "@cleanfin/platform": "workspace:*",
+    "@cleanfin/ui": "workspace:*",
+    "@tanstack/solid-query": "^5.108.6",
+    "hls.js": "1.5.20",
+    "solid-js": "^1.9.20"
+  },
+  "devDependencies": {
+    "acorn": "^8.19.0",
+    "acorn-walk": "^8.3.5",
+    "jsdom": "^31.0.1",
+    "vite": "^8.4.1",
+    "vite-plugin-solid": "^2.11.17"
+  }
+}

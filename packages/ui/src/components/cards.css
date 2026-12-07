@@ -1,0 +1,234 @@
+/*
+ * Tiles. Focus = class `is-focused`. Only transform and opacity transition:
+ * the frame scales, glow/shadow/sheen/meta layers fade. No layout change.
+ * No permanent will-change: Chromium promotes the frame while it transitions,
+ * and dozens of permanently promoted tiles would exhaust α7 GPU memory.
+ */
+
+.cf-card {
+  position: relative;
+  flex: none;
+  --cf-card-radius: var(--cf-radius-m);
+}
+
+.cf-card__frame {
+  position: relative;
+  border-radius: var(--cf-card-radius);
+  transform: scale(1);
+  transform-origin: 50% 50%;
+  transition: transform var(--cf-duration-focus) var(--cf-easing-spring);
+}
+
+.cf-card.is-focused .cf-card__frame,
+.cf-card[data-focused] .cf-card__frame {
+  transform: scale(var(--cf-focus-scale));
+}
+
+/* Layers stacked over/under the artwork. */
+.cf-card__shadow,
+.cf-card__ring,
+.cf-card__sheen,
+.cf-card__scrim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: var(--cf-card-radius);
+  pointer-events: none;
+}
+
+.cf-card__art {
+  position: relative;
+}
+
+/* A hairline keeps dark artwork (and empty tiles) from melting into the black ground. */
+.cf-card__art::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--cf-color-surface1);
+  pointer-events: none;
+}
+
+/* No artwork: the title, centred on the quiet placeholder surface. */
+.cf-card__fallback {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 24px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.cf-card__fallback-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  font-weight: var(--cf-font-weight-semibold);
+  letter-spacing: var(--cf-type-callout-tracking);
+  color: var(--cf-color-text-secondary);
+  /* Breaks between words; inside a word only if that word alone is wider than the line. */
+  overflow-wrap: break-word;
+}
+
+/* A long word would not fit at the normal size (cards.tsx fallbackTitleStep). */
+.cf-card__fallback-title--s {
+  font-size: 21px;
+}
+
+.cf-card__fallback-title--xs {
+  font-size: 17px;
+}
+
+.cf-card__shadow {
+  box-shadow: var(--cf-shadow-focus);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.cf-card__ring {
+  box-shadow: var(--cf-shadow-glow);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+/* Soft light from the upper left, like tvOS' lifted tiles. */
+.cf-card__sheen {
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.05) 28%,
+    rgba(255, 255, 255, 0) 52%
+  );
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.cf-card.is-focused .cf-card__shadow,
+.cf-card[data-focused] .cf-card__shadow,
+.cf-card.is-focused .cf-card__ring,
+.cf-card[data-focused] .cf-card__ring,
+.cf-card.is-focused .cf-card__sheen,
+.cf-card[data-focused] .cf-card__sheen {
+  opacity: 1;
+}
+
+/* Bottom scrim for progress bar and logo legibility (landscape). */
+.cf-card__scrim {
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0) 45%,
+    rgba(0, 0, 0, 0.28) 70%,
+    rgba(0, 0, 0, 0.62) 100%
+  );
+}
+
+.cf-card__logo {
+  position: absolute;
+  left: 20px;
+  bottom: 34px;
+  max-width: 46%;
+  max-height: 24%;
+  object-fit: contain;
+  object-position: 0 100%;
+}
+
+.cf-card__progress {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  bottom: 16px;
+}
+
+/* Watched mark: small, quiet, top right. */
+.cf-card__watched {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.92);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+/*
+ * Meta area: always reserves its height. On focus it fades in and moves down
+ * by exactly the frame's growth, keeping a constant gap to the scaled tile.
+ */
+.cf-card__meta {
+  height: var(--cf-tile-meta-height);
+  padding-top: 18px;
+  box-sizing: border-box;
+  opacity: 0;
+  transform: translate(0, -6px);
+  transition:
+    opacity var(--cf-duration-focus) var(--cf-easing-standard),
+    transform var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.cf-card.is-focused .cf-card__meta,
+.cf-card[data-focused] .cf-card__meta {
+  opacity: 1;
+  transform: translate(0, calc((var(--cf-focus-scale) - 1) * var(--cf-card-h) / 2));
+}
+
+.cf-card--meta-always .cf-card__meta {
+  opacity: 1;
+  transform: none;
+}
+.cf-card--meta-always.is-focused .cf-card__meta,
+.cf-card--meta-always[data-focused] .cf-card__meta {
+  transform: translate(0, calc((var(--cf-focus-scale) - 1) * var(--cf-card-h) / 2));
+}
+
+.cf-card__title {
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  font-weight: var(--cf-font-weight-semibold);
+  letter-spacing: var(--cf-type-callout-tracking);
+  color: var(--cf-color-text-primary);
+}
+
+.cf-card__subtitle {
+  font-size: var(--cf-type-caption-size);
+  line-height: var(--cf-type-caption-line);
+  font-weight: var(--cf-type-caption-weight);
+  letter-spacing: var(--cf-type-caption-tracking);
+  color: var(--cf-color-text-secondary);
+}
+
+/* Reduced motion: no travel, only fades. */
+:root[data-cf-motion='reduced'] .cf-card__meta,
+:root[data-cf-motion='reduced'] .cf-card.is-focused .cf-card__meta,
+:root[data-cf-motion='reduced'] .cf-card[data-focused] .cf-card__meta {
+  transform: none;
+}
+
+/* Skeleton state (item not loaded yet): the artwork pulses, no meta. */
+.cf-card--loading .cf-card__art {
+  animation: cf-skeleton-pulse 1600ms ease-in-out infinite alternate both;
+}
+.cf-card--loading .cf-card__meta {
+  visibility: hidden;
+}
+:root[data-cf-motion='reduced'] .cf-card--loading .cf-card__art {
+  animation: none;
+}

@@ -1,0 +1,251 @@
+/*
+ * Spacing without flex `gap` (Chromium 79 has none): the gap is a margin on
+ * every child but the first. Generated for the space scale (tokens.ts).
+ * Children of <Stack>/<Inline> must not set their own leading margin.
+ */
+
+.cf-stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.cf-inline {
+  display: flex;
+  flex-direction: row;
+}
+
+.cf-inline--wrap {
+  flex-wrap: wrap;
+}
+
+/* Wrapping inline: negative container margin, positive child margin. The
+   outer wrapper is a new block formatting context so the negative top margin
+   does not collapse into the parent. Nothing is clipped (focus glows survive). */
+.cf-inline-wrap-outer {
+  display: flow-root;
+}
+
+.cf-align-start {
+  align-items: flex-start;
+}
+.cf-align-center {
+  align-items: center;
+}
+.cf-align-end {
+  align-items: flex-end;
+}
+.cf-align-baseline {
+  align-items: baseline;
+}
+.cf-align-stretch {
+  align-items: stretch;
+}
+.cf-justify-start {
+  justify-content: flex-start;
+}
+.cf-justify-center {
+  justify-content: center;
+}
+.cf-justify-end {
+  justify-content: flex-end;
+}
+.cf-justify-between {
+  justify-content: space-between;
+}
+
+.cf-stack.cf-stack--gap-1 > * + * {
+  margin-top: 4px;
+}
+.cf-inline.cf-inline--gap-1 > * + * {
+  margin-left: 4px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-1 {
+  margin-top: -4px;
+  margin-left: -4px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-1 > * {
+  margin-top: 4px;
+  margin-left: 4px;
+}
+
+.cf-stack.cf-stack--gap-2 > * + * {
+  margin-top: 8px;
+}
+.cf-inline.cf-inline--gap-2 > * + * {
+  margin-left: 8px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-2 {
+  margin-top: -8px;
+  margin-left: -8px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-2 > * {
+  margin-top: 8px;
+  margin-left: 8px;
+}
+
+.cf-stack.cf-stack--gap-3 > * + * {
+  margin-top: 12px;
+}
+.cf-inline.cf-inline--gap-3 > * + * {
+  margin-left: 12px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-3 {
+  margin-top: -12px;
+  margin-left: -12px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-3 > * {
+  margin-top: 12px;
+  margin-left: 12px;
+}
+
+.cf-stack.cf-stack--gap-4 > * + * {
+  margin-top: 16px;
+}
+.cf-inline.cf-inline--gap-4 > * + * {
+  margin-left: 16px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-4 {
+  margin-top: -16px;
+  margin-left: -16px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-4 > * {
+  margin-top: 16px;
+  margin-left: 16px;
+}
+
+.cf-stack.cf-stack--gap-5 > * + * {
+  margin-top: 24px;
+}
+.cf-inline.cf-inline--gap-5 > * + * {
+  margin-left: 24px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-5 {
+  margin-top: -24px;
+  margin-left: -24px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-5 > * {
+  margin-top: 24px;
+  margin-left: 24px;
+}
+
+.cf-stack.cf-stack--gap-6 > * + * {
+  margin-top: 32px;
+}
+.cf-inline.cf-inline--gap-6 > * + * {
+  margin-left: 32px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-6 {
+  margin-top: -32px;
+  margin-left: -32px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-6 > * {
+  margin-top: 32px;
+  margin-left: 32px;
+}
+
+.cf-stack.cf-stack--gap-7 > * + * {
+  margin-top: 40px;
+}
+.cf-inline.cf-inline--gap-7 > * + * {
+  margin-left: 40px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-7 {
+  margin-top: -40px;
+  margin-left: -40px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-7 > * {
+  margin-top: 40px;
+  margin-left: 40px;
+}
+
+.cf-stack.cf-stack--gap-8 > * + * {
+  margin-top: 48px;
+}
+.cf-inline.cf-inline--gap-8 > * + * {
+  margin-left: 48px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-8 {
+  margin-top: -48px;
+  margin-left: -48px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-8 > * {
+  margin-top: 48px;
+  margin-left: 48px;
+}
+
+.cf-stack.cf-stack--gap-9 > * + * {
+  margin-top: 64px;
+}
+.cf-inline.cf-inline--gap-9 > * + * {
+  margin-left: 64px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-9 {
+  margin-top: -64px;
+  margin-left: -64px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-9 > * {
+  margin-top: 64px;
+  margin-left: 64px;
+}
+
+.cf-stack.cf-stack--gap-10 > * + * {
+  margin-top: 80px;
+}
+.cf-inline.cf-inline--gap-10 > * + * {
+  margin-left: 80px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-10 {
+  margin-top: -80px;
+  margin-left: -80px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-10 > * {
+  margin-top: 80px;
+  margin-left: 80px;
+}
+
+.cf-stack.cf-stack--gap-11 > * + * {
+  margin-top: 96px;
+}
+.cf-inline.cf-inline--gap-11 > * + * {
+  margin-left: 96px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-11 {
+  margin-top: -96px;
+  margin-left: -96px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-11 > * {
+  margin-top: 96px;
+  margin-left: 96px;
+}
+
+.cf-stack.cf-stack--gap-12 > * + * {
+  margin-top: 128px;
+}
+.cf-inline.cf-inline--gap-12 > * + * {
+  margin-left: 128px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-12 {
+  margin-top: -128px;
+  margin-left: -128px;
+}
+.cf-inline.cf-inline--wrap.cf-inline--gap-12 > * {
+  margin-top: 128px;
+  margin-left: 128px;
+}
+
+/* Aspect ratio via the padding trick (no `aspect-ratio` in Chromium 79). */
+.cf-aspect {
+  position: relative;
+  width: 100%;
+  height: 0;
+}
+.cf-aspect--fixed {
+  position: relative;
+}
+.cf-aspect__content {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}

@@ -1,0 +1,17 @@
+{
+  "id": "dev.cleanfin.app",
+  "version": "0.0.1",
+  "vendor": "Cleanfin",
+  "type": "web",
+  "main": "index.html",
+  "title": "Cleanfin",
+  "appDescription": "Jellyfin client for TVs",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "iconColor": "#161617",
+  "splashBackground": "splash.png",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "requiredACG": ["systemconfig.query", "deviceinfo.query"],
+  "uiRevision": 2
+}

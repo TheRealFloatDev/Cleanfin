@@ -1,0 +1,17 @@
+/*
+ * QR code tile: plain white, dark modules, quiet zone inside the tile.
+ * Pure black on pure white is what phone scanners read most reliably from a
+ * bright TV panel; the radius stays inside the 4-module quiet zone.
+ */
+
+.cf-qr {
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--cf-radius-xl);
+  background: #fff;
+}
+
+.cf-qr__svg {
+  display: block;
+  fill: #000;
+}

@@ -1,0 +1,112 @@
+/* ---- Badge ---------------------------------------------------------------- */
+
+.cf-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: var(--cf-radius-xs);
+  font-size: var(--cf-type-caption-size);
+  line-height: 1;
+  font-weight: var(--cf-font-weight-medium);
+  letter-spacing: 0.02em;
+  color: var(--cf-color-text-secondary);
+  white-space: nowrap;
+}
+
+.cf-badge--outline {
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.26);
+}
+
+.cf-badge--filled {
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.cf-badge--text {
+  padding: 0 2px;
+}
+
+/* ---- Skeleton ------------------------------------------------------------- */
+
+.cf-skeleton {
+  flex: none;
+  background: var(--cf-color-surface1);
+  animation: cf-skeleton-pulse 1600ms ease-in-out infinite alternate both;
+}
+
+@keyframes cf-skeleton-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.45;
+  }
+}
+
+:root[data-cf-motion='reduced'] .cf-skeleton {
+  animation: none;
+}
+
+/* ---- Spinner -------------------------------------------------------------- */
+
+.cf-spinner {
+  flex: none;
+}
+
+.cf-spinner__svg {
+  display: block;
+  animation: cf-spinner-rotate 1100ms linear infinite;
+}
+
+.cf-spinner__track {
+  stroke: rgba(255, 255, 255, 0.14);
+}
+
+.cf-spinner__arc {
+  stroke: rgba(255, 255, 255, 0.86);
+}
+
+@keyframes cf-spinner-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---- Glass ---------------------------------------------------------------- */
+
+.cf-glass {
+  position: relative;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.cf-glass--thin {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.06));
+}
+
+.cf-glass--regular {
+  background: linear-gradient(180deg, rgba(44, 44, 46, 0.82), rgba(28, 28, 30, 0.86));
+}
+
+.cf-glass--thick {
+  background: linear-gradient(180deg, rgba(36, 36, 38, 0.94), rgba(20, 20, 22, 0.96));
+}
+
+/* Real blur: small static surfaces only (cost scales with area on the α7). */
+.cf-glass--blur {
+  backdrop-filter: blur(28px) saturate(150%);
+}
+.cf-glass--blur.cf-glass--thin {
+  background: rgba(255, 255, 255, 0.08);
+}
+.cf-glass--blur.cf-glass--regular {
+  background: rgba(40, 40, 42, 0.5);
+}
+.cf-glass--blur.cf-glass--thick {
+  background: rgba(30, 30, 32, 0.7);
+}

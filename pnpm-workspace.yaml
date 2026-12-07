@@ -1,0 +1,12 @@
+packages:
+  - packages/*
+  - apps/*
+
+# @webos-tools/cli only chmods its config files in postinstall (needed for ares-setup-device).
+onlyBuiltDependencies:
+  - '@webos-tools/cli'
+
+# Optional native crypto acceleration for ssh2; not needed.
+ignoredBuiltDependencies:
+  - cpu-features
+  - ssh2

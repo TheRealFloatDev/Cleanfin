@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # Version from `packageManager` in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Format
+        run: pnpm format:check
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      - name: Package webOS (.ipk)
+        run: pnpm --filter @cleanfin/webos package
+
+      - name: Package Tizen (unsigned .wgt)
+        run: pnpm --filter @cleanfin/tizen package
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cleanfin-webos-ipk
+          path: apps/webos/dist/*.ipk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cleanfin-tizen-wgt-unsigned
+          path: apps/tizen/dist/*.wgt
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cleanfin-web
+          path: apps/tv/dist
+          if-no-files-found: error

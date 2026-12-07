@@ -1,0 +1,88 @@
+/* Shell-level views: error screen, layers, placeholder screens. */
+
+/* Horizontal button row (no flex gap on Chromium 79). */
+.cf-row {
+  display: flex;
+  align-items: center;
+}
+.cf-row > * + * {
+  margin-left: var(--cf-space-5);
+}
+
+/* ---- Error screen -------------------------------------------------------- */
+
+.cf-error {
+  background: var(--cf-color-bg);
+  flex-direction: column;
+}
+
+.cf-error__content {
+  max-width: 1100px;
+  text-align: center;
+}
+
+.cf-error__body {
+  margin: 0;
+  max-width: 900px;
+}
+
+.cf-error__detail {
+  margin: 0;
+  max-width: 900px;
+  font-family: monospace;
+}
+
+/* ---- Layers -------------------------------------------------------------- */
+
+.cf-layers {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  pointer-events: none;
+}
+
+.cf-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  pointer-events: auto;
+}
+
+.cf-layer--toast {
+  pointer-events: none;
+}
+
+/* ---- Exit prompt (minimal until the ui Dialog exists) ---------------------- */
+
+.cf-exit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--cf-color-scrim);
+}
+
+.cf-exit__panel {
+  padding: var(--cf-space-9) var(--cf-space-11);
+  border-radius: var(--cf-radius-xl);
+  background: #1c1c1e;
+  box-shadow: var(--cf-shadow-focus);
+  text-align: center;
+}
+
+.cf-exit__panel .cf-row {
+  justify-content: center;
+}
+
+/* Pointer only: the top edge above a hidden top bar (TopNav onReveal). */
+.cf-topnav__edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 28px;
+  z-index: var(--cf-z-top-bar);
+}

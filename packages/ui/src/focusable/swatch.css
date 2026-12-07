@@ -1,0 +1,98 @@
+/*
+ * Swatch: a small round choice (profile colour). Focus scales it and fades in
+ * a white rim; the selection shows a check mark. Only transform/opacity change.
+ */
+
+.cf-swatch {
+  position: relative;
+  flex: none;
+  border-radius: 50%;
+  transform: scale(1);
+  transition: transform var(--cf-duration-focus) var(--cf-easing-spring);
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.cf-swatch[data-focused] {
+  transform: scale(1.14);
+  z-index: 1;
+}
+
+.cf-swatch__circle,
+.cf-swatch__check,
+.cf-swatch__ring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+.cf-swatch__circle {
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--cf-color-text-secondary);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.cf-swatch.is-outlined .cf-swatch__circle {
+  background: var(--cf-color-surface1);
+  box-shadow: inset 0 0 0 2px var(--cf-color-hairline);
+}
+
+.cf-swatch__image {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Check mark on a soft dark veil, so it reads on light images too. */
+.cf-swatch__check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.2);
+  color: #fff;
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+  pointer-events: none;
+}
+
+.cf-swatch.is-selected .cf-swatch__check {
+  opacity: 1;
+}
+
+/* Content (e.g. initials) gives way to the check mark: never both at once. */
+.cf-swatch__content {
+  position: relative;
+  opacity: 1;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.cf-swatch.is-selected .cf-swatch__content {
+  opacity: 0;
+}
+
+.cf-swatch__ring {
+  box-shadow:
+    inset 0 0 0 3px rgba(255, 255, 255, 0.9),
+    0 0 24px rgba(255, 255, 255, 0.16);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+  pointer-events: none;
+}
+
+.cf-swatch[data-focused] .cf-swatch__ring {
+  opacity: 1;
+}
+
+:root[data-cf-motion='reduced'] .cf-swatch[data-focused] {
+  transform: none;
+}

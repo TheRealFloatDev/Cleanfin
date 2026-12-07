@@ -1,0 +1,17 @@
+{
+  "name": "@cleanfin/webos",
+  "version": "0.0.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "package": "node scripts/package.mjs",
+    "icons": "node scripts/render-icons.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@webos-tools/cli": "^3.2.6"
+  }
+}

@@ -1,0 +1,47 @@
+.cf-artwork {
+  position: relative;
+  flex: none;
+  background: var(--cf-color-placeholder);
+}
+
+.cf-artwork__placeholder,
+.cf-artwork__img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* The tiny canvas is stretched; the browser's bilinear upscaling does the blur. */
+.cf-artwork__placeholder {
+  opacity: 0;
+  transition: opacity var(--cf-duration-fade) var(--cf-easing-standard);
+}
+.cf-artwork__placeholder.is-painted {
+  opacity: 1;
+}
+
+/* Cleared for a new item (recycled slot): hidden at once, no fade-out. */
+.cf-artwork__placeholder:not(.is-painted) {
+  transition: none;
+}
+
+/*
+ * `backwards`, not `both`: a finished animation that keeps filling forwards
+ * stays an "active opacity animation" and holds a compositing layer for every
+ * image on the page.
+ */
+.cf-artwork__img--fade {
+  animation: cf-artwork-in var(--cf-duration-fade) var(--cf-easing-standard) backwards;
+}
+
+@keyframes cf-artwork-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

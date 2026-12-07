@@ -1,0 +1,430 @@
+/* Detail page (prefix detail, episodes, person-card, file-info). px on the 1920×1080 stage. */
+
+.detail {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+  background: var(--cf-color-bg);
+}
+
+/* ---- Backdrop --------------------------------------------------------------------- */
+
+.detail-backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: var(--cf-color-bg);
+}
+
+.detail-backdrop__image {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 70% 30%;
+  opacity: 0;
+  transition: opacity var(--cf-duration-hero) var(--cf-easing-standard);
+}
+
+.detail-backdrop__image.is-loaded {
+  opacity: 1;
+}
+
+.detail-backdrop__scrim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.86) 0%, rgba(0, 0, 0, 0.56) 34%, rgba(0, 0, 0, 0) 66%),
+    linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.25) 0%,
+      rgba(0, 0, 0, 0) 22%,
+      rgba(0, 0, 0, 0) 42%,
+      rgba(0, 0, 0, 0.62) 70%,
+      rgba(0, 0, 0, 0.92) 88%,
+      #000 100%
+    );
+}
+
+/* Scrolled into the sections: one opacity change, no filter. */
+.detail-backdrop__dim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(0, 0, 0, 0.74);
+  opacity: 0;
+  transition: opacity var(--cf-duration-screen) var(--cf-easing-standard);
+}
+
+.detail-backdrop__dim.is-on {
+  opacity: 1;
+}
+
+/* ---- Sections ---------------------------------------------------------------------- */
+
+.detail__focus {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
+.detail__sections {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.detail__state {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.detail__state-actions {
+  margin-top: 40px;
+}
+
+/* ---- Header -------------------------------------------------------------------------- */
+
+/* The section is the full stage (DETAIL_HEADER_HEIGHT 1080); its content ends 284 px above the bottom edge. */
+.detail-header {
+  position: absolute;
+  left: var(--cf-safe-area-x);
+  bottom: 284px;
+  width: 1000px;
+}
+
+.detail-header__brand {
+  display: flex;
+  align-items: flex-end;
+  height: 180px;
+}
+
+.detail-header__logo {
+  display: block;
+  max-width: 620px;
+  max-height: 180px;
+  object-fit: contain;
+  object-position: 0 100%;
+}
+
+.detail-header__title {
+  margin: 0;
+  max-width: 1000px;
+  font-size: var(--cf-type-display-size);
+  line-height: var(--cf-type-display-line);
+  font-weight: var(--cf-type-display-weight);
+  letter-spacing: var(--cf-type-display-tracking);
+  color: var(--cf-color-text-primary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.4);
+}
+
+.detail-header__meta {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  margin-top: 24px;
+  white-space: nowrap;
+}
+
+.detail-header__facts {
+  font-size: var(--cf-type-callout-size);
+  line-height: 1;
+  font-weight: var(--cf-font-weight-medium);
+  color: var(--cf-color-text-secondary);
+}
+
+.detail-header__facts + .detail-header__badge {
+  margin-left: 20px;
+}
+
+.detail-header__badge + .detail-header__badge {
+  margin-left: 8px;
+}
+
+.detail-header__overview {
+  margin: 16px 0 0;
+  width: 900px;
+  font-size: var(--cf-type-body-size);
+  line-height: var(--cf-type-body-line);
+  color: var(--cf-color-text-secondary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  max-height: calc(var(--cf-type-body-size) * var(--cf-type-body-line) * 3);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.4);
+}
+
+.detail-header__overview.is-empty {
+  color: var(--cf-color-text-tertiary);
+}
+
+.detail-header__overview-skeleton {
+  margin-top: 22px;
+  height: 98px;
+}
+
+.detail-header__overview-skeleton > * + * {
+  margin-top: 14px;
+}
+
+.detail-header__actions {
+  margin-top: 40px;
+}
+
+/* A collection's main button says "Play"; the title it plays is named here. */
+.detail-header__target {
+  margin: 20px 0 0;
+  max-width: 900px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  color: var(--cf-color-text-secondary);
+}
+
+/* ---- Episodes ------------------------------------------------------------------------ */
+
+.episodes__seasons {
+  display: flex;
+  align-items: center;
+  height: 64px;
+  margin-bottom: 32px;
+  padding-left: var(--cf-safe-area-x);
+}
+
+.episodes__pill + .episodes__pill {
+  margin-left: 12px;
+}
+
+.episodes__about {
+  position: relative;
+  margin-top: 28px;
+  padding-left: var(--cf-safe-area-x);
+  width: 1100px;
+  height: 116px;
+}
+
+.episodes__meta {
+  font-size: var(--cf-type-caption-size);
+  line-height: 32px;
+  font-weight: var(--cf-font-weight-medium);
+  color: var(--cf-color-text-tertiary);
+}
+
+.episodes__overview {
+  margin: 6px 0 0;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  color: var(--cf-color-text-secondary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-height: calc(var(--cf-type-callout-size) * var(--cf-type-callout-line) * 2);
+}
+
+/* Error / empty state in place of the episode rail (same height as the rail). */
+.episodes__state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  height: 298px; /* tile.landscapeHeight + tile.metaHeight */
+  padding-left: var(--cf-safe-area-x);
+}
+
+.episodes__state-message {
+  display: flex;
+  align-items: center;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  color: var(--cf-color-text-secondary);
+}
+
+.episodes__state-message > svg {
+  margin-right: 16px;
+  color: var(--cf-color-text-tertiary);
+}
+
+.episodes__state-action {
+  margin-top: 28px;
+}
+
+/* Inline error in the header (details failed, the list item is shown). */
+.detail-header__error {
+  display: flex;
+  align-items: center;
+  margin-top: 16px;
+  font-size: var(--cf-type-callout-size);
+  line-height: var(--cf-type-callout-line);
+  color: var(--cf-color-text-secondary);
+}
+
+.detail-header__error > svg {
+  margin-right: 12px;
+  color: var(--cf-color-text-tertiary);
+}
+
+/* ---- Cast -------------------------------------------------------------------------- */
+
+.person-card {
+  position: relative;
+}
+
+.person-card__frame {
+  position: relative;
+  width: 180px;
+  height: 180px;
+  border-radius: 90px;
+  background: var(--cf-color-surface1);
+  transform: scale(1);
+  transition: transform var(--cf-duration-focus) var(--cf-easing-spring);
+}
+
+.person-card[data-focused] .person-card__frame {
+  transform: scale(var(--cf-focus-scale));
+}
+
+.person-card__ring {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 90px;
+  box-shadow: var(--cf-shadow-glow);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.person-card[data-focused] .person-card__ring {
+  opacity: 1;
+}
+
+.person-card__initials {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 180px;
+  line-height: 180px;
+  text-align: center;
+  font-size: var(--cf-type-title3-size);
+  font-weight: var(--cf-font-weight-semibold);
+  color: var(--cf-color-text-tertiary);
+}
+
+.person-card__initials.is-hidden {
+  opacity: 0;
+}
+
+.person-card__name {
+  margin-top: 20px;
+  text-align: center;
+  font-size: var(--cf-type-caption-size);
+  line-height: 30px;
+  font-weight: var(--cf-font-weight-semibold);
+  color: var(--cf-color-text-primary);
+}
+
+.person-card__role {
+  text-align: center;
+  font-size: var(--cf-type-caption-size);
+  line-height: 30px;
+  color: var(--cf-color-text-tertiary);
+}
+
+/* ---- File info ----------------------------------------------------------------------- */
+
+.file-info {
+  padding-left: var(--cf-safe-area-x);
+}
+
+.file-info__title {
+  margin: 0 0 20px;
+  height: 40px;
+  font-size: var(--cf-type-headline-size);
+  line-height: 40px;
+  font-weight: var(--cf-type-headline-weight);
+  color: var(--cf-color-text-primary);
+}
+
+.file-info__table {
+  position: relative;
+  width: 1200px;
+  padding: 12px 28px;
+  border-radius: var(--cf-radius-l);
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+/* Focus only says "you are here": a slightly brighter glass, no scale. */
+.file-info__table::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: var(--cf-radius-l);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.36);
+  opacity: 0;
+  transition: opacity var(--cf-duration-focus) var(--cf-easing-standard);
+}
+
+.file-info__table[data-focused]::after {
+  opacity: 1;
+}
+
+.file-info__row {
+  display: flex;
+  padding: 10px 0;
+}
+
+.file-info__row + .file-info__row {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.file-info__label {
+  flex: none;
+  width: 260px;
+  font-size: var(--cf-type-caption-size);
+  line-height: 34px;
+  color: var(--cf-color-text-tertiary);
+}
+
+.file-info__value {
+  flex: 1;
+  font-size: var(--cf-type-caption-size);
+  line-height: 34px;
+  color: var(--cf-color-text-secondary);
+  white-space: pre-line;
+  overflow: hidden;
+}

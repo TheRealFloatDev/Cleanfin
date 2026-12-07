@@ -1,0 +1,20 @@
+// Tooling only: config files and Node scripts.
+// Each workspace package has its own tsconfig.json for its sources.
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "allowJs": true,
+    "checkJs": true
+  },
+  "include": [
+    "*.config.ts",
+    "*.config.js",
+    "packages/*/*.config.ts",
+    "apps/*/*.config.ts",
+    "apps/*/scripts/**/*.mjs",
+    "scripts/**/*.mjs"
+  ]
+}
