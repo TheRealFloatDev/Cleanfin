@@ -356,8 +356,9 @@ export const de: Translation = {
     hideStats: 'Wiedergabe-Info ausblenden',
     statsHint: 'Technische Details zu diesem Stream',
     adjusting: 'Wiedergabe wird angepasst …',
-    buffering: 'Puffern …',
-    bufferingProgress: 'Puffern … {ahead} / {target} s',
+    buffering: 'Puffern',
+    bufferingValue: '{ahead} / {target} s',
+    bufferingValueText: '{ahead} von {target} Sekunden gepuffert',
     subtitleError: 'Untertitel konnten nicht geladen werden.',
     error: {
       title: 'Wiedergabe nicht möglich',

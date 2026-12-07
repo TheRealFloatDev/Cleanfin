@@ -361,8 +361,9 @@ export const en = {
     hideStats: 'Hide Playback Info',
     statsHint: 'Technical details for this stream',
     adjusting: 'Adjusting playback…',
-    buffering: 'Buffering…',
-    bufferingProgress: 'Buffering… {ahead} / {target} s',
+    buffering: 'Buffering',
+    bufferingValue: '{ahead} / {target} s',
+    bufferingValueText: '{ahead} of {target} seconds buffered',
     subtitleError: 'Subtitles could not be loaded.',
     error: {
       title: 'Can’t Play This Title',

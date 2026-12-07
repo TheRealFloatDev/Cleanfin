@@ -22,6 +22,8 @@ import { SettingsProvider } from '../../settings';
 import { makeProfile } from '../../test-utils';
 import type { ScreenParams } from '../params';
 import { screens } from '../registry';
+import { HOLD_LINGER_MS } from './BufferIndicator';
+import { SPINNER_DELAY_MS } from './PlayerScreen';
 
 const images = { tags: {}, backdropTags: [], blurHashes: {}, parentBackdropTags: [] };
 
@@ -586,16 +588,112 @@ describe('PlayerScreen', () => {
     expect(t.q('player-error')?.textContent).toContain('could not find the stream (HTTP 404)');
   });
 
-  it('shows the progress of a buffer hold under the spinner', async () => {
+  it('shows a determinate ring with the progress of a buffer hold', async () => {
     const t = await mount();
     await t.playing();
     t.set({ status: 'buffering', rebuffer: { targetSeconds: 20, aheadSeconds: 6.7 } });
     await tick(700);
-    expect(t.host.querySelector('.player__spinner')?.classList.contains('is-visible')).toBe(true);
-    expect(t.q('player-adjusting')?.textContent).toBe('Buffering… 6 / 20 s');
+    const busy = t.q('player-busy');
+    expect(busy?.classList.contains('is-visible')).toBe(true);
+    expect(busy?.getAttribute('data-mode')).toBe('progress');
+    const bar = t.host.querySelector('[role="progressbar"]');
+    expect(bar).not.toBeNull();
+    expect(bar?.getAttribute('aria-label')).toBe('Buffering');
+    expect(bar?.getAttribute('aria-valuemin')).toBe('0');
+    expect(bar?.getAttribute('aria-valuemax')).toBe('20');
+    expect(bar?.getAttribute('aria-valuenow')).toBe('6');
+    expect(bar?.getAttribute('aria-valuetext')).toBe('6 of 20 seconds buffered');
+    expect(bar?.getAttribute('data-progress')).toBe('0.335');
+    expect(t.q('player-buffer-value')?.textContent).toBe('6 / 20 s');
+    expect(bar?.textContent).toBe('Buffering6 / 20 s');
+    // No spinning ring and no "…" next to the numbers.
+    expect(t.host.querySelector('.busy__ring--spin')).toBeNull();
+    expect(bar?.textContent).not.toContain('…');
+    // The arc covers the buffered fraction of the circumference.
+    const arc = t.host.querySelector('.busy__arc--progress');
+    const circumference = Number(arc?.getAttribute('stroke-dasharray'));
+    expect(Number(arc?.getAttribute('stroke-dashoffset'))).toBeCloseTo(circumference * 0.665, 3);
+  });
+
+  it('a buffer hold never shows less progress when the buffer level dips', async () => {
+    const t = await mount();
+    await t.playing();
+    t.set({ status: 'buffering', rebuffer: { targetSeconds: 10, aheadSeconds: 5.2 } });
+    await tick(700);
+    t.set({ rebuffer: { targetSeconds: 10, aheadSeconds: 3.9 } });
+    await tick();
+    const bar = t.host.querySelector('[role="progressbar"]');
+    expect(bar?.getAttribute('aria-valuenow')).toBe('5');
+    expect(bar?.getAttribute('data-progress')).toBe('0.520');
+    expect(t.q('player-buffer-value')?.textContent).toBe('5 / 10 s');
+    t.set({ rebuffer: { targetSeconds: 10, aheadSeconds: 7.5 } });
+    await tick();
+    expect(bar?.getAttribute('data-progress')).toBe('0.750');
+    expect(t.q('player-buffer-value')?.textContent).toBe('7 / 10 s');
+  });
+
+  it('clamps the progress of a buffer hold to 0..1', async () => {
+    const t = await mount();
+    await t.playing();
+    t.set({ status: 'buffering', rebuffer: { targetSeconds: 10, aheadSeconds: -2 } });
+    await tick(700);
+    const bar = (): Element | null => t.host.querySelector('[role="progressbar"]');
+    expect(bar()?.getAttribute('data-progress')).toBe('0.000');
+    expect(bar()?.getAttribute('aria-valuenow')).toBe('0');
+    // An empty ring shows no dot of the round line cap.
+    expect(t.host.querySelector('.busy__arc--progress')?.classList.contains('is-empty')).toBe(true);
+    t.set({ rebuffer: { targetSeconds: 10, aheadSeconds: 14.2 } });
+    await tick();
+    expect(bar()?.getAttribute('data-progress')).toBe('1.000');
+    expect(bar()?.getAttribute('aria-valuenow')).toBe('10');
+    expect(t.q('player-buffer-value')?.textContent).toBe('10 / 10 s');
+    expect(
+      Number(t.host.querySelector('.busy__arc--progress')?.getAttribute('stroke-dashoffset')),
+    ).toBe(0);
+  });
+
+  it('keeps the hold view briefly after the hold ends, then spins again', async () => {
+    const t = await mount();
+    await t.playing();
+    t.set({ status: 'buffering', rebuffer: { targetSeconds: 10, aheadSeconds: 9.6 } });
+    await tick(700);
+    // Released: the status stays `buffering` until the first frame plays.
+    t.set({ rebuffer: undefined });
+    await tick();
+    expect(t.q('player-busy')?.getAttribute('data-mode')).toBe('progress');
+    await tick(HOLD_LINGER_MS + 50);
+    expect(t.q('player-busy')?.getAttribute('data-mode')).toBe('spinner');
+    expect(t.host.querySelector('[role="progressbar"]')).toBeNull();
+    // A new hold starts from its own progress.
+    t.set({ rebuffer: { targetSeconds: 10, aheadSeconds: 1.2 } });
+    await tick();
+    expect(t.host.querySelector('[role="progressbar"]')?.getAttribute('data-progress')).toBe(
+      '0.120',
+    );
     t.set({ status: 'playing', rebuffer: undefined });
     await tick();
+    expect(t.q('player-busy')?.classList.contains('is-visible')).toBe(false);
+  });
+
+  it('loading and seeking show the spinning ring without text, after a delay', async () => {
+    const t = await mount();
+    await t.playing();
+    t.set({ status: 'seeking' });
+    await tick();
+    expect(t.q('player-busy')?.classList.contains('is-visible')).toBe(false);
+    await tick(SPINNER_DELAY_MS + 100);
+    const busy = t.q('player-busy');
+    expect(busy?.classList.contains('is-visible')).toBe(true);
+    expect(busy?.getAttribute('data-mode')).toBe('spinner');
+    const status = busy?.querySelector('[role="status"]');
+    expect(status?.getAttribute('aria-label')).toBe('Loading…');
+    expect(status?.classList.contains('has-text')).toBe(false);
+    expect(t.host.querySelector('.busy__ring--spin')).not.toBeNull();
+    expect(t.host.querySelector('[role="progressbar"]')).toBeNull();
     expect(t.q('player-adjusting')).toBeNull();
+    t.set({ status: 'playing' });
+    await tick();
+    expect(t.q('player-busy')?.classList.contains('is-visible')).toBe(false);
   });
 
   it('shows "Reconnecting… (2 of 3)" at once while the controller reconnects', async () => {
@@ -606,7 +704,8 @@ describe('PlayerScreen', () => {
       recovery: { attempt: 2, maxAttempts: 3, reason: 'network', retryAtMs: undefined },
     });
     await tick();
-    expect(t.host.querySelector('.player__spinner')?.classList.contains('is-visible')).toBe(true);
+    expect(t.q('player-busy')?.classList.contains('is-visible')).toBe(true);
+    expect(t.q('player-busy')?.getAttribute('data-mode')).toBe('spinner');
     expect(t.q('player-adjusting')?.textContent).toBe('Reconnecting… (2 of 3)');
     t.set({
       status: 'loading',
