@@ -24,49 +24,27 @@ export interface WebAudioStatus {
   readonly keepAlive: boolean;
 }
 
-/** One sound's elements (or the keep-alive's, the test tone's). */
-export interface ElementClipStatus {
-  readonly name: 'move' | 'select' | 'back' | 'blocked' | 'keepAlive' | 'testTone';
-  /** `readyState` per element (4 = can play through); -1: no source / not created. */
-  readonly readyStates: readonly number[];
-  /**
-   * Per element, what made it usable: a media event, `readyState` >= 2, or
-   * `timeout` (1.5 s after `load()` without any ready signal); `null`: not yet.
-   */
-  readonly usableVia: readonly (
-    'canplaythrough' | 'canplay' | 'loadeddata' | 'readyState' | 'timeout' | null
-  )[];
-  /** Successful and rejected `play()` calls, `playing` and `ended` events, summed. */
-  readonly plays: number;
-  readonly rejects: number;
-  readonly playing: number;
-  readonly ended: number;
-}
+/** What the element backend plays: a navigation sound or the test tone. */
+export type ElementSoundName = 'move' | 'select' | 'back' | 'blocked' | 'testTone';
+
+/** The element of the last play: started (`play()` called), `playing`, `ended`, or an error. */
+export type ElementPlayState = 'started' | 'playing' | 'ended' | 'error';
 
 export interface ElementStatus {
-  readonly created: boolean;
   readonly broken: boolean;
-  /** Sounds with at least one element that can play through / all sounds. */
-  readonly loaded: number;
-  readonly total: number;
-  /**
-   * `<audio>` elements that currently hold a source (a `data:` URI). They
-   * keep it while muted – they are only paused.
-   */
-  readonly attached: number;
+  /** An audio element exists right now (at most one; none while idle). */
+  readonly live: boolean;
+  /** The last sound started and how far it got; `null`: nothing played yet. */
+  readonly last: { readonly name: ElementSoundName; readonly state: ElementPlayState } | null;
+  /** Sounds started (`new Audio(…).play()`). */
+  readonly plays: number;
+  /** Sounds dropped because the previous one had not started yet. */
+  readonly dropped: number;
   /**
    * The last `play()` rejection (e.g. `NotAllowedError`) or media error
    * (e.g. `MediaError 4 (SRC_NOT_SUPPORTED)`).
    */
   readonly lastError: string | null;
-  /** The keep-alive element holds its source and is not paused. */
-  readonly keepAlive: boolean;
-  /**
-   * Its `currentTime` moved since the previous status (`null`: first look,
-   * not known yet; `false` also when it is not playing).
-   */
-  readonly keepAliveAdvancing: boolean | null;
-  readonly clips: readonly ElementClipStatus[];
 }
 
 /**
@@ -76,16 +54,17 @@ export interface ElementStatus {
 export interface UiSoundBackend<Status> {
   readonly id: UiSoundBackendId;
   /**
-   * Turns the output on (creating what is needed on first use). With
-   * `keepAlive` the inaudible keep-alive signal runs, so the TV's audio path
-   * stays open between sounds. `gesture`: called from a key press, which
+   * Turns the output on (WebAudio creates its context here; the element
+   * backend creates nothing before a sound plays). With `keepAlive` WebAudio
+   * runs its inaudible keep-alive signal (the element backend has none). `gesture`: called from a key press, which
    * may let a browser start audio it held back. Returns `false` if the
    * backend cannot work.
    */
   wake(keepAlive: boolean, gesture?: boolean): boolean;
   /**
-   * Stops every sound and the keep-alive (audio elements are only paused,
-   * a WebAudio context is suspended). Creates nothing.
+   * Stops every sound: the element backend releases its element completely
+   * (pause, source removed, `load()`), WebAudio suspends its context and
+   * stops its keep-alive. Creates nothing.
    */
   sleep(): void;
   /** Plays a sound at the current volume, scaled by `gain` (0…1). */

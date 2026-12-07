@@ -194,7 +194,8 @@ export {
 export type {
   AudioContextLike,
   AudioElementLike,
-  ElementClipStatus,
+  ElementPlayState,
+  ElementSoundName,
   ElementStatus,
   UiSound,
   UiSoundVolume,

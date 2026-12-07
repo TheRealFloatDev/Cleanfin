@@ -283,52 +283,62 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
       nach 1,5 s leise (Autoplay ohne Nutzergeste muss auf webOS erlaubt sein), blendet
       beim Verlassen aus, bricht beim Player-Start sofort ab. _Notieren:_ ob Autoplay
       blockiert wird (Konsole: `NotAllowedError`).
-- [ ] **Navigationstöne hörbar (zuerst).** Befund aus dem Ton-Labor am A1 (webOS 6,
-      Chromium 79): hörbar war **nur** ein Audio-Element, dessen Quelle eine
-      `data:audio/wav;base64,…`-URI ist. Mit einer Blob-URL (`URL.createObjectURL`)
-      blieb dasselbe WAV stumm, obwohl der Browser „lädt/spielt/beendet“ meldete;
-      WebAudio blieb ebenfalls stumm. Deshalb spielt die App alle Töne, das
-      Wachhaltesignal und den Testton „Audio-Element“ nur noch über `data:`-URIs;
-      _Automatisch_ = _Audio-Element_ auf dem TV, ohne AudioContext. Im Player werden
-      die Elemente nur pausiert (Quellen bleiben). _Tun:_
+- [ ] **Navigationstöne hörbar, App bleibt stabil (zuerst).** Befunde am A1 (webOS 6,
+      Chromium 79): - Hörbar war im Ton-Labor **nur** Variante 2: nach vollständigem Abbau (kein
+      anderes Audio-Element, kein AudioContext) genau **ein** frisches
+      `new Audio(dataUri).play()` mit einer `data:audio/wav;base64,…`-URI. Mit einer
+      Blob-URL blieb dasselbe WAV stumm, obwohl der Browser „spielt/beendet“
+      meldete; WebAudio blieb ebenfalls stumm. - Viele gleichzeitig geladene `data:`-URI-Elemente (10 vorgeladene plus ein
+      Dauer-Wachhaltesignal, Stand `1a91837`) blieben stumm, und die App hing nach
+      wenigen Sekunden und wurde neu geladen (Profilauswahl) – vermutlich waren die
+      Medien-Pipelines des TVs erschöpft.
+
+      Deshalb gilt jetzt: pro Ton **ein** frisches Audio-Element mit `data:`-URI, nie
+      mehr als eines gleichzeitig; das vorige wird vorher vollständig freigegeben
+      (pausiert, Quelle entfernt, `load()`), nach `ended` sofort. Kein Vorladen, kein
+      Wachhaltesignal. Im Player, im Hintergrund und bei „Aus“ existiert kein geladenes
+      Element. Der Testton „Audio-Element“ nimmt denselben Weg. _Automatisch_ =
+      _Audio-Element_ auf dem TV, ohne AudioContext. _Tun:_
   1. „Töne abspielen über“ auf _Automatisch_ lassen, Lautstärke _Laut_. Auf der
-     Startseite navigieren (Bewegen, Rand, OK, Zurück). _Erwartet:_ Töne hörbar.
+     Startseite eine Minute navigieren (Bewegen, Rand, OK, Zurück, auch Taste
+     gedrückt halten). _Erwartet:_ Töne hörbar; die App hängt nicht und lädt nicht
+     neu.
   2. Einstellungen → Erweitert → „Testton (Audio-Element)“. _Erwartet:_ 1 s deutlich
      hörbarer, ansteigender Ton. Zeile „Tonausgabe“ fokussieren und den Text links
      fotografieren: „Aktiv: Audio-Element (automatisch gewählt)“, „AudioContext:
-     keiner“, „4 von 4 Tönen bereit“, „Wachhalte-Signal spielt“.
+     keiner“, „Audio-Element: … gespielt, … verworfen“, „Zuletzt: …“.
   3. Einen Film starten: Bild und Ton laufen normal an. 30 s laufen lassen, mit Zurück
      verlassen und sofort wieder navigieren. _Erwartet:_ die Navigationstöne sind
      sofort wieder da.
 
   _Notieren:_ ob die Töne in 1 und 3 hörbar sind (TV-Lautsprecher und Soundbar), ob
-  der Testton hörbar ist, ob der Film normal startet (Bild, Ton, Startzeit), Foto der
-  Zeile „Tonausgabe“.
+  die App hängt oder neu lädt, ob der Testton hörbar ist, ob der Film normal startet
+  (Bild, Ton, Startzeit), Foto der Zeile „Tonausgabe“ (besonders „Zuletzt: …“ – bleibt
+  es bei „gestartet“, meldet das Element weder `playing` noch `ended`).
 
 - [ ] **Navigationstöne: Klang und Latenz.** _Tun:_ mit dem Weg, der in der Prüfung oben
       hörbar war: auf der Startseite mit dem Steuerkreuz durch eine Reihe gehen, am
       Reihenanfang weiter nach links drücken, OK auf einer Kachel, Zurück. _Erwartet:_
       kurzer weicher Tick (etwa 55 ms) beim Bewegen, etwas vollerer Doppelton bei OK,
       tieferer fallender Ton bei Zurück, gedämpftes „Tock“ am Rand; Ton und Fokus
-      wirken gleichzeitig, kein Knacksen. Die Ausgabe bleibt außerhalb des Players
-      dauerhaft wach (unhörbares Signal bei etwa −90 dBFS), daher auch nach einer
-      Minute Pause kein verschluckter erster Ton. _Notieren:_ spürbare Verzögerung je
-      Weg (Audio-Element ist vermutlich etwas träger), Knackser, zu laut/zu leise je
+      wirken gleichzeitig, kein Knacksen. Das Audio-Element hat kein Wachhaltesignal:
+      nach einer Minute Pause darauf achten, ob der erste Ton verschluckt wird.
+      _Notieren:_ spürbare Verzögerung je Weg (Audio-Element ist vermutlich etwas
+      träger, es wird pro Ton neu angelegt), Knackser, zu laut/zu leise je
       Stufe (Spitzenpegel: Leise −18, Mittel −12, Laut −6 dBFS).
 - [ ] **Navigationstöne: Taste gehalten.** _Tun:_ Steuerkreuz in einer langen Reihe
       oder in den Einstellungen gedrückt halten. _Erwartet:_ gleichmäßiges, leiseres
-      Ticken (höchstens etwa alle 70 ms), am Ende genau ein „Tock". _Notieren:_ ob
-      Töne ausfallen, sich stauen oder hinterherlaufen.
+      Ticken (höchstens etwa alle 70 ms; beim Audio-Element fallen Ticks aus, solange
+      der vorige Ton noch nicht angelaufen ist), am Ende genau ein „Tock". _Notieren:_
+      ob Töne ausfallen, sich stauen oder hinterherlaufen; ob die App hängt.
 - [ ] **Navigationstöne: Lautsprecher und eARC.** _Tun:_ einmal über die
       TV-Lautsprecher, einmal über eine Soundbar/AVR per (e)ARC, dort mit
       Audioausgabe „PCM" und mit „Passthrough/Auto" (Erweitert → Passthrough an).
       Lautstärke-Stufen Leise/Mittel/Laut durchprobieren (die Wahl spielt eine Probe).
       _Erwartet:_ überall hörbar, aber leiser als Filmton; bei Passthrough keine
       Aussetzer oder Umschaltgeräusche der Soundbar (der Ton ist Stereo-PCM, 48 kHz).
-      Das Wachhalte-Signal darf nicht hörbar sein (Soundbar laut stellen, Ohr an den
-      Lautsprecher: kein Rauschen, das beim Öffnen des Players verschwindet).
       _Notieren:_ Ausgabe-Einstellung des TVs, ob die Soundbar beim ersten Ton
-      umschaltet/klickt oder den Anfang verschluckt, ob ein Rauschen hörbar ist.
+      umschaltet/klickt oder den Anfang verschluckt.
 - [ ] **Navigationstöne: still im Player und mit Zeiger.** _Tun:_ Film starten,
       OSD/Panel mit dem Steuerkreuz bedienen, mit Zurück verlassen; danach mit der
       Magic Remote zeigen und klicken. _Erwartet:_ im Player und beim Verlassen kein
@@ -336,8 +346,9 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
       Nach „Navigationstöne: Aus" ist auch das Steuerkreuz still.
 - [ ] **Navigationstöne blockieren kein Video (wichtig).** Auf webOS kann jedes
       geladene Audio-/Video-Element eine der wenigen Medien-Pipelines des TVs belegen.
-      Die Navigationstöne (11 Audio-Elemente) werden beim Öffnen des Players und im
-      Hintergrund nur pausiert – sie behalten ihre Quelle (`data:`-URI). _Tun:_ _Automatisch_, Navigationstöne an, eine
+      Die Navigationstöne halten höchstens ein Element, und nur solange ein Ton
+      spielt; beim Öffnen des Players und im Hintergrund wird es vollständig
+      freigegeben. _Tun:_ _Automatisch_, Navigationstöne an, eine
       Minute auf Start- und Detailseiten navigieren (alle Töne auslösen, auch Rand und
       Zurück). Dann
   1. einen Film starten: Bild und Ton müssen normal anlaufen (Startzeit wie ohne
@@ -349,8 +360,7 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
      starten: Musik bricht ab, Film läuft normal an;
   4. App mit der Home-Taste verlassen und wieder öffnen: Töne wieder da;
   5. Gegenprobe: Zeile „Tonausgabe“ ablesen, einen Film starten, zurück, sofort
-     wieder ablesen: wieder „4 von 4 Tönen bereit“, „Wachhalte-Signal
-     spielt“, kein „Stumm: …“, App „im Vordergrund“.
+     wieder ablesen: „Kein Element geladen“, kein „Stumm: …“, App „im Vordergrund“.
 
   _Notieren:_ ob Film, Trailer oder Musik verzögert, stumm oder gar nicht starten
   (mit und ohne vorheriges Navigieren vergleichen); ob die Töne nach Player oder

@@ -6,22 +6,17 @@ import type { AudioContextLike } from './webaudio';
 
 interface FakeAudio extends AudioElementLike {
   paused: boolean;
-  readyState: number;
   /** `play`, `pause`, `load`, `removeSrc` in order. */
   ops: string[];
 }
 
 function fakeAudio() {
   const created: FakeAudio[] = [];
-  const create = (): FakeAudio => {
+  const create = (src: string): FakeAudio => {
     const el: FakeAudio = {
-      src: '',
+      src,
       volume: 1,
-      loop: false,
-      preload: '',
-      currentTime: 0,
       paused: true,
-      readyState: 0,
       ops: [],
       play() {
         el.ops.push('play');
@@ -34,7 +29,6 @@ function fakeAudio() {
       },
       load() {
         el.ops.push('load');
-        el.readyState = el.src ? 4 : 0;
       },
       removeAttribute(name) {
         if (name === 'src') {
@@ -137,26 +131,26 @@ describe('sound engine selection', () => {
       const { engine, audio, createContext } = setup({ platformId: id });
       expect(audio.created).toHaveLength(0); // nothing before the sounds are on
       engine.setEnabled(true);
-      // Four sounds with 4/2/2/2 elements, then the keep-alive.
-      expect(audio.created).toHaveLength(11);
-      expect(audio.created[10]?.loop).toBe(true);
-      expect(audio.created.every((el) => el.src.startsWith('data:audio/wav;base64,'))).toBe(true);
       engine.resume();
+      expect(audio.created).toHaveLength(0); // nothing before the first sound
       engine.play('move');
+      expect(audio.created).toHaveLength(1);
+      expect(audio.created[0]?.src.startsWith('data:audio/wav;base64,')).toBe(true);
       engine.setMuted(true, 'player');
+      // The player: released completely.
+      expect(audio.created[0]?.src).toBe('');
       engine.setMuted(false);
       engine.testTone('element');
+      expect(audio.created).toHaveLength(2);
       expect(createContext).not.toHaveBeenCalled();
       expect(createObjectURL).not.toHaveBeenCalled();
       expect(engine.diagnostics()).toMatchObject({
         choice: 'auto',
         active: 'element',
         audioContext: 'none',
-        element: { created: true, total: 4 },
+        element: { live: true, plays: 2, last: { name: 'testTone', state: 'started' } },
         webaudio: { created: false },
       });
-      // Muting only paused: nothing was ever released.
-      expect(audio.created.some((el) => el.ops.includes('removeSrc'))).toBe(false);
     },
   );
 
@@ -178,7 +172,8 @@ describe('sound engine selection', () => {
     const browser = setup({ platformId: 'browser', backend: 'element' });
     browser.engine.setEnabled(true);
     browser.engine.resume();
-    expect(browser.audio.created).toHaveLength(11);
+    browser.engine.play('move');
+    expect(browser.audio.created).toHaveLength(1);
     expect(browser.contexts.created).toHaveLength(0);
   });
 
@@ -221,21 +216,23 @@ describe('switching backends', () => {
     engine.setBackend('element');
     expect(contexts.created[0]?.close).toHaveBeenCalledTimes(1);
     expect(engine.diagnostics()).toMatchObject({ active: 'element', audioContext: 'closed' });
-    const pool = [...audio.created];
-    expect(pool).toHaveLength(11);
+    engine.play('move');
+    const first = audio.created[0];
+    expect(audio.created).toHaveLength(1);
 
     // `auto` on the TV is the same path: nothing is rebuilt.
     engine.setBackend('auto');
-    expect(audio.created).toHaveLength(11);
-    expect(pool.some((el) => el.ops.includes('removeSrc'))).toBe(false);
+    expect(first?.src.startsWith('data:')).toBe(true);
+    expect(first?.ops.includes('removeSrc')).toBe(false);
 
     engine.setBackend('webaudio');
-    // The element engine is gone: its elements give their sources back.
-    expect(pool.every((el) => el.src === '' && el.paused)).toBe(true);
+    // The element engine is gone: its element gave its source back.
+    expect(first?.src).toBe('');
+    expect(first?.paused).toBe(true);
     expect(contexts.created).toHaveLength(2);
     engine.setBackend('auto');
     expect(contexts.created[1]?.close).toHaveBeenCalledTimes(1);
-    expect(audio.created).toHaveLength(22);
+    expect(audio.created).toHaveLength(1);
   });
 
   it('a switch while muted brings the new engine up muted', () => {
@@ -243,10 +240,12 @@ describe('switching backends', () => {
     engine.setEnabled(true);
     engine.setMuted(true, 'player');
     engine.setBackend('element');
-    expect(audio.created).toHaveLength(0); // muted: the pool waits
+    engine.play('move');
+    expect(audio.created).toHaveLength(0); // muted: nothing plays
     expect(engine.diagnostics().silence).toBe('player');
     engine.setMuted(false);
-    expect(audio.created).toHaveLength(11);
+    engine.play('move');
+    expect(audio.created).toHaveLength(1);
     expect(contexts.created).toHaveLength(1);
   });
 

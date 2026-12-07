@@ -5,8 +5,9 @@
  * - `webaudio` (`webaudio.ts`): an `AudioContext` builds each sound at play
  *   time – lowest latency.
  * - `element` (`element.ts`): the sounds are rendered once into WAVs
- *   (`data:` URIs) and played through preloaded `<audio>` elements – the
- *   media path video and theme music use, which TVs route to their output.
+ *   (`data:` URIs); each sound is one fresh `new Audio(dataUri).play()`,
+ *   with at most one element alive at a time – the media path video and
+ *   theme music use, which TVs route to their output.
  *
  * `auto` (the default) uses the element backend on TVs (webOS, Tizen): on
  * the LG A1 WebAudio stayed silent although its context ran (and so did
@@ -17,13 +18,13 @@
  * that has not started is only judged after a key press), then it falls back
  * to the element backend.
  *
- * Outside the player the active backend stays awake while sounds are on: no
- * idle suspend, and an inaudible keep-alive signal (noise at about -90 dBFS)
- * keeps the TV's audio path (eARC, soundbar) open, so short sounds are not
- * swallowed while it wakes up. Muted (player, app hidden) or disabled:
- * every sound stops and the keep-alive stops; audio elements are only
- * paused (they keep their sources), a WebAudio context is suspended. Nothing
- * is created while sounds are disabled (except on demand for a test tone).
+ * Outside the player WebAudio stays awake while sounds are on: no idle
+ * suspend, and an inaudible keep-alive signal (noise at about -90 dBFS)
+ * keeps the audio path (eARC, soundbar) open. The element backend has no
+ * keep-alive: on webOS every loaded media element holds a pipeline. Muted
+ * (player, app hidden) or disabled: every sound stops, the audio element is
+ * released completely, a WebAudio context is suspended. Nothing is created
+ * while sounds are disabled (except on demand for a test tone).
  */
 import {
   UI_SOUND_BACKEND_CHOICES,
@@ -42,7 +43,8 @@ export type { AudioContextLike } from './webaudio';
 export { defaultAudioContextFactory } from './webaudio';
 export type { AudioElementLike } from './element';
 export type {
-  ElementClipStatus,
+  ElementPlayState,
+  ElementSoundName,
   ElementStatus,
   UiSoundBackendChoice,
   UiSoundBackendId,
@@ -59,8 +61,8 @@ export interface UiSoundEngineOptions {
    * `AudioContext` or `webkitAudioContext` of `window`; `null` = no WebAudio.
    */
   createContext?: () => AudioContextLike | null;
-  /** Creates an audio element for the element backend. Default `new Audio()`. */
-  createAudio?: () => AudioElementLike;
+  /** `new Audio(src)` for the element backend (tests inject a fake). */
+  createAudio?: (src: string) => AudioElementLike;
   /** Default `false`: nothing is ever created while disabled. */
   enabled?: boolean;
   volume?: UiSoundVolume;
@@ -91,7 +93,7 @@ export interface UiSoundDiagnostics {
   readonly silence: UiSoundSilence | null;
   /**
    * The last WebAudio test tone: whether an audio element was playing at the
-   * same time (the keep-alive); `null`: none played yet.
+   * same time; `null`: none played yet.
    */
   readonly webaudioToneWithElement: boolean | null;
 }
@@ -109,8 +111,8 @@ export interface UiSoundEngine {
   suspend(): void;
   /**
    * While muted (the player is active, the app is hidden) nothing plays:
-   * sounds already started stop and the keep-alive stops (audio elements
-   * are paused, keeping their sources); `play()` and `resume()` do nothing. `reason` is shown in the
+   * sounds already started stop, the audio element is released, WebAudio's
+   * keep-alive stops; `play()` and `resume()` do nothing. `reason` is shown in the
    * diagnostics.
    */
   setMuted(muted: boolean, reason?: 'player' | 'hidden'): void;
@@ -153,11 +155,12 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
   const isTv = (id: string): boolean => id === 'webos' || id === 'tizen';
   const element = createElementBackend({
     createAudio: options.createAudio,
+    now,
     volume,
   });
   const backends = { webaudio, element } as const;
 
-  /** The backend that is awake (keep-alive running), if any. */
+  /** The backend that is awake, if any. */
   let awake: UiSoundBackendId | null = null;
   /** `auto`: WebAudio did not start or its clock stood still. */
   let webaudioFailed = false;
@@ -330,7 +333,7 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
         element.testTone();
         return;
       }
-      webaudioToneWithElement = element.status().keepAlive;
+      webaudioToneWithElement = element.status().live;
       webaudio.testTone();
       // Not the awake path: the context is released again after the tone.
       if (toneTimer !== undefined) clearTimeout(toneTimer);

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  KEEP_ALIVE_SECONDS,
   TEST_TONE,
   UI_SOUNDS,
   UI_SOUND_SPECS,
@@ -11,7 +10,6 @@ import {
   decodeWav,
   encodeWav,
   envelopeAt,
-  renderKeepAlive,
   renderTestTone,
   renderUiSound,
   soundLength,
@@ -99,17 +97,6 @@ describe('offline synth', () => {
       if ((end[i - 1] ?? 0) < 0 !== (end[i] ?? 0) < 0) crossings++;
     expect(crossings / 0.3 / 2).toBeGreaterThan(640);
     expect(crossings / 0.3 / 2).toBeLessThan(680);
-  });
-
-  it('the keep-alive is never digital silence, yet inaudible (≈ -90 dBFS RMS)', () => {
-    const x = renderKeepAlive();
-    expect(x.length).toBe(WAV_SAMPLE_RATE * KEEP_ALIVE_SECONDS);
-    const decoded = decodeWav(encodeWav(x, WAV_SAMPLE_RATE, 2, true)).samples;
-    expect(decoded.every((v) => v !== 0)).toBe(true);
-    const rms = Math.sqrt(decoded.reduce((s, v) => s + v * v, 0) / decoded.length);
-    expect(dbfs(rms)).toBeGreaterThan(-92);
-    expect(dbfs(rms)).toBeLessThan(-86);
-    expect(dbfs(peakOf(decoded))).toBeLessThan(-80);
   });
 });
 

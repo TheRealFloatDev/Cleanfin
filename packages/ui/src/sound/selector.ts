@@ -10,7 +10,7 @@
  *
  * Nothing is created before the sounds are enabled (or a test tone is asked
  * for). When the choice (or platform) selects another mode, the running
- * engine is disposed, every audio element it created gives its source back
+ * engine is disposed, its audio element (if one is alive) is released
  * and every `AudioContext` is CLOSED (not just suspended) – a context that
  * merely exists may already hold or mute the page's audio output on a TV.
  */
@@ -43,8 +43,8 @@ export type UiSoundTestPath = UiSoundBackendId;
 export interface UiSoundEngineOptions {
   /** Creates an `AudioContext` (tests inject a fake). Default `AudioContext` / `webkitAudioContext`. */
   createContext?: () => AudioContextLike | null;
-  /** Creates an audio element. Default `new Audio()`. */
-  createAudio?: () => AudioElementLike;
+  /** `new Audio(src)` (tests inject a fake). */
+  createAudio?: (src: string) => AudioElementLike;
   /** Where contexts are registered (and closed). Default: one registry for the app. */
   contexts?: AudioContextRegistry;
   enabled?: boolean;
@@ -99,49 +99,25 @@ const EMPTY_WEBAUDIO: WebAudioStatus = {
 };
 
 const EMPTY_ELEMENT: ElementStatus = {
-  created: false,
   broken: false,
-  loaded: 0,
-  total: 4,
-  attached: 0,
+  live: false,
+  last: null,
+  plays: 0,
+  dropped: 0,
   lastError: null,
-  keepAlive: false,
-  keepAliveAdvancing: null,
-  clips: [],
 };
 
 interface Running {
   /** The engine's backend setting (`auto` only in a browser). */
   readonly mode: UiSoundBackendChoice;
   readonly engine: BaseEngine;
-  readonly elements: AudioElementLike[];
 }
 
 const isTv = (id: string): boolean => id === 'webos' || id === 'tizen';
 
-function defaultCreateAudio(): AudioElementLike {
-  return new Audio();
-}
-
-/** Gives an element's source back (its engine is gone; it is never used again). */
-function releaseElement(el: AudioElementLike): void {
-  try {
-    el.pause();
-  } catch {
-    // ignore
-  }
-  try {
-    el.removeAttribute('src');
-    el.load();
-  } catch {
-    // ignore
-  }
-}
-
 export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSoundEngine {
   const contexts = options.contexts ?? sharedAudioContexts;
   const createContext = contexts.factory(options.createContext ?? defaultAudioContextFactory);
-  const baseAudio = options.createAudio ?? defaultCreateAudio;
   let enabled = options.enabled === true;
   let volume: UiSoundVolume = options.volume ?? 'medium';
   let choice: UiSoundBackendChoice = options.backend ?? 'auto';
@@ -159,14 +135,9 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
   /** Creates the engine for the current mode (it creates nothing while disabled). */
   function start(): Running {
     const m = mode();
-    const elements: AudioElementLike[] = [];
     const engine = createBaseEngine({
       createContext,
-      createAudio: () => {
-        const el = baseAudio();
-        elements.push(el);
-        return el;
-      },
+      createAudio: options.createAudio,
       volume,
       backend: m,
       platformId,
@@ -176,10 +147,10 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
     });
     if (muted) engine.setMuted(true, muteReason);
     engine.setEnabled(enabled);
-    return { mode: m, engine, elements };
+    return { mode: m, engine };
   }
 
-  /** Disposes the running engine, releases its elements and closes every context. */
+  /** Disposes the running engine (its audio element is released) and closes every context. */
   function teardown(): void {
     const current = running;
     running = null;
@@ -189,8 +160,6 @@ export function createUiSoundEngine(options: UiSoundEngineOptions = {}): UiSound
       } catch {
         // ignore
       }
-      for (const el of current.elements) releaseElement(el);
-      current.elements.length = 0;
     }
     contexts.closeAll();
   }

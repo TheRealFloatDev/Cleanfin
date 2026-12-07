@@ -8,8 +8,6 @@
 import {
   ENVELOPE_FLOOR,
   ENVELOPE_RELEASE,
-  KEEP_ALIVE_PEAK,
-  KEEP_ALIVE_SECONDS,
   MASTER_LOWPASS_HZ,
   MASTER_LOWPASS_Q,
   NOISE_SECONDS,
@@ -221,17 +219,6 @@ export function testToneEnvelope(t: number): number {
   if (t < attack) return t / attack;
   if (t > duration - release) return (duration - t) / release;
   return 1;
-}
-
-/** The keep-alive loop: uniform noise at about -90 dBFS RMS (never all zero). */
-export function renderKeepAlive(
-  sampleRate = WAV_SAMPLE_RATE,
-  random: () => number = seededRandom(0x51ce),
-): Float32Array {
-  const length = Math.round(KEEP_ALIVE_SECONDS * sampleRate);
-  const out = new Float32Array(length);
-  for (let i = 0; i < length; i++) out[i] = (random() * 2 - 1) * KEEP_ALIVE_PEAK;
-  return out;
 }
 
 function fadeEdges(samples: Float32Array, sampleRate: number): void {

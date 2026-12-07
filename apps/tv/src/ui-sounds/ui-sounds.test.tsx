@@ -331,12 +331,23 @@ describe('app navigation sounds', () => {
     }
   });
 
-  /** `<audio>` fakes that can play through as soon as they load (like a preloaded pool). */
+  /** `new Audio(src)` fakes; `live` = holding a source. */
   function fakeElements() {
-    const elements: { src: string; ops: string[]; plays: number }[] = [];
-    const createAudio = (): AudioElementLike => {
-      const attrs = { src: '', ops: [] as string[], plays: 0 };
+    const elements: { src: string; ops: string[]; plays: number; fire(type: string): void }[] = [];
+    let maxLive = 0;
+    const live = () => elements.filter((e) => e.src !== '').length;
+    const createAudio = (src: string): AudioElementLike => {
+      const listeners: Record<string, (() => void)[]> = {};
+      const attrs = {
+        src,
+        ops: [] as string[],
+        plays: 0,
+        fire(type: string) {
+          for (const listener of listeners[type] ?? []) listener();
+        },
+      };
       elements.push(attrs);
+      maxLive = Math.max(maxLive, live());
       let paused = true;
       return {
         get src() {
@@ -345,16 +356,10 @@ describe('app navigation sounds', () => {
         set src(v: string) {
           attrs.src = v;
         },
-        get readyState() {
-          return attrs.src ? 4 : 0;
-        },
         get paused() {
           return paused;
         },
         volume: 1,
-        loop: false,
-        currentTime: 0,
-        preload: '',
         play() {
           paused = false;
           attrs.plays++;
@@ -371,16 +376,16 @@ describe('app navigation sounds', () => {
           if (name === 'src') attrs.src = '';
           attrs.ops.push('removeSrc');
         },
-        addEventListener() {
-          // ready through `readyState`
+        addEventListener(type: string, listener: () => void) {
+          (listeners[type] ??= []).push(listener);
         },
       };
     };
-    return { elements, createAudio };
+    return { elements, createAudio, live, maxLive: () => maxLive };
   }
 
   function webosSetup(backend: UiSoundBackendChoice = 'element') {
-    const { elements, createAudio } = fakeElements();
+    const { elements, createAudio, live, maxLive } = fakeElements();
     const createContext = vi.fn((): AudioContextLike | null => null);
     let now = 0;
     const engine = createUiSoundEngine({
@@ -412,7 +417,6 @@ describe('app navigation sounds', () => {
       });
       return c;
     });
-    const attached = () => elements.filter((e) => e.src !== '').length;
     const plays = () => elements.reduce((n, e) => n + e.plays, 0);
     return {
       engine,
@@ -423,14 +427,15 @@ describe('app navigation sounds', () => {
       target,
       controller,
       seenByPlayer,
-      attached,
+      live,
+      maxLive,
       plays,
       createContext,
     };
   }
 
   it.each(['auto', 'element'] as const)(
-    'webOS, %s: data-URI elements, only paused in the player, no AudioContext',
+    'webOS, %s: one fresh data-URI element per sound, released for the player, no AudioContext',
     (backend) => {
       vi.useFakeTimers(); // before the controller captures `Date.now`
       onTestFinished(() => {
@@ -443,35 +448,30 @@ describe('app navigation sounds', () => {
         if (original) Object.defineProperty(URL, 'createObjectURL', original);
         else Reflect.deleteProperty(URL, 'createObjectURL');
       });
-      const { engine, elements, setPlayer, target, controller, seenByPlayer, attached, plays } =
+      const { engine, elements, setPlayer, target, controller, seenByPlayer, live, plays } =
         webosSetup(backend);
       expect(engine.diagnostics()).toMatchObject({ active: 'element', audioContext: 'none' });
-      // Ten preloaded elements and the keep-alive, all with a data: URI.
-      expect(elements).toHaveLength(11);
-      expect(attached()).toBe(11);
-      expect(elements.every((e) => e.src.startsWith('data:audio/wav;base64,'))).toBe(true);
+      // Nothing before the first key.
+      expect(elements).toHaveLength(0);
       vi.setSystemTime(Date.now() + 1000);
       target.dispatchEvent(new Event('keydown'));
       controller.handle(move);
-      expect(plays()).toBe(2); // keep-alive + the tick
-      const sources = elements.map((e) => e.src);
+      expect(elements).toHaveLength(1);
+      expect(elements[0]?.src.startsWith('data:audio/wav;base64,')).toBe(true);
+      expect(plays()).toBe(1);
       setPlayer(true);
-      // The player finds them paused, sources kept.
-      expect(seenByPlayer).toEqual([sources]);
-      expect(elements.every((e) => e.ops.includes('pause'))).toBe(true);
-      expect(elements.some((e) => e.ops.includes('removeSrc'))).toBe(false);
-      expect(engine.diagnostics()).toMatchObject({
-        silence: 'player',
-        element: { attached: 11, keepAlive: false },
-      });
+      // The player finds no audio element holding a source.
+      expect(seenByPlayer).toEqual([['']]);
+      expect(elements[0]?.ops.slice(-3)).toEqual(['pause', 'removeSrc', 'load']);
+      expect(engine.diagnostics()).toMatchObject({ silence: 'player', element: { live: false } });
       setPlayer(false);
+      expect(elements).toHaveLength(1); // nothing reloaded on leaving
       vi.setSystemTime(Date.now() + 1000);
       target.dispatchEvent(new Event('keydown'));
       controller.handle(move);
-      expect(plays()).toBe(4); // keep-alive again + the tick
-      expect(elements).toHaveLength(11);
-      expect(elements.map((e) => e.src)).toEqual(sources);
-      expect(elements.some((e) => e.ops.includes('removeSrc'))).toBe(false);
+      expect(plays()).toBe(2);
+      expect(elements).toHaveLength(2);
+      expect(live()).toBe(1);
       expect(createObjectURL).not.toHaveBeenCalled();
     },
   );
@@ -503,31 +503,34 @@ describe('app navigation sounds', () => {
     expect(createContext).toHaveBeenCalledTimes(1);
   });
 
-  it('the mute never sticks: player and background in any order, then sounds and sources are back', () => {
+  it('the mute never sticks: player and background in any order, then sounds are back', () => {
     vi.useFakeTimers(); // before the controller captures `Date.now`
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    const { engine, elements, setPlayer, setHidden, target, controller, attached, plays } =
+    const { engine, elements, setPlayer, setHidden, target, controller, live, maxLive, plays } =
       webosSetup();
     const keyMove = () => {
       vi.setSystemTime(Date.now() + 1000); // past the controller's throttle
       target.dispatchEvent(new Event('keydown'));
       controller.handle(move);
+      elements[elements.length - 1]?.fire('playing');
     };
     const expectBack = () => {
       expect(engine.diagnostics().silence).toBeNull();
-      expect(attached()).toBe(11);
       const before = plays();
       keyMove();
       expect(plays()).toBe(before + 1);
+      expect(live()).toBe(1);
     };
+    keyMove();
     setPlayer(true);
+    expect(live()).toBe(0);
     setPlayer(false);
     expectBack();
     setHidden(true);
     expect(engine.diagnostics().silence).toBe('hidden');
-    expect(attached()).toBe(11); // paused, sources kept
+    expect(live()).toBe(0);
     setHidden(false);
     expectBack();
     // Overlapping: hidden while the player is open, the player closes while hidden.
@@ -538,6 +541,7 @@ describe('app navigation sounds', () => {
     const silent = plays();
     keyMove(); // nothing while hidden
     expect(plays()).toBe(silent);
+    expect(live()).toBe(0);
     setHidden(false);
     expectBack();
     // And the other way round.
@@ -547,7 +551,7 @@ describe('app navigation sounds', () => {
     expect(engine.diagnostics().silence).toBe('player');
     setPlayer(false);
     expectBack();
-    expect(elements).toHaveLength(11); // the same elements throughout
+    expect(maxLive()).toBe(1);
   });
 
   it('detect the player screen from the router', () => {

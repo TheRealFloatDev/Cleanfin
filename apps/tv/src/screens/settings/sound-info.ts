@@ -4,7 +4,8 @@
  */
 import type {
   AudioContextPresence,
-  ElementClipStatus,
+  ElementPlayState,
+  ElementSoundName,
   UiSoundBackendId,
   UiSoundDiagnostics,
   UiSoundSilence,
@@ -63,7 +64,7 @@ function silenceText(t: T, silence: UiSoundSilence): string {
   }
 }
 
-function clipName(t: T, name: ElementClipStatus['name']): string {
+function soundName(t: T, name: ElementSoundName): string {
   switch (name) {
     case 'move':
       return t('settingsScreen.uiSoundOutput.clipMove');
@@ -73,14 +74,25 @@ function clipName(t: T, name: ElementClipStatus['name']): string {
       return t('settingsScreen.uiSoundOutput.clipBack');
     case 'blocked':
       return t('settingsScreen.uiSoundOutput.clipBlocked');
-    case 'keepAlive':
-      return t('settingsScreen.uiSoundOutput.clipKeepAlive');
     default:
       return t('settingsScreen.uiSoundOutput.clipTestTone');
   }
 }
 
-/** Short value on the right of the row, e.g. "Audio Element · ready". */
+function playState(t: T, state: ElementPlayState): string {
+  switch (state) {
+    case 'started':
+      return t('settingsScreen.uiSoundOutput.stateStarted');
+    case 'playing':
+      return t('settingsScreen.uiSoundOutput.statePlaying');
+    case 'ended':
+      return t('settingsScreen.uiSoundOutput.stateEnded');
+    default:
+      return t('settingsScreen.uiSoundOutput.stateError');
+  }
+}
+
+/** Short value on the right of the row, e.g. "Audio Element · ended". */
 export function soundOutputSummary(t: T, d: UiSoundDiagnostics): string {
   const name = backendName(t, d.active);
   let status: string | undefined;
@@ -89,12 +101,7 @@ export function soundOutputSummary(t: T, d: UiSoundDiagnostics): string {
   } else if (d.active === 'element') {
     const e = d.element;
     if (e.broken) status = t('settingsScreen.uiSoundOutput.failed');
-    else if (!e.created) status = undefined;
-    else if (e.lastError) status = t('settingsScreen.uiSoundOutput.failed');
-    else if (e.attached === 0) status = t('settingsScreen.uiSoundOutput.released');
-    else if (e.loaded < e.total) {
-      status = `${t('settingsScreen.uiSoundOutput.loading')} (${String(e.loaded)}/${String(e.total)})`;
-    } else status = t('settingsScreen.uiSoundOutput.ready');
+    else if (e.last) status = playState(t, e.last.state);
   } else {
     const w = d.webaudio;
     if (w.broken) status = t('settingsScreen.uiSoundOutput.failed');
@@ -164,46 +171,29 @@ export function soundOutputDetails(
 
   const e = d.element;
   if (e.broken) parts.push(t('settingsScreen.uiSoundOutput.elementMissing'));
-  else if (!e.created) parts.push(t('settingsScreen.uiSoundOutput.elementOff'));
-  else {
-    parts.push(
-      t('settingsScreen.uiSoundOutput.element', {
-        attached: e.attached,
-        loaded: e.loaded,
-        total: e.total,
-      }),
-    );
+  else if (e.plays === 0 && e.dropped === 0) {
+    parts.push(t('settingsScreen.uiSoundOutput.elementOff'));
+  } else {
+    parts.push(t('settingsScreen.uiSoundOutput.element', { plays: e.plays, dropped: e.dropped }));
   }
-  for (const clip of e.clips) {
+  if (e.last) {
     parts.push(
-      t('settingsScreen.uiSoundOutput.clip', {
-        name: clipName(t, clip.name),
-        states: clip.readyStates.map((s) => (s < 0 ? '–' : String(s))).join('/'),
-        via: clip.usableVia
-          .map((v) =>
-            v === null ? '–' : v === 'timeout' ? t('settingsScreen.uiSoundOutput.viaTimeout') : v,
-          )
-          .join('/'),
-        plays: clip.plays,
-        rejects: clip.rejects,
-        playing: clip.playing,
-        ended: clip.ended,
+      t('settingsScreen.uiSoundOutput.elementLast', {
+        name: soundName(t, e.last.name),
+        state: playState(t, e.last.state),
       }),
     );
   }
   if (e.lastError) parts.push(t('settingsScreen.uiSoundOutput.error', { name: e.lastError }));
-  if (e.keepAlive) {
+  if (e.plays > 0) {
     parts.push(
-      e.keepAliveAdvancing === true
-        ? t('settingsScreen.uiSoundOutput.keepAliveMoving')
-        : e.keepAliveAdvancing === false
-          ? t('settingsScreen.uiSoundOutput.keepAliveStuck')
-          : t('settingsScreen.uiSoundOutput.keepAlive'),
+      e.live
+        ? t('settingsScreen.uiSoundOutput.elementLive')
+        : t('settingsScreen.uiSoundOutput.elementIdle'),
     );
-  } else if (w.keepAlive) {
-    parts.push(t('settingsScreen.uiSoundOutput.keepAlive'));
-  } else if (w.state !== null || e.created) {
-    parts.push(t('settingsScreen.uiSoundOutput.keepAliveOff'));
   }
+  // WebAudio's keep-alive (the element backend has none).
+  if (w.keepAlive) parts.push(t('settingsScreen.uiSoundOutput.keepAlive'));
+  else if (w.state !== null) parts.push(t('settingsScreen.uiSoundOutput.keepAliveOff'));
   return parts.join(' ');
 }
