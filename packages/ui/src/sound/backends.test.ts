@@ -404,6 +404,102 @@ describe('audio-element backend: media pipelines (webOS)', () => {
     expect(keep?.paused).toBe(false);
   });
 
+  it('fail-open: weaker ready signals make an element usable, too', () => {
+    let now = 0;
+    const { engine, audio } = setup({ backend: 'element', ready: 'manual', now: () => now });
+    engine.setEnabled(true);
+    const move = audio.created.slice(0, 4);
+    const tick = () => {
+      now += 100;
+      engine.play('move');
+    };
+    move[0]?.fire('loadeddata');
+    tick();
+    move[1]?.fire('canplay');
+    tick();
+    if (move[2]) move[2].readyState = 2; // HAVE_CURRENT_DATA, no event (yet)
+    tick();
+    expect(move.map((el) => el.plays)).toEqual([1, 1, 1, 0]);
+    const clip = engine.diagnostics().element.clips.find((c) => c.name === 'move');
+    expect(clip?.usableVia).toEqual(['loadeddata', 'canplay', 'readyState', null]);
+  });
+
+  it('fail-open: 1.5 s after load() without any ready signal, play() is simply tried', async () => {
+    vi.useFakeTimers();
+    let now = 0;
+    const { engine, audio, keepAlive } = setup({
+      platformId: 'webos',
+      ready: 'manual',
+      now: () => now,
+    });
+    engine.setEnabled(true);
+    const move = audio.created.slice(0, 4);
+    now += 100;
+    engine.play('move');
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(move.every((el) => el.plays === 0)).toBe(true);
+    expect(keepAlive()?.plays).toBe(0);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(keepAlive()?.paused).toBe(false); // started by the timeout
+    now += 100;
+    engine.play('move');
+    expect(move[0]?.plays).toBe(1);
+    const clips = engine.diagnostics().element.clips;
+    expect(clips.find((c) => c.name === 'move')?.usableVia).toEqual([
+      'timeout',
+      'timeout',
+      'timeout',
+      'timeout',
+    ]);
+    expect(clips.find((c) => c.name === 'keepAlive')?.usableVia).toEqual(['timeout']);
+    // Released (player) and loaded again: a new 1.5 s wait, the old one counts no more.
+    engine.setMuted(true);
+    engine.setMuted(false);
+    now += 100;
+    engine.play('move');
+    expect(move.reduce((n, el) => n + el.plays, 0)).toBe(1);
+    await vi.advanceTimersByTimeAsync(1500);
+    now += 100;
+    engine.play('move');
+    expect(move.reduce((n, el) => n + el.plays, 0)).toBe(2);
+  });
+
+  it('fail-open: rejected play() calls are swallowed and counted', async () => {
+    vi.useFakeTimers();
+    let now = 0;
+    const { engine } = setup({
+      backend: 'element',
+      ready: 'manual',
+      reject: 'NotSupportedError',
+      now: () => now,
+    });
+    engine.setEnabled(true);
+    await vi.advanceTimersByTimeAsync(1500);
+    now += 100;
+    expect(() => {
+      engine.play('move');
+    }).not.toThrow();
+    await vi.advanceTimersByTimeAsync(0);
+    const d = engine.diagnostics().element;
+    expect(d.lastError).toBe('NotSupportedError');
+    expect(d.clips.find((c) => c.name === 'move')).toMatchObject({ plays: 0, rejects: 1 });
+    expect(d.clips.find((c) => c.name === 'keepAlive')?.rejects).toBeGreaterThanOrEqual(1);
+  });
+
+  it('fail-open: the test tone starts 1.5 s after load() without a ready signal', async () => {
+    vi.useFakeTimers();
+    const { engine, audio } = setup({ platformId: 'webos', ready: 'manual' });
+    engine.testTone('element');
+    const tone = audio.created[0];
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(tone?.plays).toBe(0);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(tone?.plays).toBe(1);
+    expect(engine.diagnostics().element.clips).toContainEqual(
+      expect.objectContaining({ name: 'testTone', usableVia: ['timeout'] }),
+    );
+  });
+
   it('player: every source released; leaving reloads the whole pool at once', () => {
     let now = 0;
     const { engine, audio, keepAlive } = setup({
@@ -695,7 +791,9 @@ describe('diagnostics', () => {
     expect(move).toEqual({
       name: 'move',
       readyStates: [4, 4, 4, 4],
+      usableVia: ['readyState', 'readyState', 'readyState', 'readyState'],
       plays: 0,
+      rejects: 0,
       playing: 0,
       ended: 0,
     });

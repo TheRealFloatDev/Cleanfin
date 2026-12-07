@@ -172,7 +172,13 @@ export function soundOutputDetails(
       t('settingsScreen.uiSoundOutput.clip', {
         name: clipName(t, clip.name),
         states: clip.readyStates.map((s) => (s < 0 ? '–' : String(s))).join('/'),
+        via: clip.usableVia
+          .map((v) =>
+            v === null ? '–' : v === 'timeout' ? t('settingsScreen.uiSoundOutput.viaTimeout') : v,
+          )
+          .join('/'),
         plays: clip.plays,
+        rejects: clip.rejects,
         playing: clip.playing,
         ended: clip.ended,
       }),

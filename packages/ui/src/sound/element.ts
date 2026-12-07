@@ -8,9 +8,12 @@
  * - `wake()` creates and loads the WHOLE pool at once (`ELEMENT_POOL_SIZE`)
  *   and, with `keepAlive`, starts a looped WAV of noise at about -90 dBFS
  *   that keeps the TV's audio path open.
- * - An element is only played once it can play through (`canplaythrough` /
- *   `readyState` 4). Until then a tick stays silent rather than starting a
- *   half-loaded element.
+ * - An element is played once it is usable: `canplaythrough`, `canplay` or
+ *   `loadeddata` fired, or `readyState` >= 2 – or, failing all of these,
+ *   1.5 s after its `load()` (then `play()` is simply tried, as the version
+ *   confirmed on the LG A1 did; a rejection is counted). Until then a tick
+ *   stays silent rather than starting a half-loaded element. The keep-alive
+ *   and the test tone start the moment their element becomes usable.
  * - `sleep()` (player active, app hidden, sounds off) RELEASES every element:
  *   pause, remove `src`, `load()` – on webOS each element holding a source
  *   may hold one of the few native media pipelines the video needs. The
@@ -18,7 +21,7 @@
  * - An element that reports a media error is released and dropped; it is
  *   created again on the next wake (or right away when switching to data
  *   URIs). The error stays visible in the diagnostics.
- * - The test tone's element plays once it is ready and is released only
+ * - The test tone's element plays once it is usable and is released only
  *   after `ended` (plus a margin), at the latest after 10 s.
  *
  * Everything is guarded: failures leave it silent.
@@ -63,6 +66,9 @@ export const ELEMENT_POOL_SIZE: Readonly<Record<UiSound, number>> = {
   back: 2,
   blocked: 2,
 };
+
+/** An element counts as usable this long after `load()` even without a ready signal. */
+export const ELEMENT_USABLE_AFTER_MS = 1500;
 
 /** The test tone's element is released this long after `ended` … */
 export const TEST_TONE_RELEASE_AFTER_END_MS = 500;
@@ -115,13 +121,19 @@ function errorName(error: unknown): string {
   return 'Error';
 }
 
+type UsableVia = NonNullable<ElementClipStatus['usableVia'][number]>;
+
 /** One element: whether it holds a source, whether that can play, and what it did. */
 interface Slot {
   readonly el: AudioElementLike;
+  readonly clip: Clip;
   attached: boolean;
-  /** `canplaythrough` (or `readyState` 4) since the source was attached. */
-  ready: boolean;
+  /** Usable since the source was attached, and what said so (`null`: not yet). */
+  via: UsableVia | null;
+  /** Fail-open: marks it usable 1.5 s after `load()`. */
+  timer: ReturnType<typeof setTimeout> | undefined;
   plays: number;
+  rejects: number;
   playing: number;
   ended: number;
 }
@@ -138,7 +150,7 @@ interface Clip {
   readonly loop: boolean;
 }
 
-const HAVE_ENOUGH_DATA = 4;
+const HAVE_CURRENT_DATA = 2;
 
 export function createElementBackend(
   options: ElementBackendOptions = {},
@@ -201,11 +213,26 @@ export function createElementBackend(
     };
   }
 
+  function clearUsable(slot: Slot): void {
+    slot.via = null;
+    if (slot.timer !== undefined) clearTimeout(slot.timer);
+    slot.timer = undefined;
+  }
+
+  /** The element can be played now: start what was waiting for it. */
+  function markUsable(slot: Slot, via: UsableVia): void {
+    if (!slot.attached || slot.via !== null) return;
+    if (slot.timer !== undefined) clearTimeout(slot.timer);
+    slot.timer = undefined;
+    slot.via = via;
+    onReady(slot.clip, slot);
+  }
+
   /** Gives the element's media pipeline back: pause, no source, `load()`. */
   function release(slot: Slot): void {
     const wasAttached = slot.attached;
     slot.attached = false;
-    slot.ready = false;
+    clearUsable(slot);
     if (!wasAttached) return;
     try {
       slot.el.pause();
@@ -219,21 +246,28 @@ export function createElementBackend(
   function attach(slot: Slot, url: string): void {
     if (slot.attached && slot.el.src === url) return;
     slot.attached = true;
-    slot.ready = false;
+    clearUsable(slot);
     slot.el.src = url;
     slot.el.load();
+    // Fail-open: no ready signal at all (a TV pipeline may never send one).
+    slot.timer = setTimeout(() => {
+      slot.timer = undefined;
+      markUsable(slot, 'timeout');
+    }, ELEMENT_USABLE_AFTER_MS);
   }
 
   function isReady(slot: Slot | undefined): slot is Slot {
     if (!slot?.attached) return false;
-    if (!slot.ready) {
+    if (slot.via === null) {
+      let state = 0;
       try {
-        if (slot.el.readyState >= HAVE_ENOUGH_DATA) slot.ready = true;
+        state = slot.el.readyState;
       } catch {
         // not ready
       }
+      if (state >= HAVE_CURRENT_DATA) markUsable(slot, 'readyState');
     }
-    return slot.ready;
+    return slot.via !== null;
   }
 
   /** Every clip switches to data URIs (Blob URLs did not load); attached elements follow. */
@@ -272,6 +306,7 @@ export function createElementBackend(
             if (lastError && !lastError.startsWith('MediaError')) lastError = null;
           },
           (error: unknown) => {
+            slot.rejects++;
             lastError = errorName(error);
           },
         );
@@ -279,6 +314,7 @@ export function createElementBackend(
         slot.plays++;
       }
     } catch (error) {
+      slot.rejects++;
       lastError = errorName(error);
     }
   }
@@ -321,12 +357,22 @@ export function createElementBackend(
       }
       el.preload = 'auto';
       el.loop = clip.loop;
-      const created: Slot = { el, attached: false, ready: false, plays: 0, playing: 0, ended: 0 };
-      el.addEventListener('canplaythrough', () => {
-        if (!created.attached || created.ready) return;
-        created.ready = true;
-        onReady(clip, created);
-      });
+      const created: Slot = {
+        el,
+        clip,
+        attached: false,
+        via: null,
+        timer: undefined,
+        plays: 0,
+        rejects: 0,
+        playing: 0,
+        ended: 0,
+      };
+      for (const type of ['canplaythrough', 'canplay', 'loadeddata'] as const) {
+        el.addEventListener(type, () => {
+          markUsable(created, type);
+        });
+      }
       el.addEventListener('playing', () => {
         created.playing++;
       });
@@ -389,7 +435,7 @@ export function createElementBackend(
     try {
       keepAlive ??= clipOf('keepAlive', renderKeepAlive(sampleRate), 1, true);
       const slot = slotAt(keepAlive, 0);
-      // Not ready yet: `canplaythrough` starts it.
+      // Not usable yet: `markUsable` starts it.
       if (isReady(slot) && slot.el.paused) start(slot, 1, false);
     } catch {
       // stays silent
@@ -411,15 +457,20 @@ export function createElementBackend(
 
   function summary(clip: Clip): ElementClipStatus {
     let plays = 0;
+    let rejects = 0;
     let playing = 0;
     let ended = 0;
     const readyStates: number[] = [];
+    const usableVia: (UsableVia | null)[] = [];
     for (const slot of clip.slots) {
       if (!slot) {
         readyStates.push(-1);
+        usableVia.push(null);
         continue;
       }
+      usableVia.push(isReady(slot) ? slot.via : null);
       plays += slot.plays;
+      rejects += slot.rejects;
       playing += slot.playing;
       ended += slot.ended;
       let state = -1;
@@ -430,7 +481,7 @@ export function createElementBackend(
       }
       readyStates.push(state);
     }
-    return { name: clip.name, readyStates, plays, playing, ended };
+    return { name: clip.name, readyStates, usableVia, plays, rejects, playing, ended };
   }
 
   return {
@@ -457,7 +508,7 @@ export function createElementBackend(
       if (broken || !awake || !sounds) return;
       const clip = sounds[sound];
       const size = clip.slots.length;
-      // The next element in turn that can play through; none ready: silent.
+      // The next usable element in turn; none usable yet: silent.
       for (let k = 0; k < size; k++) {
         const index = (clip.next + k) % size;
         let slot = clip.slots[index];
@@ -486,7 +537,7 @@ export function createElementBackend(
           tonePending = false;
           start(slot, 1, true);
         } else {
-          tonePending = true; // `canplaythrough` starts it
+          tonePending = true; // `markUsable` starts it
         }
       } catch {
         // stays silent

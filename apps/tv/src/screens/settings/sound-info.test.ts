@@ -35,8 +35,24 @@ const base: UiSoundDiagnostics = {
     keepAlive: true,
     keepAliveAdvancing: true,
     clips: [
-      { name: 'move', readyStates: [4, 4, 4, 4], plays: 7, playing: 7, ended: 6 },
-      { name: 'keepAlive', readyStates: [4], plays: 1, playing: 1, ended: 0 },
+      {
+        name: 'move',
+        readyStates: [4, 4, 4, 4],
+        usableVia: ['canplaythrough', 'canplaythrough', 'timeout', 'readyState'],
+        plays: 7,
+        rejects: 0,
+        playing: 7,
+        ended: 6,
+      },
+      {
+        name: 'keepAlive',
+        readyStates: [4],
+        usableVia: ['loadeddata'],
+        plays: 1,
+        rejects: 2,
+        playing: 1,
+        ended: 0,
+      },
     ],
   },
 };
@@ -49,8 +65,9 @@ describe('sound output row', () => {
       'Aktiv: Audio-Element (automatisch gewählt). App: im Vordergrund (visibilityState visible). ' +
         'WebAudio: nicht gestartet. ' +
         'Audio-Element: Quellen belegt: 11, 4 von 4 Tönen bereit (Blob-URL). ' +
-        'Bewegen: readyState 4/4/4/4, play() 7, playing 7, ended 6. ' +
-        'Wachhalten: readyState 4, play() 1, playing 1, ended 0. ' +
+        'Bewegen: readyState 4/4/4/4, bereit durch canplaythrough/canplaythrough/Zeitablauf/readyState, ' +
+        'play() 7 (abgelehnt 0), playing 7, ended 6. ' +
+        'Wachhalten: readyState 4, bereit durch loadeddata, play() 1 (abgelehnt 2), playing 1, ended 0. ' +
         'Wachhalte-Signal spielt, Zeit läuft.',
     );
   });
@@ -76,13 +93,25 @@ describe('sound output row', () => {
         ...base.element,
         loaded: 2,
         keepAliveAdvancing: false,
-        clips: [{ name: 'move', readyStates: [4, 1, -1, 0], plays: 0, playing: 0, ended: 0 }],
+        clips: [
+          {
+            name: 'move',
+            readyStates: [4, 1, -1, 0],
+            usableVia: ['canplay', null, null, null],
+            plays: 0,
+            rejects: 0,
+            playing: 0,
+            ended: 0,
+          },
+        ],
       },
       webaudioToneWithElement: true,
     };
     expect(soundOutputSummary(t, loading)).toBe('Audio-Element · lädt (2/4)');
     const details = soundOutputDetails(t, loading);
-    expect(details).toContain('Bewegen: readyState 4/1/–/0, play() 0, playing 0, ended 0.');
+    expect(details).toContain(
+      'Bewegen: readyState 4/1/–/0, bereit durch canplay/–/–/–, play() 0 (abgelehnt 0), playing 0, ended 0.',
+    );
     expect(details).toContain('Wachhalte-Signal nicht pausiert, aber seine Zeit steht.');
     expect(details).toContain('Letzter WebAudio-Testton: ein Audio-Element spielte dabei.');
     const released: UiSoundDiagnostics = {

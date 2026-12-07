@@ -29,8 +29,16 @@ export interface ElementClipStatus {
   readonly name: 'move' | 'select' | 'back' | 'blocked' | 'keepAlive' | 'testTone';
   /** `readyState` per element (4 = can play through); -1: no source / not created. */
   readonly readyStates: readonly number[];
-  /** Successful `play()` calls, `playing` and `ended` events, summed over the elements. */
+  /**
+   * Per element, what made it usable: a media event, `readyState` >= 2, or
+   * `timeout` (1.5 s after `load()` without any ready signal); `null`: not yet.
+   */
+  readonly usableVia: readonly (
+    'canplaythrough' | 'canplay' | 'loadeddata' | 'readyState' | 'timeout' | null
+  )[];
+  /** Successful and rejected `play()` calls, `playing` and `ended` events, summed. */
   readonly plays: number;
+  readonly rejects: number;
   readonly playing: number;
   readonly ended: number;
 }

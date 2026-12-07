@@ -293,16 +293,19 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
   1. Einstellungen → Erweitert, ganz unten Abschnitt „Navigationstöne“.
   2. „Testton (Audio-Element)“ mit OK auslösen: 1 s ansteigender Ton (440 → 660 Hz,
      deutlich hörbar, etwa −10 dBFS – unabhängig von Lautstärke-Stufe und Schalter
-     „Navigationstöne“). Er startet, sobald sein Element geladen ist (kann einen
-     Moment dauern), und wird erst nach dem Ende freigegeben (spätestens nach 10 s).
+     „Navigationstöne“). Er startet, sobald sein Element bereit meldet, spätestens
+     1,5 s nach dem Laden, und wird erst nach dem Ende freigegeben (spätestens nach
+     10 s).
   3. „Testton (WebAudio)“ ebenso.
   4. Zeile „Tonausgabe“ fokussieren und den Text links fotografieren (vor und nach den
      Testtönen). Er enthält: aktiver Weg; ob und warum gerade stumm (Player / App im
      Hintergrund / Töne aus); App-Sichtbarkeit (`visibilityState`); WebAudio-Zustand;
      ob beim letzten WebAudio-Testton ein Audio-Element spielte; „Quellen belegt“ und
      „x von 4 Tönen bereit“; je Ton (Bewegen, OK, Zurück, Rand, Wachhalten, Testton)
-     den `readyState` jedes Elements (4 = spielbereit, – = ohne Quelle) und die
-     Zähler `play()`, `playing`, `ended`; letzter Fehler (z. B.
+     den `readyState` jedes Elements (4 = spielbereit, – = ohne Quelle), wodurch es
+     als bereit galt („bereit durch“ `canplaythrough` / `canplay` / `loadeddata` /
+     `readyState` oder „Zeitablauf“ = kein Signal, nach 1,5 s einfach probiert) und die
+     Zähler `play()` (davon abgelehnt), `playing`, `ended`; letzter Fehler (z. B.
      `MediaError 4 (SRC_NOT_SUPPORTED)`); ob das Wachhaltesignal spielt und seine
      Zeit läuft.
   5. „Töne abspielen über“ auf _Automatisch_ lassen und auf der Startseite navigieren
@@ -352,8 +355,8 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
       geladene Audio-/Video-Element eine der wenigen Medien-Pipelines des TVs belegen.
       Die Töne geben deshalb beim Öffnen des Players und im Hintergrund alle Elemente
       vollständig frei (Quelle entfernt) und laden beim Verlassen sofort alle wieder;
-      ein Ton spielt erst, wenn sein Element wieder spielbereit ist (bis dahin bleibt
-      ein Tick still). _Tun:_ _Automatisch_, Navigationstöne an, eine Minute auf Start-
+      ein Ton spielt erst, wenn sein Element bereit meldet oder 1,5 s seit dem Laden
+      vergangen sind (bis dahin bleibt ein Tick still). _Tun:_ _Automatisch_, Navigationstöne an, eine Minute auf Start-
       und Detailseiten navigieren (alle Töne auslösen, auch Rand und Zurück). Dann
   1. einen Film starten: Bild und Ton müssen normal anlaufen (Startzeit wie ohne
      Töne, kein schwarzes Bild, kein stummer Film, keine Fehlermeldung), 30 s laufen
