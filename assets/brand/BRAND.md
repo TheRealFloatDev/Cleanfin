@@ -20,11 +20,18 @@ Zeichenfläche 272 × 288 Einheiten, im Icon horizontal und vertikal mittig (run
 | `mark-mono-white.svg` / `mark-mono-black.svg` | nur Zeichen, flach, transparent |
 | `wordmark.svg` | Zeichen + Schriftzug, weiß auf transparent |
 | `wordmark-mono-black.svg` | Zeichen + Schriftzug, schwarz auf transparent (helle Hintergründe) |
-| `png/icon-80.png`, `png/icon-130.png` | webOS `icon` und `largeIcon` |
+| `png/icon-80.png`, `png/icon-130.png` | Icon mit Kachel, 80 und 130 px (nicht für webOS, siehe unten) |
 | `png/icon-512.png` | Tizen / allgemein |
 | `png/splash-1920x1080.png` | Startbild: Zeichen 300 px hoch, mittig auf #000 |
 
 Die Icons sind bewusst randlos quadratisch. Die Ecken runden webOS, Tizen und der Browser bei Bedarf selbst ab.
+
+**webOS:** `icon.png` und `largeIcon.png` im Paket haben **keine** eigene Kachel, sondern nur das Zeichen
+auf transparentem Grund (flach, Silberverlauf, ohne Schlagschatten und Relief, rund 62 % der Höhe, optisch
+mittig). Der Launcher setzt das Icon mittig auf eine größere, abgerundete Kachel und füllt sie mit `iconColor`
+aus `apps/webos/appinfo.json`: **`#161617`** (im Fokus hellt webOS sie auf). Eine Kachel im PNG wäre dort als
+Quadrat im Quadrat zu sehen. `png/icon-80.png` und `png/icon-130.png` werden deshalb für webOS nicht verwendet;
+`apps/webos/scripts/render-icons.mjs` rendert beide Icons aus dem Pfad.
 Die Wortmarke ist absichtlich flach: Bei README- und UI-Größen wirkt das Relief eher matschig.
 
 ## Schutzzone

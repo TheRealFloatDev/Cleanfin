@@ -144,8 +144,9 @@ UI-Bausteine allein zeigt die Komponenten-Vorschau mit Demodaten, ganz ohne Serv
 | `pnpm package`       | Build + beide Pakete                                                                       |
 
 `pnpm --filter @cleanfin/webos icons` schreibt die TV-Icons und das Startbild aus
-`assets/brand/`: die PNG-Exporte dort werden kopiert, fehlende Größen (Tizen, 512×423)
-aus den SVGs mit Playwright-Chromium gerendert.
+`assets/brand/`: das Startbild wird aus den PNG-Exporten kopiert, die webOS-Icons (nur das Zeichen,
+transparent; die Kachel füllt webOS mit `iconColor`) und das Tizen-Icon (512×423) werden mit
+Playwright-Chromium gerendert.
 
 CI (`.github/workflows/ci.yml`) führt bei jedem Push Lint, Format, Typecheck, Tests,
 Build und Paketierung aus und hängt `.ipk`, `.wgt` und den Web-Build als Artefakte an.

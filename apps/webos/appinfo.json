@@ -8,7 +8,7 @@
   "appDescription": "Jellyfin client for TVs",
   "icon": "icon.png",
   "largeIcon": "largeIcon.png",
-  "iconColor": "#1b1b1c",
+  "iconColor": "#161617",
   "splashBackground": "splash.png",
   "resolution": "1920x1080",
   "disableBackHistoryAPI": true,

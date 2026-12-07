@@ -131,14 +131,16 @@ for (const required of ['appinfo.json', 'index.html']) {
   if (!files.some((f) => f.name === appPrefix + required))
     forbidden.push({ name: `missing ${appPrefix}${required}` });
 }
-// Launcher icons and splash in the sizes of LG's appinfo.json reference.
-/** @type {Array<[file: string, width: number, height: number]>} */
+// Launcher icons and splash in the sizes of LG's appinfo.json reference. The
+// icons must have an alpha channel (colour type 6, RGBA): they bring no tile,
+// the launcher fills it with iconColor (scripts/render-icons.mjs).
+/** @type {Array<[file: string, width: number, height: number, rgba: boolean]>} */
 const images = [
-  ['icon.png', 80, 80],
-  ['largeIcon.png', 130, 130],
-  ['splash.png', 1920, 1080],
+  ['icon.png', 80, 80, true],
+  ['largeIcon.png', 130, 130, true],
+  ['splash.png', 1920, 1080, false],
 ];
-for (const [image, width, height] of images) {
+for (const [image, width, height, rgba] of images) {
   const png = files.find((f) => f.name === appPrefix + image)?.data;
   if (!png) {
     forbidden.push({ name: `missing ${appPrefix}${image}` });
@@ -147,6 +149,10 @@ for (const [image, width, height] of images) {
   } else if (png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) {
     forbidden.push({
       name: `${appPrefix}${image}: ${String(png.readUInt32BE(16))}x${String(png.readUInt32BE(20))}, expected ${String(width)}x${String(height)}`,
+    });
+  } else if (rgba && png[25] !== 6) {
+    forbidden.push({
+      name: `${appPrefix}${image}: no alpha channel (PNG colour type ${String(png[25])})`,
     });
   }
 }
