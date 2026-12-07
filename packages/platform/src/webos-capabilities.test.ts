@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fakeProbe } from './test-utils';
 import {
   capabilityEntryFor,
+  detectWebosVersion,
   resolveWebosCapabilities,
   WEBOS_CAPABILITY_TABLE,
   webosVersionFromChromium,
@@ -54,6 +55,64 @@ describe('webOS version mapping', () => {
     expect(capabilityEntryFor(4.5).webosVersion).toBe(4);
     expect(capabilityEntryFor(3).webosVersion).toBe(4);
     expect(capabilityEntryFor(99).webosVersion).toBe(25);
+  });
+});
+
+describe('detectWebosVersion', () => {
+  const none = { chromium: null, sdkMajor: null, platformMajor: null };
+
+  it('prefers the user agent over sdkVersion and platformVersionMajor', () => {
+    expect(detectWebosVersion({ chromium: 79, sdkMajor: 6, platformMajor: 3 }, 6)).toEqual({
+      webosVersion: 6,
+      source: 'userAgent',
+    });
+    expect(detectWebosVersion({ chromium: 87, sdkMajor: 6, platformMajor: 9 }, 6)).toEqual({
+      webosVersion: 22,
+      source: 'userAgent',
+    });
+  });
+
+  it('LG A1: firmware major 3 does not pick the webOS 4 profile', () => {
+    const { webosVersion } = detectWebosVersion({ ...none, chromium: 79, platformMajor: 3 }, 6);
+    expect(capabilityEntryFor(webosVersion).webosVersion).toBe(6);
+    expect(resolve(webosVersion, [AV1_MIME]).video.map((v) => v.codec)).toContain('av1');
+  });
+
+  it('uses a newer sdkVersion for a Chromium beyond the table', () => {
+    expect(detectWebosVersion({ ...none, chromium: 130, sdkMajor: 11 }, 6)).toEqual({
+      webosVersion: 26,
+      source: 'sdkVersion',
+    });
+    // Without (or with an older) sdkVersion: nearest lower table entry.
+    expect(detectWebosVersion({ ...none, chromium: 130 }, 6)).toEqual({
+      webosVersion: 25,
+      source: 'userAgent',
+    });
+    expect(detectWebosVersion({ ...none, chromium: 130, sdkMajor: 6 }, 6)).toEqual({
+      webosVersion: 25,
+      source: 'userAgent',
+    });
+  });
+
+  it('ignores sdkVersion for a Chromium inside the table', () => {
+    expect(detectWebosVersion({ ...none, chromium: 79, sdkMajor: 10 }, 6).source).toBe('userAgent');
+  });
+
+  it('falls back to sdkVersion, then a plausible platformVersionMajor', () => {
+    expect(detectWebosVersion({ ...none, sdkMajor: 8, platformMajor: 3 }, 6)).toEqual({
+      webosVersion: 23,
+      source: 'sdkVersion',
+    });
+    expect(detectWebosVersion({ ...none, platformMajor: 7 }, 6)).toEqual({
+      webosVersion: 22,
+      source: 'deviceInfo',
+    });
+    expect(detectWebosVersion({ ...none, platformMajor: 3 }, 6)).toEqual({
+      webosVersion: 6,
+      source: 'fallback',
+    });
+    expect(detectWebosVersion({ ...none, platformMajor: 99 }, 6).source).toBe('fallback');
+    expect(detectWebosVersion(none, 6)).toEqual({ webosVersion: 6, source: 'fallback' });
   });
 });
 
