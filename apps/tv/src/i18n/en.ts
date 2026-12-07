@@ -466,7 +466,8 @@ export const en = {
       },
       buffer: 'Buffer',
       bufferAhead: '{value} s ahead',
-      bufferTarget: 'Target after a stall: {value} s',
+      bufferTarget: 'Rebuffer to {value} s',
+      bufferUnknown: 'Buffer level not available',
       droppedFrames: 'Dropped frames',
       framesOf: '{dropped} of {total}',
       position: 'Position',
@@ -808,10 +809,10 @@ export const en = {
       description: 'Shows details about the stream when the player opens.',
     },
     rebuffer: {
-      label: 'Buffer After a Stall',
+      label: 'Rebuffering',
       description:
-        'After a stall, play on only once enough is loaded: one longer pause instead of many short ones. Helps on slow remote connections.',
-      off: 'Default',
+        'When playback stalls, Cleanfin waits until this many seconds are loaded. On a slow connection you get fewer, slightly longer pauses.',
+      off: 'Off',
       seconds: '{value} s',
     },
     device: {

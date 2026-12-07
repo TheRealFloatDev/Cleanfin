@@ -463,7 +463,8 @@ export const de: Translation = {
       },
       buffer: 'Puffer',
       bufferAhead: '{value} s voraus',
-      bufferTarget: 'Ziel nach Hänger: {value} s',
+      bufferTarget: 'Nachpuffern bis {value} s',
+      bufferUnknown: 'Pufferstand nicht verfügbar',
       droppedFrames: 'Verlorene Bilder',
       framesOf: '{dropped} von {total}',
       position: 'Position',
@@ -809,10 +810,10 @@ export const de: Translation = {
       description: 'Zeigt beim Öffnen des Players Details zum Stream.',
     },
     rebuffer: {
-      label: 'Puffer nach Nachladen',
+      label: 'Nachpuffern',
       description:
-        'Nach einem Hänger erst weiterspielen, wenn genug vorgeladen ist: eine längere Pause statt vieler kurzer. Hilft bei langsamen Fernverbindungen.',
-      off: 'Standard',
+        'Stockt die Wiedergabe, wartet Cleanfin, bis so viele Sekunden vorgeladen sind. Bei langsamer Verbindung gibt es so weniger, dafür etwas längere Pausen.',
+      off: 'Aus',
       seconds: '{value} s',
     },
     device: {

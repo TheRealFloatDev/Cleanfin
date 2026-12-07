@@ -1,6 +1,7 @@
 // Buffer hold after a stall (`rebufferTargetSeconds`).
 import { describe, expect, it } from 'vitest';
 import type { PlayerSettings } from './types';
+import { flush } from '../testing/player-fakes';
 import { setup } from './review-helpers';
 
 /** Plays to `position` with only `ahead` seconds buffered, then stalls. */
@@ -165,25 +166,112 @@ describe('buffer hold after a stall', () => {
     expect(t.backend.commands).not.toContain('pause');
   });
 
-  it('a stagnant buffer releases after 8 s and its level becomes the cap for later holds', async () => {
+  it('a stagnant hold resumes after 15 s without taking its level as a cap', async () => {
     const t = await playing({ rebufferTargetSeconds: 20 });
     stallAt(t, 100);
     t.backend.emit({ type: 'playing' });
     t.backend.take();
     buffered(t, 106); // 6 s, then nothing more
-    t.clock.advance(7900);
+    t.clock.advance(14_900);
     expect(t.backend.take()).toEqual([]);
     t.clock.advance(200);
     expect(t.backend.take()).toEqual(['play']);
     t.backend.emit({ type: 'playing' });
     expect(t.controller.get().status).toBe('playing');
-    // The next hold stops just under the observed cap.
+    // One stagnant hold may be a slow network: the next one waits for the full target.
     stallAt(t, 200);
+    t.backend.emit({ type: 'playing' });
+    expect(t.controller.get().rebuffer).toEqual({ targetSeconds: 20, aheadSeconds: 1 });
+  });
+
+  it('two holds that stop growing at about the same level make it the cap', async () => {
+    const t = await playing({ rebufferTargetSeconds: 20 });
+    stallAt(t, 100);
+    t.backend.emit({ type: 'playing' });
+    buffered(t, 106);
+    t.clock.advance(15_000);
+    t.backend.emit({ type: 'playing' });
+    stallAt(t, 200);
+    t.backend.emit({ type: 'playing' });
+    buffered(t, 207); // 7 s: within 1.5 s of the first hold
+    t.clock.advance(15_000);
+    t.backend.emit({ type: 'playing' });
+    t.backend.take();
+    // The next hold stops just under the cap (6 s).
+    stallAt(t, 300);
     t.backend.emit({ type: 'playing' });
     expect(t.controller.get().rebuffer).toEqual({ targetSeconds: 5, aheadSeconds: 1 });
     t.backend.take();
-    buffered(t, 205);
+    buffered(t, 305);
     expect(t.backend.take()).toEqual(['play']);
+  });
+
+  it('holds that stop at different levels (slow network) store no cap', async () => {
+    const t = await playing({ rebufferTargetSeconds: 20 });
+    stallAt(t, 100);
+    t.backend.emit({ type: 'playing' });
+    buffered(t, 106);
+    t.clock.advance(15_000);
+    t.backend.emit({ type: 'playing' });
+    stallAt(t, 200);
+    t.backend.emit({ type: 'playing' });
+    buffered(t, 212); // 12 s
+    t.clock.advance(15_000);
+    t.backend.emit({ type: 'playing' });
+    stallAt(t, 300);
+    t.backend.emit({ type: 'playing' });
+    expect(t.controller.get().rebuffer?.targetSeconds).toBe(20);
+  });
+
+  it('slow HLS segments (6 s each, 9 s to download) keep the hold going', async () => {
+    const t = await playing({ rebufferTargetSeconds: 30 });
+    let end = 100;
+    t.backend.bufferedEnd = () => end;
+    stallAt(t, 100, 0);
+    end = 106; // one segment arrived: playable again
+    t.backend.emit({ type: 'playing' });
+    t.backend.take();
+    for (let s = 1; s <= 4; s++) {
+      t.clock.advance(9000);
+      end = 106 + s * 6;
+      expect(t.backend.take()).toEqual([]);
+    }
+    t.clock.advance(500);
+    expect(t.backend.take()).toEqual(['play']);
+    expect(t.logs).toContain('buffer hold ended (target reached) at 30.0 s ahead');
+  });
+
+  it('download progress without growth (a slow segment on its way) is not stagnation', async () => {
+    const t = await playing({ rebufferTargetSeconds: 20, stallTimeoutMs: 60_000 });
+    stallAt(t, 100, 6);
+    t.backend.emit({ type: 'playing' });
+    t.backend.take();
+    for (let i = 0; i < 20; i++) {
+      t.clock.advance(1000);
+      buffered(t, 106); // bytes arrive, the segment is not complete yet
+    }
+    expect(t.backend.take()).toEqual([]);
+    buffered(t, 112);
+    t.clock.advance(14_900);
+    expect(t.backend.take()).toEqual([]);
+    t.clock.advance(200);
+    expect(t.backend.take()).toEqual(['play']);
+  });
+
+  it('a hold never lasts longer than 4 x the target (at most 60 s)', async () => {
+    const t = await playing({ rebufferTargetSeconds: 10, stallTimeoutMs: 120_000 });
+    stallAt(t, 100);
+    t.backend.emit({ type: 'playing' });
+    t.backend.take();
+    // Very slow growth: +0.2 s per second, the target is never reached in time.
+    for (let i = 1; i < 40; i++) {
+      t.clock.advance(1000);
+      buffered(t, 101 + i * 0.2);
+    }
+    expect(t.backend.take()).toEqual([]);
+    t.clock.advance(1000);
+    expect(t.backend.take()).toEqual(['play']);
+    expect(t.logs.some((l) => l.startsWith('buffer hold ended (maximum hold time)'))).toBe(true);
   });
 
   it('the stall watchdog does not reload while the buffer grows, but does for a dead connection', async () => {
@@ -201,31 +289,79 @@ describe('buffer hold after a stall', () => {
       status: 'buffering',
       rebuffer: { aheadSeconds: 19 },
     });
-    // Then nothing arrives anymore: released after 8 s, reloaded 30 s after the last data.
-    t.clock.advance(8000);
+    // Then nothing arrives anymore: released after 15 s, reloaded 30 s after the last data.
+    t.clock.advance(14_900);
+    expect(t.controller.get().rebuffer).toBeDefined();
+    t.clock.advance(100);
     expect(t.controller.get().rebuffer).toBeUndefined();
     expect(t.backend.loads).toHaveLength(loads);
-    t.clock.advance(21_000);
+    t.clock.advance(14_000);
     expect(t.backend.loads).toHaveLength(loads);
     t.clock.advance(1000);
     expect(t.controller.get().recovery).toMatchObject({ reason: 'stall' });
   });
 
-  it('progress events alone do not keep a held dead connection alive', async () => {
+  it('progress events keep a hold, but a dead connection still reloads after the stall timeout', async () => {
     const t = await playing({ stallTimeoutMs: 30_000 });
     stallAt(t, 100);
     t.backend.emit({ type: 'playing' });
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < 59; i++) {
       t.clock.advance(500);
       buffered(t, 101); // events, but no growth
     }
-    t.clock.advance(500); // 8 s: released
-    expect(t.controller.get().rebuffer).toBeUndefined();
+    expect(t.controller.get()).toMatchObject({ status: 'buffering', recovery: undefined });
     // 30 s after the hold began (not after the last event).
-    t.clock.advance(21_900);
-    expect(t.controller.get().recovery).toBeUndefined();
-    t.clock.advance(100);
+    t.clock.advance(500);
     expect(t.controller.get().recovery).toMatchObject({ reason: 'stall' });
+  });
+
+  it('no buffer level from the backend: released after 2 s, no more holds for this stream', async () => {
+    const t = await playing();
+    for (let i = 0; i < 3; i++) {
+      const p = 100 + i * 20;
+      // The backend reports nothing buffered ahead (buffered == position).
+      stallAt(t, p, 0);
+      t.backend.emit({ type: 'playing' });
+      const commands = t.backend.take();
+      if (i === 0) {
+        expect(commands).toEqual(['pause']);
+        t.clock.advance(1500);
+        expect(t.backend.take()).toEqual([]);
+        t.clock.advance(500);
+        expect(t.backend.take()).toEqual(['play']);
+        expect(t.controller.get()).toMatchObject({
+          bufferLevelUnknown: true,
+          rebuffer: undefined,
+        });
+        t.backend.emit({ type: 'playing' });
+      } else {
+        expect(commands).toEqual([]);
+      }
+      expect(t.controller.get().status).toBe('playing');
+      t.playTo(p + 1, p + 10);
+    }
+    // A new stream measures again.
+    t.controller.setMaxBitrateOverride(4_000_000);
+    await flush();
+    expect(t.controller.get().bufferLevelUnknown).toBeUndefined();
+  });
+
+  it('a backend that pauses during a hold (not the hold itself) leaves playback paused', async () => {
+    const t = await playing();
+    stallAt(t, 100);
+    t.backend.emit({ type: 'playing' });
+    expect(t.backend.take()).toEqual(['pause']);
+    t.backend.emit({ type: 'paused' }); // the hold's own pause
+    expect(t.controller.get()).toMatchObject({ status: 'buffering', playWhenReady: true });
+    t.backend.emit({ type: 'paused' }); // the platform paused the video
+    expect(t.controller.get()).toMatchObject({
+      status: 'paused',
+      playWhenReady: false,
+      rebuffer: undefined,
+    });
+    buffered(t, 120);
+    t.clock.advance(20_000);
+    expect(t.backend.take()).toEqual([]);
   });
 
   it('a track change during a hold ends it', async () => {

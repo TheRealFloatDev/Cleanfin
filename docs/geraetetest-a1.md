@@ -240,12 +240,15 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
       zu.“ und die vorherige Qualität läuft weiter. _Notieren:_ Dauer OK → Bild je
       Wechsel (im Browser-Test gegen den Demo-Server: Transkodierung 720p ca. 12–17 s,
       zurück auf Direktwiedergabe ca. 1,5 s), Bildaussetzer, ob das Panel stehen bleibt.
-- [ ] **Puffer nach Nachladen bei 4K.** _Tun:_ Einstellungen → Erweitert → Puffer nach
-      Nachladen auf 30 s, M1 per WLAN abspielen (gern weit vom Router), Statistik an.
+- [ ] **Nachpuffern bei 4K.** _Tun:_ Einstellungen → Erweitert → Nachpuffern auf 30 s,
+      M1 per WLAN abspielen (gern weit vom Router), Statistik an.
       _Erwartet:_ nach einem echten Hänger hält der Player an und zeigt
-      „Puffern … x / 30 s“, bis 30 s vorgeladen sind; wächst der Puffer 8 s lang nicht
-      mehr, geht es früher weiter und der erreichte Wert gilt für diesen Titel als
-      Obergrenze (Konsole: `buffer hold ended (stagnant)`). _Notieren:_ tatsächliche
+      „Puffern … x / 30 s“, bis 30 s vorgeladen sind; kommen 15 s lang weder Daten noch
+      Fortschritt, geht es früher weiter (spätestens nach 60 s). Bleibt der Puffer in zwei
+      Pausen am selben Wert (±1,5 s) stehen, gilt er für diesen Titel als Obergrenze
+      (Konsole: `buffer cap of … assumed`). Meldet der TV gar keinen Pufferstand, endet die
+      erste Pause nach 2 s und die Statistik zeigt „Pufferstand nicht verfügbar“.
+      _Notieren:_ tatsächliche
       Puffer-Obergrenze des TVs bei 4K-HEVC (Statistik „Puffer“; Media-Element und
       hls.js mit 60 s / 150 MB), ob `progress`-Events auch im Pausezustand kommen (die
       Anzeige zählt sonst nur halbsekündlich über `buffered` hoch), Dauer der Pause.
