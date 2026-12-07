@@ -55,7 +55,11 @@ const EXIT: MotionKeyframe[] = [
   { opacity: 0, transform: 'translate3d(0, 32px, 0)' },
 ];
 
-/** Height of one menu row incl. gap (MenuItem 72 + 4). */
+/**
+ * Height of one menu row incl. gap (MenuItem 72 + 4). A full menu
+ * (VISIBLE_ROWS × ROW + MENU_PADDING = 320) is the fixed `.panel__content`
+ * height in player.css: keep both in step.
+ */
 const ROW = 76;
 const VISIBLE_ROWS = 4;
 /** Vertical padding of the menu box (top + bottom). */

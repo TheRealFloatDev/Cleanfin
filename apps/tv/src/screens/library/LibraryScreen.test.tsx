@@ -152,7 +152,7 @@ describe('LibraryScreen', () => {
     expect(host.querySelector('[data-focused]')?.getAttribute('aria-label')).toContain('Movie 0');
   });
 
-  it('sorts from the sheet, flips on re-select, remembers the choice and focuses the first title', async () => {
+  it('sorts from the sheet, flips on re-select, remembers the choice and returns to the pill', async () => {
     const host = await openMovies();
     await step('ArrowDown');
     await step('Enter');
@@ -173,7 +173,8 @@ describe('LibraryScreen', () => {
       sortOrder: ['Descending', 'Ascending'],
     });
     expect(pills(host)[0]).toBe('Recently Added');
-    expect(host.querySelector('[data-focused]')?.getAttribute('aria-label')).toContain('Movie 0');
+    // Focus is back on the pill that opened the sheet, not on the first poster.
+    expect(focusedText(host)).toBe('Recently Added');
     const stored = JSON.parse(
       must(app).services.platform.storage.get(libraryStorageKey('srv1:anna')) ?? '{}',
     ) as {
@@ -182,11 +183,11 @@ describe('LibraryScreen', () => {
     expect(stored.kinds.movies.sort).toEqual({ field: 'dateAdded', direction: 'desc' });
 
     // Same field again: the direction flips.
-    await step('ArrowUp');
     await step('Enter');
     await step('Enter');
     await crossFade();
     expect(pills(host)[0]).toBe('Earliest Added');
+    expect(focusedText(host)).toBe('Earliest Added');
     expect(lastQuery()?.sortOrder).toEqual(['Ascending', 'Ascending']);
   });
 

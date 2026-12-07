@@ -3,6 +3,7 @@ import type { ItemQuery } from '@cleanfin/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { item, library } from './data/fixtures';
 import {
+  byTestId,
   settle,
   startApp,
   step,
@@ -138,5 +139,31 @@ describe('Back on the main sections', () => {
     expect(exitPrompt(h)).toBe(false);
     await step('Escape');
     expect(exitPrompt(h)).toBe(true);
+  });
+});
+
+describe('Back on "Who is watching?"', () => {
+  it('reached via Settings › Switch Profile: Back returns to that profile’s Home', async () => {
+    const h = await start();
+    await open('Settings');
+    const row = byTestId(h.host, 'settings-row-switchProfile');
+    row?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    for (let i = 0; i < 4; i++) await settle();
+    expect(topScreen(h.host)).toBe('profiles');
+    expect(h.services.profileStore.get().activeProfileId).toBeNull();
+    await step('Escape');
+    for (let i = 0; i < 4; i++) await settle();
+    expect(exitPrompt(h)).toBe(false);
+    expect(topScreen(h.host)).toBe('home');
+    expect(h.services.profileStore.get().activeProfileId).toBe(ANNA.id);
+  });
+
+  it('after a cold start (no profile to return to): Back asks to exit', async () => {
+    const h = await startApp({ profiles: [ANNA] });
+    for (let i = 0; i < 4; i++) await settle();
+    expect(topScreen(h.host)).toBe('profiles');
+    await step('Escape');
+    expect(exitPrompt(h)).toBe(true);
+    expect(h.services.profileStore.get().activeProfileId).toBeNull();
   });
 });

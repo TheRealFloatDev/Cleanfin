@@ -31,6 +31,14 @@ export interface AppSession extends UserSession {
   readonly profileId: string;
   /** Query key scoped to this profile: `key('home', 'resume')` → `['profile', id, 'home', 'resume']`. */
   key(...parts: readonly unknown[]): unknown[];
+  /**
+   * A screen's whole first load failed without HTTP status: is the token the
+   * reason? Probes the server's public endpoint and an authenticated one now
+   * (see {@link createTokenProbe}). `true`: rejected – handled like a 401
+   * (`onUnauthorized`, the shell leaves this profile); `false`: the server is
+   * unreachable or the token works, show the screen's own error.
+   */
+  verifyAccess(): Promise<boolean>;
 }
 
 export interface ProfilesApi {
@@ -44,6 +52,12 @@ export interface ProfilesApi {
   select(id: string): void;
   /** Leaves the active profile without signing out (the shell shows `profiles`). */
   deactivate(): void;
+  /**
+   * The profile left with {@link deactivate} in this run (Settings → "Switch
+   * Profile"): Back on "Who's watching?" returns to it. `null` after a cold
+   * start or once a profile was selected.
+   */
+  readonly returnTo: Accessor<string | null>;
   /** Saves (adds or updates) a profile; `activate` also selects it. */
   save(profile: Profile, options?: { activate?: boolean }): void;
   /** Removes the profile from this device (the token stays valid on the server). */
@@ -148,8 +162,11 @@ export function SessionProvider(props: SessionProviderProps): JSX.Element {
       profile: current,
       profileId,
       key: (...parts) => profileQueryKey(profileId, ...parts),
+      verifyAccess: () => probe.checkNow(),
     };
   });
+
+  const [returnTo, setReturnTo] = createSignal<string | null>(null);
 
   const profiles: ProfilesApi = {
     snapshot,
@@ -157,11 +174,14 @@ export function SessionProvider(props: SessionProviderProps): JSX.Element {
     activeProfile: () => snapshot().activeProfile,
     recentAddresses: () => snapshot().recentAddresses,
     select: (id) => {
+      setReturnTo(null);
       store.setActiveProfile(id);
     },
     deactivate: () => {
+      setReturnTo(store.get().activeProfileId);
       store.setActiveProfile(null);
     },
+    returnTo,
     save: (profile, options) => {
       store.saveProfile(profile);
       if (options?.activate) store.setActiveProfile(profile.id);

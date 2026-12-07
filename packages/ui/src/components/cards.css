@@ -80,7 +80,17 @@
   font-weight: var(--cf-font-weight-semibold);
   letter-spacing: var(--cf-type-callout-tracking);
   color: var(--cf-color-text-secondary);
-  word-break: break-word;
+  /* Breaks between words; inside a word only if that word alone is wider than the line. */
+  overflow-wrap: break-word;
+}
+
+/* A long word would not fit at the normal size (cards.tsx fallbackTitleStep). */
+.cf-card__fallback-title--s {
+  font-size: 21px;
+}
+
+.cf-card__fallback-title--xs {
+  font-size: 17px;
 }
 
 .cf-card__shadow {

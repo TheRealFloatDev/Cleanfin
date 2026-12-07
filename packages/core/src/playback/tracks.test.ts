@@ -12,6 +12,7 @@ import {
   selectAudioStream,
   selectDefaultTracks,
   selectSubtitleStream,
+  sensibleTrackTitle,
   type TrackPreferences,
 } from './tracks';
 
@@ -231,5 +232,41 @@ describe('track labels', () => {
     expect(channelLabel(10)).toBe('10 ch');
     expect(channelLabel(undefined)).toBeUndefined();
     expect(channelLabel(2, 'stereo')).toBe('Stereo');
+  });
+
+  it('keeps short user-set titles and drops muxer junk or restated tech words', () => {
+    expect(
+      formatTrackLabel(
+        describeAudioTrack(
+          audio(1, 'eng', {
+            codec: 'aac',
+            channels: 2,
+            title: 'IsoMedia File Produced by Google, 5-11-2011',
+          }),
+        ),
+      ),
+    ).toBe('ENG · AAC · Stereo');
+    expect(
+      formatTrackLabel(
+        describeAudioTrack(
+          audio(1, 'eng', { codec: 'aac', channels: 2, title: 'AAC - Stereo - Standard' }),
+        ),
+      ),
+    ).toBe('ENG · AAC · Stereo');
+    expect(
+      formatTrackLabel(
+        describeAudioTrack(audio(1, 'eng', { codec: 'eac3', title: 'Dolby Digital+ 5.1' })),
+      ),
+    ).toBe('ENG · Dolby Digital+ · 5.1');
+    expect(
+      formatTrackLabel(describeAudioTrack(audio(1, 'eng', { title: "Director's Commentary" }))),
+    ).toBe("ENG · Director's Commentary · Dolby Digital · 5.1");
+    expect(sensibleTrackTitle('Signs & Songs')).toBe('Signs & Songs');
+    expect(
+      sensibleTrackTitle('A very long release note that nobody wants to read'),
+    ).toBeUndefined();
+    expect(sensibleTrackTitle('SoundHandler')).toBeUndefined();
+    expect(sensibleTrackTitle('Deutsch', ['Deutsch', 'deu'])).toBeUndefined();
+    expect(sensibleTrackTitle('  ')).toBeUndefined();
   });
 });

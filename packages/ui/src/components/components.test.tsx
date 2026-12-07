@@ -7,7 +7,7 @@ import { IconPlay, icons } from '../icons/icons';
 import { AspectBox, Inline, Stack } from '../layout/layout';
 import { deferred, flushPromises, type Deferred } from '../test-utils';
 import { tile } from '../tokens/tokens';
-import { LandscapeCardView, PosterCardView } from './cards';
+import { fallbackTitleStep, LandscapeCardView, PosterCardView } from './cards';
 import { ButtonView, PillView } from './controls';
 import { Badge, GlassSurface, Skeleton, Spinner } from './misc';
 import { ProgressBar } from './ProgressBar';
@@ -193,6 +193,25 @@ describe('cards', () => {
     setImage(null);
     setLoading(true);
     expect(card.querySelector('.cf-card__fallback')).toBeNull();
+  });
+
+  it('shrinks the no-artwork title until its longest word fits one line', () => {
+    // Poster (248 px): short words keep the normal size.
+    expect(fallbackTitleStep('Untitled Home Video', 248)).toBeUndefined();
+    // A long German word would split mid-word at 26 px: one step smaller.
+    expect(fallbackTitleStep('Eine außergewöhnliche Reise', 248)).toBe('s');
+    // Wider landscape tiles fit it at the normal size.
+    expect(fallbackTitleStep('Eine außergewöhnliche Reise', 380)).toBeUndefined();
+    // Only a single word too long for any step may break inside.
+    expect(fallbackTitleStep('Donaudampfschifffahrtsgesellschaft', 248)).toBe('xs');
+    // Hyphenated compounds break at the hyphen.
+    expect(fallbackTitleStep('Spider-Man-Universum', 248)).toBeUndefined();
+    const { host } = mount(() => (
+      <PosterCardView title="Eine außergewöhnliche Reise" image={{ src: null }} width={248} />
+    ));
+    expect(host.querySelector('.cf-card__fallback-title')?.className).toContain(
+      'cf-card__fallback-title--s',
+    );
   });
 });
 

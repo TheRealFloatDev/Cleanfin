@@ -441,9 +441,95 @@ export interface TrackLabelTexts {
   readonly burnIn?: string;
 }
 
+/** Longest stream title still shown; longer ones are muxer or release notes. */
+const MAX_TRACK_TITLE = 32;
+
+/** Muxer / encoder boilerplate that ends up in stream titles. */
+const JUNK_TITLE =
+  /produced by|isomedia|handler|encoded|encoder|ffmpeg|lavf|libav|mkvmerge|handbrake|gpac|mp4box|https?:|www\.|\.(mkv|mp4|m4a|avi)\b/i;
+
+/** Words that only restate what the label already shows (codec, channels, flags). */
+const TECH_WORDS = new Set([
+  'aac',
+  'ac3',
+  'eac3',
+  'ac-3',
+  'e-ac-3',
+  'dd',
+  'dd+',
+  'ddp',
+  'dts',
+  'dts-hd',
+  'ma',
+  'hd',
+  'truehd',
+  'atmos',
+  'flac',
+  'alac',
+  'opus',
+  'vorbis',
+  'mp3',
+  'pcm',
+  'lpcm',
+  'mono',
+  'stereo',
+  'surround',
+  '1.0',
+  '2.0',
+  '2.1',
+  '5.1',
+  '6.1',
+  '7.1',
+  'ch',
+  'kbps',
+  'default',
+  'standard',
+  'forced',
+  'sdh',
+  'cc',
+  'srt',
+  'subrip',
+  'ass',
+  'ssa',
+  'pgs',
+  'vobsub',
+  'webvtt',
+  'und',
+]);
+
+/**
+ * The stream's own title when it is worth showing: a short, user-set name
+ * ("Director's Commentary", "Signs & Songs"). Dropped: titles longer than
+ * {@link MAX_TRACK_TITLE} characters, muxer/encoder boilerplate ("IsoMedia
+ * File Produced by Google…") and titles made only of words the label already
+ * shows – codec, channels, flags, or one of `restated` (language code/name),
+ * e.g. the server-style "AAC - Stereo - Standard".
+ */
+export function sensibleTrackTitle(
+  title: string | undefined,
+  restated: readonly (string | undefined)[] = [],
+): string | undefined {
+  const trimmed = title?.trim();
+  if (!trimmed || trimmed.length > MAX_TRACK_TITLE || JUNK_TITLE.test(trimmed)) return undefined;
+  const known = new Set<string>();
+  for (const r of restated) for (const w of titleWords(r ?? '')) known.add(w);
+  const restatesOnly = titleWords(trimmed).every(
+    (w) => TECH_WORDS.has(w) || known.has(w) || /^\d+k(bps)?$/.test(w),
+  );
+  return restatesOnly ? undefined : trimmed;
+}
+
+function titleWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[\s·,/|()[\]]+/)
+    .filter((w) => w.length > 0 && w !== '-');
+}
+
 /**
  * Menu label: `Language · Title · Codec · Channels · Atmos · Forced · SDH ·
- * (Transcode/Burn-in)`; the title is dropped when it repeats the language.
+ * (Transcode/Burn-in)`; the title only when {@link sensibleTrackTitle} keeps
+ * it (not a repeat of the language, codec or channels, no muxer junk).
  */
 export function formatTrackLabel(
   track: Omit<TrackOption, 'label'>,
@@ -453,9 +539,14 @@ export function formatTrackLabel(
     ? (texts.languageName?.(track.language) ?? track.language.toUpperCase())
     : undefined;
   const parts: string[] = [];
-  const title = track.title?.trim();
+  const title = sensibleTrackTitle(track.title, [
+    languageName,
+    track.language,
+    track.codec,
+    track.channels,
+  ]);
   if (languageName) parts.push(languageName);
-  if (title && title.toLowerCase() !== languageName?.toLowerCase()) parts.push(title);
+  if (title) parts.push(title);
   if (parts.length === 0) parts.push(texts.unknownLanguage ?? 'Unknown');
   if (track.codec) parts.push(track.codec);
   if (track.channels) parts.push(track.channels);

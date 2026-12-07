@@ -15,7 +15,8 @@
   --cf-color-placeholder: #161616;
   --cf-color-hairline: rgba(255, 255, 255, 0.14);
   --cf-color-fill: #ffffff;
-  --cf-color-scrim: rgba(0, 0, 0, 0.62);
+  /* Behind every modal (sheets, dialogs, exit prompt): dark enough that nothing competes. */
+  --cf-color-scrim: rgba(0, 0, 0, 0.82);
 
   /* Spacing (4 px grid). */
   --cf-space-0: 0px;

@@ -1,4 +1,4 @@
-import type { Library, MediaItem } from '@cleanfin/core';
+import { NetworkError, type Library, type MediaItem } from '@cleanfin/core';
 import { FocusGroup, useFocusManager, type FocusContainer } from '@cleanfin/focus';
 import {
   Button,
@@ -13,6 +13,7 @@ import {
   IconUser,
   RailList,
   railSectionHeight,
+  Spinner,
   type RailListApi,
   type RailListFocus,
   type RailListSection,
@@ -162,7 +163,32 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
     },
   ]);
 
-  const state = createMemo(() => homeState(libraries.status, sources()));
+  const loadState = createMemo(() => homeState(libraries.status, sources()));
+
+  // Nothing loaded and every failure came without HTTP status (a proxy that
+  // answers an expired token with a 401 lacking CORS headers looks exactly
+  // like that): ask the session whether the token is the reason before
+  // showing the generic error. Rejected → the 401 path (the profile is marked
+  // "Signed out", "Who's watching?" takes over); unreachable → the error.
+  const [verifying, setVerifying] = createSignal(false);
+  const failures = (): unknown[] =>
+    [libraries, resume, nextUp, favorites, collections]
+      .map((query) => query.error)
+      .filter((error) => error !== null);
+  createEffect(
+    on(loadState, (current) => {
+      if (current !== 'error') return;
+      const errors = untrack(failures);
+      if (errors.length === 0 || !errors.every((e) => e instanceof NetworkError)) return;
+      setVerifying(true);
+      void session.verifyAccess().then((rejected) => {
+        // Rejected: the shell is already leaving this profile; keep the spinner.
+        if (!rejected) setVerifying(false);
+      });
+    }),
+  );
+  const state = (): ReturnType<typeof loadState> =>
+    loadState() === 'error' && verifying() ? 'loading' : loadState();
   const liveRows = createMemo(() => buildHomeRows(sources()));
 
   // Row structure: frozen while covered; rows that vanished meanwhile keep
@@ -371,7 +397,14 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
         preferredChild={focusNav ? 0 : 1}
         onBack={onBack}
       >
-        <TopNav active="home" visible={atTop()} focusable={navReady()} />
+        <TopNav
+          active="home"
+          visible={atTop()}
+          focusable={navReady()}
+          onReveal={() => {
+            listApi?.scrollToTop();
+          }}
+        />
         <Switch
           fallback={
             <RailList
@@ -396,6 +429,11 @@ export function HomeScreen(props: ScreenProps<ScreenParams['home']>): JSX.Elemen
             />
           }
         >
+          <Match when={loadState() === 'error' && verifying()}>
+            <div class="home__state" data-testid="home-verifying">
+              <Spinner size={56} label={t('common.loading')} />
+            </div>
+          </Match>
           <Match when={state() === 'error'}>
             <div class="home__state" data-testid="home-error">
               <ErrorState

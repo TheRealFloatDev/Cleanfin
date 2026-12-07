@@ -222,7 +222,6 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
     pinned: () =>
       panelOpen() ||
       state.scrub() !== undefined ||
-      hoverSeconds() !== undefined ||
       !state.playWhenReady() ||
       status() === 'idle' ||
       status() === 'loading' ||
@@ -230,6 +229,13 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
       status() === 'ended' ||
       status() === 'suspended',
   });
+  // A pointer resting on the bar does not pin the OSD (moving it is activity):
+  // once the OSD hides after its idle time, the trickplay preview goes too.
+  createEffect(
+    on(osd.visible, (visible) => {
+      if (!visible) setHoverSeconds(undefined);
+    }),
+  );
   // Hidden behind the panel and dialogs (pinned meanwhile, so it is back when they close).
   const osdShown = (): boolean =>
     osd.visible() && !failed() && !panelOpen() && !state.stillWatchingPrompt();
@@ -389,7 +395,12 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
   });
 
   let lastActivity = 0;
-  const onPointerMove = (): void => {
+  let lastPointer = '';
+  const onPointerMove = (e: MouseEvent): void => {
+    // A synthetic move (layout changed under a resting pointer) is no activity.
+    const at = `${String(e.clientX)},${String(e.clientY)}`;
+    if (at === lastPointer) return;
+    lastPointer = at;
     osd.show();
     const now = Date.now();
     if (now - lastActivity > 1000) {

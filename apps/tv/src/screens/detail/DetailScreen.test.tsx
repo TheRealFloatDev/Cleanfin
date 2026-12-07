@@ -115,6 +115,9 @@ const focusedLabel = (): string | null => {
   const el = focused();
   return el?.getAttribute('aria-label') ?? el?.textContent ?? null;
 };
+/** The page's main action (first button of the header). */
+const mainAction = (): Element | null =>
+  document.querySelector('.detail-header__actions [role=button]');
 const buttonLabels = (): string[] =>
   [...document.querySelectorAll('[role=button] .cf-control__label')].map((l) => l.textContent);
 const selectedPill = (): string | null =>
@@ -243,6 +246,33 @@ describe('DetailScreen', () => {
       .filter(Boolean);
     expect(titles.filter((t) => t === 'Cast & Crew')).toHaveLength(1);
     expect(titles).toContain('File Info');
+  });
+
+  it('Back from a scrolled page returns to the top (main action) first, then leaves', async () => {
+    state.tile = item('movie', {
+      kind: 'Movie',
+      name: 'A Movie',
+      mediaSources: [source()],
+      people: [{ serverId: 'srv1', id: 'p1', name: 'Ada Actor', type: 'Actor', role: 'Hero' }],
+    });
+    await openDetail();
+    await settle();
+    expect(focused()).toBe(mainAction());
+    // Off the main action, then down into the cast.
+    press('ArrowRight');
+    await wait(20);
+    expect(focused()).not.toBe(mainAction());
+    press('ArrowDown');
+    await settle();
+    expect(focusedLabel()).toContain('Ada Actor');
+    press('Escape');
+    await settle();
+    expect(document.querySelector('[data-testid=screen-detail]')).not.toBeNull();
+    expect(focused()).toBe(mainAction());
+    // At the top: Back leaves.
+    press('Escape');
+    await settle();
+    expect(document.querySelector('[data-testid=screen-detail]')).toBeNull();
   });
 
   it('plays the first local trailer from its start; no button without one', async () => {

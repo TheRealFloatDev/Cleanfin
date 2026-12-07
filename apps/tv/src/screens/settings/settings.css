@@ -205,6 +205,12 @@
   margin-top: 40px;
 }
 
+/* Information only (profile header): no plate, never focused; secondary text. */
+.st-row.st-row--info {
+  height: 56px;
+  color: var(--cf-color-text-secondary);
+}
+
 .st-row__content {
   display: flex;
   align-items: center;

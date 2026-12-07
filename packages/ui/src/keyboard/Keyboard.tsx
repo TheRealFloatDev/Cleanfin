@@ -374,7 +374,7 @@ export function TextField(props: TextFieldProps): JSX.Element {
               when={props.value !== ''}
               fallback={
                 <>
-                  <span class="cf-textfield__caret" aria-hidden="true" />
+                  <span class="cf-textfield__caret cf-textfield__caret--lead" aria-hidden="true" />
                   <span class="cf-textfield__placeholder">{props.placeholder}</span>
                 </>
               }

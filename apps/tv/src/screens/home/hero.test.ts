@@ -9,7 +9,7 @@ const format: HeroFormat = {
 };
 
 describe('heroFromItem', () => {
-  it('film: year · runtime · rating, own title and overview', () => {
+  it('film: year · runtime, the rating as a badge, own title and overview', () => {
     const hero = heroFromItem(
       host,
       item('m', {
@@ -24,11 +24,11 @@ describe('heroFromItem', () => {
     expect(hero).toMatchObject({
       key: 'm',
       title: 'Arrival',
-      meta: ['2016', '116 min', 'FSK 12'],
+      meta: ['2016', '116 min'],
       overview: 'Linguists.',
       logo: undefined,
       backdrop: undefined,
-      badges: [],
+      badges: ['FSK 12'],
     });
   });
 
@@ -39,7 +39,8 @@ describe('heroFromItem', () => {
       format,
     );
     expect(hero.title).toBe('The Show');
-    expect(hero.meta).toEqual(['S2 · E4 Pilot', 'TV-14']);
+    expect(hero.meta).toEqual(['S2 · E4 Pilot']);
+    expect(hero.badges).toEqual(['TV-14']);
   });
 
   it('episode without numbers or show name falls back to its own name', () => {

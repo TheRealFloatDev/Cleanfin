@@ -99,12 +99,27 @@ describe('settings screen', () => {
     await step('ArrowDown');
     expect(focusedText(host)).toBe('settings-row-language');
     expect(aside(host)).toBe('Language');
-    // Hovering (Magic Remote) focuses, too; the profile row shows who is signed in where.
+    // The profile row only says who is signed in where: never focused, OK there does nothing.
+    expect(label(host, 'profile')).toBe('ANNA');
+    expect(value(host, 'profile')).toBe('Home Server');
     row(host, 'profile').dispatchEvent(
+      new MouseEvent('mousemove', { bubbles: true, clientX: 1200, clientY: 600 }),
+    );
+    await settle();
+    expect(focusedText(host)).toBe('settings-row-language');
+    // Down from the last row above the profile section lands on its first action.
+    row(host, 'subtitleStyle').dispatchEvent(
+      new MouseEvent('mousemove', { bubbles: true, clientX: 1200, clientY: 650 }),
+    );
+    await settle();
+    await step('ArrowDown');
+    expect(focusedText(host)).toBe('settings-row-switchProfile');
+    // Hovering (Magic Remote) focuses, too; the first action shows the profile card.
+    row(host, 'switchProfile').dispatchEvent(
       new MouseEvent('mousemove', { bubbles: true, clientX: 1200, clientY: 700 }),
     );
     await settle();
-    expect(focusedText(host)).toBe('settings-row-profile');
+    expect(focusedText(host)).toBe('settings-row-switchProfile');
     expect(aside(host)).toBe('ANNA');
     expect(host.querySelector('.st-aside')?.textContent).toContain('Home Server');
     // Plain http: marked as not encrypted.

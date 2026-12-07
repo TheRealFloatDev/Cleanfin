@@ -135,11 +135,15 @@ export function LibraryScreen(props: ScreenProps<ScreenParams['library']>): JSX.
     }
     return manager.focused.get() === null;
   };
-  /** After the swap, focus moves to the first title (a choice from a menu is "done"). */
+  /**
+   * After the swap, focus moves to the first title – only when the change came
+   * from the going grid (no-match "Reset Filters"). A choice from a pill's
+   * sheet returns to that pill, which then shows the choice.
+   */
   let focusGridAfterSwap = false;
-  const change = (next: LibraryFilters, focusGrid = false): void => {
+  const change = (next: LibraryFilters): void => {
     if (sameFilters(next, filters())) return;
-    focusGridAfterSwap = focusGrid;
+    focusGridAfterSwap = false;
     setFilters(next);
     saveFilters(platform.storage, session.profileId, kind, next);
   };
@@ -286,7 +290,13 @@ export function LibraryScreen(props: ScreenProps<ScreenParams['library']>): JSX.
         preferredChild={focusNav ? 0 : 2}
         onBack={onBack}
       >
-        <TopNav active={kind} visible={atTop()} />
+        <TopNav
+          active={kind}
+          visible={atTop()}
+          onReveal={() => {
+            gridApi?.scrollToTop();
+          }}
+        />
         <FilterBar
           filters={filters()}
           onChange={change}
@@ -342,7 +352,7 @@ export function LibraryScreen(props: ScreenProps<ScreenParams['library']>): JSX.
         years={years.data ?? []}
         onClose={() => setMenu(null)}
         onChange={(next) => {
-          change(next, true);
+          change(next);
         }}
       />
       <ItemMenu

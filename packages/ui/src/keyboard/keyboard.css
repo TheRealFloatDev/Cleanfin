@@ -140,6 +140,16 @@
   opacity: 0;
 }
 
+/*
+ * Empty field: the caret sits on the placeholder's first letter and takes no
+ * width (negative margin = its width), so the placeholder starts exactly
+ * where typed text starts.
+ */
+.cf-textfield__caret.cf-textfield__caret--lead {
+  position: relative; /* painted above the placeholder */
+  margin: 0 -3px 0 0;
+}
+
 .cf-textfield.is-active .cf-textfield__caret {
   animation: cf-caret-blink 1060ms steps(1, end) infinite;
 }

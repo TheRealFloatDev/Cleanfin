@@ -1,4 +1,10 @@
-import type { MediaItem, MediaSource, MediaStream } from '@cleanfin/core';
+import {
+  describeAudioTrack,
+  sensibleTrackTitle,
+  type MediaItem,
+  type MediaSource,
+  type MediaStream,
+} from '@cleanfin/core';
 
 /**
  * Pure, UI-free helpers about items (progress, labels, quality badges). No
@@ -127,8 +133,44 @@ const RANGE_LABEL: Record<string, string> = {
   DOVIInvalid: 'HDR10',
 };
 
+/**
+ * One audio line, built like the video line: `Language · Title · Codec ·
+ * Channels · Atmos`. The server's `DisplayTitle` ("AAC - Stereo - Standard")
+ * is not used; the stream's own title only when {@link sensibleTrackTitle}
+ * keeps it. `languageName`: localised name of a normalised code (`undefined`
+ * for undetermined).
+ */
+export function audioLine(
+  stream: MediaStream,
+  languageName: (code: string) => string | undefined = (code) => code.toUpperCase(),
+): string {
+  const track = describeAudioTrack(stream);
+  const code = track.language?.toLowerCase();
+  const language =
+    code && code !== 'und' && code !== 'zxx' ? languageName(track.language ?? code) : undefined;
+  const title = sensibleTrackTitle(track.title, [
+    language,
+    track.language,
+    track.codec,
+    track.channels,
+  ]);
+  return [
+    language,
+    title,
+    track.codec,
+    track.channels,
+    track.atmos ? 'Atmos' : undefined,
+    track.dtsX ? 'DTS:X' : undefined,
+  ]
+    .filter((p): p is string => typeof p === 'string' && p.length > 0)
+    .join(' · ');
+}
+
 /** Technical summary of the first media source, for the detail page's file info. */
-export function fileInfo(item: MediaItem): FileInfo | undefined {
+export function fileInfo(
+  item: MediaItem,
+  languageName?: (code: string) => string | undefined,
+): FileInfo | undefined {
   const source = item.mediaSources[0];
   if (!source) return undefined;
   const video = videoStream(source);
@@ -142,7 +184,7 @@ export function fileInfo(item: MediaItem): FileInfo | undefined {
     video: videoParts.length > 0 ? videoParts.join(' · ') : undefined,
     audio: source.streams
       .filter((s) => s.type === 'audio')
-      .map((s) => s.displayTitle ?? [s.language, upper(s.codec)].filter(Boolean).join(' · '))
+      .map((s) => audioLine(s, languageName))
       .filter((s) => s.length > 0),
     subtitles: source.streams
       .filter((s) => s.type === 'subtitle')

@@ -79,6 +79,34 @@ interface CardShellProps {
   overlay?: JSX.Element;
 }
 
+/** Side padding of the no-artwork title (`.cf-card__fallback`). */
+const FALLBACK_PADDING = 24;
+/** Font sizes of the no-artwork title steps (cards.css) and a generous average glyph advance. */
+const FALLBACK_STEPS = [
+  { size: 26, step: undefined },
+  { size: 21, step: 's' },
+] as const;
+// Measured: German words in semibold Inter average 0.54–0.58 em per glyph.
+const GLYPH_EM = 0.58;
+
+/**
+ * Size step of the no-artwork title, estimated from its longest word (no
+ * measuring, no layout reads): lines break only between words, so the title
+ * shrinks until its longest word fits one line – "außergewöhnlich" on a
+ * poster never splits into "außergewöhnli / ch". `xs`: even the smallest
+ * step is too wide; only then may a single word break.
+ */
+export function fallbackTitleStep(title: string, tileWidth: number): 's' | 'xs' | undefined {
+  const inner = tileWidth - 2 * FALLBACK_PADDING;
+  const longest = title
+    .split(/[\s\u2010-\u2015/-]+/)
+    .reduce((max, word) => Math.max(max, Array.from(word).length), 0);
+  for (const { size, step } of FALLBACK_STEPS) {
+    if (longest * size * GLYPH_EM <= inner) return step;
+  }
+  return 'xs';
+}
+
 /**
  * Shared tile structure. Focus changes only toggle a class; the frame scales
  * via `transform` and the glow/shadow/sheen layers fade via `opacity`. The
@@ -94,6 +122,7 @@ function CardShell(props: CardShellProps): JSX.Element {
     const src = props.image?.src;
     return !src || failed() === src;
   };
+  const titleStep = (): 's' | 'xs' | undefined => fallbackTitleStep(props.title, props.width);
   return (
     <div
       {...props.rest}
@@ -135,7 +164,14 @@ function CardShell(props: CardShellProps): JSX.Element {
         />
         <Show when={noArt()}>
           <div class="cf-card__fallback" aria-hidden="true">
-            <span class="cf-card__fallback-title">{props.title}</span>
+            <span
+              class={cx(
+                'cf-card__fallback-title',
+                titleStep() && `cf-card__fallback-title--${String(titleStep())}`,
+              )}
+            >
+              {props.title}
+            </span>
           </div>
         </Show>
         {props.overlay}

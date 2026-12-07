@@ -17,6 +17,7 @@ import {
   railSectionHeight,
   Skeleton,
   tile,
+  type RailListApi,
   type RailListSection,
 } from '@cleanfin/ui';
 import { useQuery } from '@tanstack/solid-query';
@@ -53,6 +54,7 @@ import {
 } from '../../data/queries';
 import { useRefreshOnReturn } from '../../data/refresh';
 import { useI18n } from '../../i18n';
+import { languageName } from '../../player/format';
 import {
   onScreenDeactivate,
   useRouter,
@@ -73,8 +75,12 @@ import { seriesMainAction } from './series';
 import { EPISODES_SECTION_HEIGHT, SeriesEpisodes } from './SeriesEpisodes';
 import './detail.css';
 
-/** Height of the header section; the next section peeks in below it. */
-export const DETAIL_HEADER_HEIGHT = 860;
+/**
+ * Height of the header section: the full stage, so the next section starts
+ * below the fold (no heading peeking in at the bottom edge). The header's
+ * content sits at its bottom (detail.css `.detail-header`).
+ */
+export const DETAIL_HEADER_HEIGHT = 1080;
 /** y where a focused lower section is held. */
 const DETAIL_ANCHOR = 150;
 const CAST_LIMIT = 24;
@@ -91,7 +97,8 @@ type SectionKey = 'header' | 'episodes' | 'cast' | 'similar' | 'collection' | 'f
  * the header away (RailList: transform + opacity only).
  */
 export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.Element {
-  const { t, formatDuration } = useI18n();
+  const i18n = useI18n();
+  const { t, formatDuration } = i18n;
   const screen = useScreen<'detail'>();
   const session = useActiveSession();
   const router = useRouter();
@@ -180,7 +187,22 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
       ? (collection.data ?? []).map((m) => backdropUrl(session.api, m)).find(Boolean)
       : undefined);
 
+  const manager = useFocusManager();
   const [scrolled, setScrolled] = createSignal(false);
+  let listApi: RailListApi | undefined;
+  /**
+   * Back (the app's model, as on Home): scrolled down → first back to the top
+   * with the focus on the main action; a second Back leaves the page. A page
+   * opened at an episode (search hit) starts there: Back from the episodes
+   * leaves at once.
+   */
+  const onBack = (): boolean => {
+    if (!scrolled() || !listApi) return false;
+    if (params.episode !== undefined && listApi.focusedKey() === 'episodes') return false;
+    listApi.scrollToTop();
+    manager.focus('detail-play');
+    return true;
+  };
   const [menu, setMenu] = createSignal<{ item: MediaItem; season?: MediaItem } | null>(null);
 
   onScreenDeactivate(() => {
@@ -196,7 +218,7 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
   );
   const info = createMemo(() => {
     const current = item();
-    return current ? fileInfo(current) : undefined;
+    return current ? fileInfo(current, (code) => languageName(code, i18n)) : undefined;
   });
   const sectionKeys = createMemo<SectionKey[]>(
     () => {
@@ -241,7 +263,6 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
 
   // Opened for one episode (search hit): once its rail is there, the episode gets the
   // focus – unless the user already moved on this page.
-  const manager = useFocusManager();
   let episodeFocused = params.episode === undefined;
   if (!episodeFocused) {
     const USER_INPUT = ['keydown', 'pointerdown', 'wheel'] as const;
@@ -678,7 +699,7 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
       <DetailBackdrop ref={sharedTarget} src={backdrop()} dimmed={scrolled()} />
       <Switch
         fallback={
-          <FocusGroup orientation="vertical" class="detail__focus">
+          <FocusGroup orientation="vertical" class="detail__focus" onBack={onBack}>
             <RailList
               id="detail-sections"
               class="detail__sections"
@@ -686,6 +707,9 @@ export function DetailScreen(props: ScreenProps<ScreenParams['detail']>): JSX.El
               anchor={DETAIL_ANCHOR}
               overscan={600}
               onFocusChange={(focus) => setScrolled(focus.sectionIndex > 0)}
+              apiRef={(api) => {
+                listApi = api;
+              }}
             />
           </FocusGroup>
         }

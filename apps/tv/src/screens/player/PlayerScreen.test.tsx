@@ -336,6 +336,35 @@ describe('PlayerScreen', () => {
     expect(t.invalidate).toHaveBeenCalledWith({ queryKey: ['profile', 'srv1:anna'] });
   });
 
+  it('a pointer resting on the scrub bar does not keep the OSD and preview up', async () => {
+    const t = await mount();
+    await t.playing();
+    const bar = t.q('player-scrubbar');
+    if (!bar) throw new Error('no scrub bar');
+    // jsdom has no layout: give the bar its stage geometry.
+    bar.getBoundingClientRect = () => ({ left: 96, width: 1728 }) as DOMRect;
+    const move = (x: number): void => {
+      bar.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: x, clientY: 980 }));
+      bar.dispatchEvent(new MouseEvent('mouseenter', { clientX: x, clientY: 980 }));
+      bar.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: 980 }));
+    };
+    move(900);
+    await tick();
+    expect(osdVisible(t.host)).toBe(true);
+    expect(t.host.querySelector('.osd')?.classList.contains('is-previewing')).toBe(true);
+    // Moving keeps it up …
+    await tick(2000);
+    move(910);
+    await tick(2000);
+    expect(osdVisible(t.host)).toBe(true);
+    // … a repeated event at the same spot (layout changed under the pointer) does not.
+    move(910);
+    // At rest: hidden after the normal idle time, the preview with it.
+    await tick(1300);
+    expect(osdVisible(t.host)).toBe(false);
+    expect(t.host.querySelector('.osd')?.classList.contains('is-previewing')).toBe(false);
+  }, 10_000);
+
   it('keeps the OSD while paused and leaves on Back', async () => {
     const t = await mount();
     await t.playing();

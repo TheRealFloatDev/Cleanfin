@@ -25,6 +25,7 @@ vi.mock('@cleanfin/core', async (importOriginal) => {
     getItem: vi.fn((_s: unknown, id: string) => Promise.resolve(item(id))),
     getNextEpisode: vi.fn(() => Promise.resolve(undefined)),
     getSeasons: vi.fn(() => Promise.resolve([])),
+    checkAccessToken: vi.fn(() => Promise.resolve('valid')),
   };
 });
 
@@ -135,6 +136,28 @@ describe('HomeScreen', () => {
     press('Escape');
     await wait();
     expect(host.querySelector('[data-testid="exit-prompt"]')).not.toBeNull();
+  });
+
+  it('pointer: the top edge brings the hidden top bar back (keys: no edge zone)', async () => {
+    const host = await startHome();
+    press('ArrowDown');
+    await wait();
+    press('ArrowDown');
+    await wait(20);
+    expect(topBar(host)?.classList.contains('is-hidden')).toBe(true);
+    // Keys: no hover zone.
+    expect(host.querySelector('[data-testid="topnav-edge"]')).toBeNull();
+    // The pointer moves somewhere on the rows (pointer mode), then to the top edge.
+    document.body.dispatchEvent(
+      new MouseEvent('mousemove', { bubbles: true, clientX: 900, clientY: 900 }),
+    );
+    await wait();
+    const edge = host.querySelector('[data-testid="topnav-edge"]');
+    expect(edge).not.toBeNull();
+    edge?.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 900, clientY: 4 }));
+    await wait(20);
+    expect(topBar(host)?.classList.contains('is-hidden')).toBe(false);
+    expect(host.querySelector('[data-testid="topnav-edge"]')).toBeNull();
   });
 });
 
@@ -277,5 +300,59 @@ describe('HomeScreen start focus', () => {
     for (let i = 0; i < 6; i++) await wait(10);
     expect(host.querySelector('[data-testid="home-error"]')).toBeNull();
     expect(focused(host)?.getAttribute('aria-label')).toContain('Resume One');
+  });
+
+  describe('nothing loads and every request fails without HTTP status', () => {
+    const failAll = (): void => {
+      const fail = (): Promise<never> =>
+        Promise.reject(new core.NetworkError('Failed to fetch', { url: 'http://jf.local' }));
+      vi.mocked(core.getLibraries).mockImplementation(fail);
+      vi.mocked(core.getResumeItems).mockImplementation(fail);
+      vi.mocked(core.getNextUp).mockImplementation(fail);
+      vi.mocked(core.getFavorites).mockImplementation(fail);
+      vi.mocked(core.getItems).mockImplementation(fail);
+    };
+    afterEach(() => {
+      vi.mocked(core.getLibraries).mockImplementation(() =>
+        Promise.resolve([library('movies', 'movies', 'Movies')]),
+      );
+      vi.mocked(core.getResumeItems).mockImplementation(() =>
+        Promise.resolve(pageOf([item('r1', { name: 'Resume One' })])),
+      );
+      vi.mocked(core.getNextUp).mockImplementation(() => Promise.resolve(pageOf([])));
+      vi.mocked(core.getFavorites).mockImplementation(() => Promise.resolve(pageOf([])));
+      vi.mocked(core.getItems).mockImplementation(() => Promise.resolve(pageOf([])));
+      vi.mocked(core.checkAccessToken).mockImplementation(() => Promise.resolve('valid'));
+    });
+
+    it('server reachable but the token fails (proxy 401 without CORS): signed out like a 401', async () => {
+      failAll();
+      vi.mocked(core.checkAccessToken).mockImplementation(() => Promise.resolve('suspect'));
+      const host = await startHome();
+      let sawError = false;
+      for (
+        let i = 0;
+        i < 30 && host.querySelector('[data-testid="screen-profiles"]') === null;
+        i++
+      ) {
+        await wait(50);
+        if (host.querySelector('[data-testid="home-error"]')) sawError = true;
+      }
+      // Never the generic "Home could not be loaded": straight to "Who's watching?", marked signed out.
+      expect(sawError).toBe(false);
+      expect(host.querySelector('[data-testid="screen-profiles"]')).not.toBeNull();
+      expect(services?.profileStore.get().activeProfileId).toBeNull();
+      expect(host.textContent).toContain('Signed out');
+    });
+
+    it('server unreachable: the generic error stays', async () => {
+      failAll();
+      vi.mocked(core.checkAccessToken).mockImplementation(() => Promise.resolve('unreachable'));
+      const host = await startHome();
+      await wait(1200);
+      for (let i = 0; i < 3; i++) await wait(10);
+      expect(host.querySelector('[data-testid="home-error"]')).not.toBeNull();
+      expect(services?.profileStore.get().activeProfileId).toBe('srv1:anna');
+    });
   });
 });

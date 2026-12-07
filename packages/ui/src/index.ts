@@ -86,7 +86,12 @@ export { Artwork, ArtworkFadeProvider, resolveRadius } from './image/Artwork';
 export type { ArtworkProps } from './image/Artwork';
 
 // Views
-export { CARD_RADIUS, LandscapeCardView, PosterCardView } from './components/cards';
+export {
+  CARD_RADIUS,
+  fallbackTitleStep,
+  LandscapeCardView,
+  PosterCardView,
+} from './components/cards';
 export type {
   CardImage,
   CardViewBaseProps,

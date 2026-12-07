@@ -342,19 +342,21 @@ export function mainPage(ctx: PagesContext): SettingsPage {
       page: () => subtitleStylePage(ctx),
     }),
 
-    // ---- Profile
+    // ---- Profile: who is signed in where (information only), then the actions.
     {
       key: 'profile',
+      info: true,
       section: () => t('settingsScreen.sections.profile'),
       label: () => ctx.profile()?.userName ?? '',
       value: () => ctx.profile()?.serverName,
       valueIcon: () => (ctx.profile()?.insecure ? IconUnlocked : undefined),
-      aside: ctx.profileAside,
     },
     {
       key: 'switchProfile',
       label: () => t('settingsScreen.profile.switch'),
       description: () => t('settingsScreen.profile.switchDescription'),
+      // The profile card (avatar, server, version, "not encrypted").
+      aside: ctx.profileAside,
       onSelect: () => {
         ctx.switchProfile();
       },

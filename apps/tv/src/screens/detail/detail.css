@@ -107,10 +107,11 @@
 
 /* ---- Header -------------------------------------------------------------------------- */
 
+/* The section is the full stage (DETAIL_HEADER_HEIGHT 1080); its content ends 284 px above the bottom edge. */
 .detail-header {
   position: absolute;
   left: var(--cf-safe-area-x);
-  bottom: 64px;
+  bottom: 284px;
   width: 1000px;
 }
 

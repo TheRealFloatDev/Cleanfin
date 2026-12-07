@@ -40,7 +40,7 @@ export function SettingsList(props: SettingsListProps): JSX.Element {
 
   const preferred = (): number | undefined => {
     if (!props.page.choice) return undefined;
-    const visible = props.page.rows.filter((row) => row.hidden?.() !== true);
+    const visible = props.page.rows.filter((row) => row.hidden?.() !== true && row.info !== true);
     const index = visible.findIndex((row) => row.checked?.() === true);
     return index >= 0 ? index : undefined;
   };
@@ -66,14 +66,25 @@ export function SettingsList(props: SettingsListProps): JSX.Element {
                 <Show when={row.section?.()}>
                   {(section) => <div class="st-list__section">{section()}</div>}
                 </Show>
-                <Row
-                  row={row}
-                  checks={props.page.choice === true}
-                  onFocus={(el, reason) => {
-                    reveal(el, reason);
-                    props.onRowFocus(row);
-                  }}
-                />
+                <Show
+                  when={row.info !== true}
+                  fallback={
+                    <div class="st-row st-row--info" data-testid={`settings-row-${row.key}`}>
+                      <div class="st-row__content">
+                        <RowContent row={row} checks={false} />
+                      </div>
+                    </div>
+                  }
+                >
+                  <Row
+                    row={row}
+                    checks={props.page.choice === true}
+                    onFocus={(el, reason) => {
+                      reveal(el, reason);
+                      props.onRowFocus(row);
+                    }}
+                  />
+                </Show>
               </Show>
             )}
           </For>
@@ -102,7 +113,31 @@ function Row(props: {
         : undefined;
     },
   });
-  const content = (): JSX.Element => (
+  const content = (): JSX.Element => <RowContent row={props.row} checks={props.checks} />;
+  return (
+    <div
+      ref={(element) => {
+        el = element;
+        focusable.ref(element);
+      }}
+      class="st-row"
+      classList={{ 'st-row--spaced': props.row.spaced === true }}
+      role={props.checks ? 'menuitemradio' : 'button'}
+      aria-checked={props.checks ? (props.row.checked?.() ? 'true' : 'false') : undefined}
+      data-testid={`settings-row-${props.row.key}`}
+    >
+      <div class="st-row__content">{content()}</div>
+      <div class="st-row__fill" aria-hidden="true">
+        <div class="st-row__plate" />
+        <div class="st-row__content">{content()}</div>
+      </div>
+    </div>
+  );
+}
+
+/** Label, value and markers of a row (rendered twice by focusable rows: plain and on the plate). */
+function RowContent(props: { row: SettingsRow; checks: boolean }): JSX.Element {
+  return (
     <>
       <Show when={props.checks}>
         <span class="st-row__check" aria-hidden="true">
@@ -129,24 +164,5 @@ function Row(props: {
         <IconChevronRight size={28} class="st-row__chevron" />
       </Show>
     </>
-  );
-  return (
-    <div
-      ref={(element) => {
-        el = element;
-        focusable.ref(element);
-      }}
-      class="st-row"
-      classList={{ 'st-row--spaced': props.row.spaced === true }}
-      role={props.checks ? 'menuitemradio' : 'button'}
-      aria-checked={props.checks ? (props.row.checked?.() ? 'true' : 'false') : undefined}
-      data-testid={`settings-row-${props.row.key}`}
-    >
-      <div class="st-row__content">{content()}</div>
-      <div class="st-row__fill" aria-hidden="true">
-        <div class="st-row__plate" />
-        <div class="st-row__content">{content()}</div>
-      </div>
-    </div>
   );
 }

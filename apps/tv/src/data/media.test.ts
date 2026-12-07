@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { item, userData } from './fixtures';
-import { itemProgress, remainingSeconds, resumePosition } from './media';
+import type { MediaStream } from '@cleanfin/core';
+import { item, source, userData } from './fixtures';
+import { fileInfo, itemProgress, remainingSeconds, resumePosition } from './media';
 
 const movie = (data: Parameters<typeof userData>[0]) =>
   item('m1', { durationSeconds: 6000, userData: userData(data) });
@@ -38,5 +39,46 @@ describe('progress and resume position', () => {
     expect(itemProgress(m)).toBe(0.56);
     expect(resumePosition(m)).toBe(3360);
     expect(remainingSeconds(m)).toBe(2640);
+  });
+});
+
+describe('file info', () => {
+  const audio = (patch: Partial<MediaStream>): MediaStream => ({
+    index: 1,
+    type: 'audio',
+    isDefault: true,
+    isForced: false,
+    isExternal: false,
+    ...patch,
+  });
+  const names: Record<string, string> = { eng: 'Englisch', deu: 'Deutsch' };
+  const info = (...streams: MediaStream[]) =>
+    fileInfo(item('m1', { mediaSources: [source({ streams })] }), (code) => names[code]);
+
+  it('builds audio lines from language, codec and channels instead of the display title', () => {
+    expect(
+      info(
+        audio({
+          language: 'eng',
+          codec: 'aac',
+          channels: 2,
+          channelLayout: 'stereo',
+          displayTitle: 'AAC - Stereo - Standard',
+        }),
+        audio({
+          index: 2,
+          language: 'ger',
+          codec: 'eac3',
+          channels: 6,
+          title: 'IsoMedia File Produced by Google, 5-11-2011',
+          displayTitle: 'IsoMedia File Produced by Google, 5-11-2011 - Deutsch - Dolby Digital+',
+        }),
+        audio({ index: 3, codec: 'ac3', channels: 6, title: 'Commentary' }),
+      )?.audio,
+    ).toEqual([
+      'Englisch · AAC · Stereo',
+      'Deutsch · Dolby Digital+ · 5.1',
+      'Commentary · Dolby Digital · 5.1',
+    ]);
   });
 });

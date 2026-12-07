@@ -1,10 +1,11 @@
 import { getUserAvatarUrl } from '@cleanfin/core';
-import { FocusGroup, useFocusManager } from '@cleanfin/focus';
+import { FocusGroup, useFocusManager, useInputMode } from '@cleanfin/focus';
 import { IconSearch, IconSettings, IconUser, TopBar, type TopBarItem } from '@cleanfin/ui';
-import type { JSX } from 'solid-js';
+import { Show, type JSX } from 'solid-js';
 import { useI18n } from '../i18n';
 import { useRouter } from '../router';
 import { useProfiles, useSession } from '../session';
+import './shell.css';
 
 export type NavKey = 'home' | 'movies' | 'shows' | 'search' | 'settings' | 'profile';
 
@@ -18,6 +19,12 @@ export interface TopNavProps {
   visible?: boolean;
   /** Visible but not reachable yet (e.g. while the first row loads). Default true. */
   focusable?: boolean;
+  /**
+   * Pointer only: while the bar is hidden (content scrolled), a thin zone at
+   * the top edge calls this when the pointer reaches it – the screen scrolls
+   * back to the top, which brings the bar back.
+   */
+  onReveal?: () => void;
 }
 
 /**
@@ -33,6 +40,7 @@ export function TopNav(props: TopNavProps): JSX.Element {
   const router = useRouter();
   const profiles = useProfiles();
   const session = useSession();
+  const inputMode = useInputMode();
 
   const avatar = (): string | undefined => {
     const s = session();
@@ -85,15 +93,27 @@ export function TopNav(props: TopNavProps): JSX.Element {
   };
 
   return (
-    <FocusGroup orientation="horizontal" disabled={props.focusable === false} class="cf-topnav">
-      <TopBar
-        id={TOP_NAV_ID}
-        items={items()}
-        active={props.active}
-        visible={props.visible !== false}
-        onSelect={select}
-      />
-    </FocusGroup>
+    <>
+      <FocusGroup orientation="horizontal" disabled={props.focusable === false} class="cf-topnav">
+        <TopBar
+          id={TOP_NAV_ID}
+          items={items()}
+          active={props.active}
+          visible={props.visible !== false}
+          onSelect={select}
+        />
+      </FocusGroup>
+      <Show when={props.onReveal && props.visible === false && inputMode() === 'pointer'}>
+        <div
+          class="cf-topnav__edge"
+          aria-hidden="true"
+          data-testid="topnav-edge"
+          onMouseMove={() => {
+            props.onReveal?.();
+          }}
+        />
+      </Show>
+    </>
   );
 }
 

@@ -114,6 +114,19 @@ export function ProfilesScreen(): JSX.Element {
   };
 
   /**
+   * Back: reached via Settings → "Switch Profile", return to the profile that
+   * was active (if it is still here and signed in). Otherwise (cold start)
+   * Back falls through to the screen: "Exit Cleanfin?".
+   */
+  const backToPrevious = (): boolean => {
+    const id = profiles.returnTo();
+    const previous = id ? list().find((p) => p.id === id) : undefined;
+    if (!previous || expired.has(previous.id) || leaving()) return false;
+    profiles.select(previous.id);
+    return true;
+  };
+
+  /**
    * The confirmation replaces the menu: close the sheet first, open the
    * dialog once its focus scope is gone, so Back from the dialog lands on the
    * profile again (one step) and the panels never stack.
@@ -149,6 +162,7 @@ export function ProfilesScreen(): JSX.Element {
           gap={GAP}
           preferred={preferred()}
           testId="profile-row"
+          onBack={backToPrevious}
         >
           <For each={list()}>
             {(profile) => (

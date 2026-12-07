@@ -24,9 +24,10 @@ export interface HeroFormat {
 /**
  * Maps an item to hero content.
  *
- * - Episode: the show's logo/title, meta `S2 · E4 Title · rating`, the episode's overview.
- * - Movie: `year · runtime · rating`. Show: `year · rating`.
- * - Badges (4K, HDR/Dolby Vision, Atmos) only if the item carries stream
+ * - Episode: the show's logo/title, meta `S2 · E4 Title`, the episode's overview.
+ * - Movie: `year · runtime`. Show: `year`.
+ * - Badges: the rating (as on the detail page), then 4K, HDR/Dolby Vision,
+ *   Atmos – those only if the item carries stream
  *   info – list items usually do not; `details` (e.g. prefetched) is used when
  *   given, nothing is loaded for it.
  */
@@ -47,14 +48,16 @@ export function heroFromItem(
       meta.push(format.duration(item.durationSeconds));
     }
   }
-  if (item.officialRating) meta.push(item.officialRating);
   const source = details?.id === item.id ? details : item;
+  // The rating is a badge, as on the detail page – first, before 4K/HDR/Atmos.
+  const badges: string[] = [...qualityBadges(source)];
+  if (item.officialRating) badges.unshift(item.officialRating);
   return {
     key: item.id,
     title: item.kind === 'Episode' ? (item.seriesName ?? item.name) : item.name,
     logo: logoUrl(host, item),
     meta,
-    badges: qualityBadges(source),
+    badges,
     overview: item.overview ?? source.overview,
     backdrop: backdropUrl(host, item),
   };

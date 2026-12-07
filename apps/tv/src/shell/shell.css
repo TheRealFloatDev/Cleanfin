@@ -76,3 +76,13 @@
 .cf-exit__panel .cf-row {
   justify-content: center;
 }
+
+/* Pointer only: the top edge above a hidden top bar (TopNav onReveal). */
+.cf-topnav__edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 28px;
+  z-index: var(--cf-z-top-bar);
+}

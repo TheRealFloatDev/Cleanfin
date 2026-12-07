@@ -575,12 +575,20 @@
   margin-left: var(--cf-space-3);
 }
 
+/*
+ * One height for every tab, so the sheet (and the tab row) never moves when
+ * Left/Right switches tabs: the tallest tab, a full ScrollMenu (PlayerPanel:
+ * VISIBLE_ROWS 4 × ROW 76 + MENU_PADDING 16). Shorter content sits at the top;
+ * longer lists scroll inside the menu.
+ */
 .panel__content {
   position: relative;
+  height: 320px;
   margin-top: var(--cf-space-5);
 }
 
 .panel__empty {
+  margin: 0;
   padding: var(--cf-space-6) 48px;
   font-size: var(--cf-type-body-size);
   color: var(--cf-color-text-secondary);

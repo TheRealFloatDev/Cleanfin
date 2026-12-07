@@ -99,4 +99,21 @@ describe('createTokenProbe', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(second.onRejected).not.toHaveBeenCalled();
   });
+
+  it('checkNow (a whole screen failed): one immediate check decides', async () => {
+    const rejectedNow = setup(['suspect']);
+    await expect(rejectedNow.probe.checkNow()).resolves.toBe(true);
+    expect(rejectedNow.check).toHaveBeenCalledTimes(1);
+    expect(rejectedNow.onRejected).toHaveBeenCalledTimes(1);
+    // Already rejected: no further probes, the answer stays.
+    await expect(rejectedNow.probe.checkNow()).resolves.toBe(true);
+    expect(rejectedNow.check).toHaveBeenCalledTimes(1);
+
+    const offline = setup(['unreachable']);
+    await expect(offline.probe.checkNow()).resolves.toBe(false);
+    expect(offline.onRejected).not.toHaveBeenCalled();
+    const fine = setup(['valid']);
+    await expect(fine.probe.checkNow()).resolves.toBe(false);
+    expect(fine.onRejected).not.toHaveBeenCalled();
+  });
 });

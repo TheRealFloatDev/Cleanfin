@@ -17,6 +17,13 @@ import type { AccessCheck } from '@cleanfin/core';
 export interface TokenProbe {
   /** An authenticated request failed without HTTP status. */
   report(): void;
+  /**
+   * A whole screen failed to load with status-less errors (Home's first
+   * load): check right away, once – that failed load already is the first
+   * strike. Resolves `true` if the token was rejected (`onRejected` has been
+   * called), `false` if the server is unreachable or the token works.
+   */
+  checkNow(): Promise<boolean>;
   dispose(): void;
 }
 
@@ -48,9 +55,10 @@ export function createTokenProbe(options: TokenProbeOptions): TokenProbe {
   const now = options.now ?? (() => Date.now());
 
   let busy = false;
-  let done = false;
-  /** Read through a function: `done` changes while `run` awaits. */
-  const stopped = (): boolean => done;
+  let rejected = false;
+  let disposed = false;
+  /** Read through a function: the flags change while `run` awaits. */
+  const stopped = (): boolean => rejected || disposed;
   let quietUntil = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const controller = new AbortController();
@@ -68,6 +76,18 @@ export function createTokenProbe(options: TokenProbeOptions): TokenProbe {
     }
   };
 
+  /** Verdict of the last probe: rejected (once) or a quiet period. */
+  const conclude = (result: AccessCheck): boolean => {
+    if (stopped()) return rejected;
+    if (result === 'unauthorized' || result === 'suspect') {
+      rejected = true;
+      options.onRejected();
+      return true;
+    }
+    quietUntil = now() + cooldownMs;
+    return false;
+  };
+
   const run = async (): Promise<void> => {
     await sleep(debounceMs);
     if (stopped()) return;
@@ -78,25 +98,23 @@ export function createTokenProbe(options: TokenProbeOptions): TokenProbe {
       // A real 401 on the second probe counts as well.
       result = await checkOnce();
     }
-    if (stopped()) return;
-    if (result === 'unauthorized' || result === 'suspect') {
-      done = true;
-      options.onRejected();
-      return;
-    }
-    quietUntil = now() + cooldownMs;
+    conclude(result);
   };
 
   return {
     report: () => {
-      if (done || busy || now() < quietUntil) return;
+      if (stopped() || busy || now() < quietUntil) return;
       busy = true;
       void run().finally(() => {
         busy = false;
       });
     },
+    checkNow: async () => {
+      if (stopped()) return rejected;
+      return conclude(await checkOnce());
+    },
     dispose: () => {
-      done = true;
+      disposed = true;
       clearTimeout(timer);
       controller.abort();
     },

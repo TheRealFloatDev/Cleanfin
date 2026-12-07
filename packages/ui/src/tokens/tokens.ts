@@ -23,7 +23,7 @@ export const color = {
   hairline: 'rgba(255, 255, 255, 0.14)',
   /** Solid white fill of focused primary controls. */
   fill: '#ffffff',
-  scrim: 'rgba(0, 0, 0, 0.62)',
+  scrim: 'rgba(0, 0, 0, 0.82)',
 } as const;
 
 /** 4-px based spacing scale. Keys are steps, values px. */

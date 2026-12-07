@@ -251,6 +251,7 @@ export {
   isSdhStream,
   isAudioStreamPlayable,
   requiresBurnIn,
+  sensibleTrackTitle,
   type AudioPlayability,
   type DefaultTracks,
   type TrackSelectionOptions,
