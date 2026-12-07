@@ -183,8 +183,10 @@ export { whenIdle } from './util/schedule';
 export { createSettler } from './util/settle';
 export type { Settler } from './util/settle';
 
-// UI sounds (WebAudio, synthesised)
+// UI sounds (synthesised; WebAudio or <audio> elements)
 export {
+  UI_SOUNDS,
+  UI_SOUND_BACKEND_CHOICES,
   UI_SOUND_SPECS,
   UI_SOUND_VOLUMES,
   UI_SOUND_VOLUME_GAIN,
@@ -193,10 +195,15 @@ export {
 } from './sound/engine';
 export type {
   AudioContextLike,
+  AudioElementLike,
   UiSound,
+  UiSoundBackendChoice,
+  UiSoundBackendId,
+  UiSoundDiagnostics,
   UiSoundEngine,
   UiSoundEngineOptions,
   UiSoundVolume,
 } from './sound/engine';
+export { decodeWav, encodeWav, renderTestTone, renderUiSound } from './sound/synth';
 export { createUiSoundController } from './sound/controller';
 export type { UiSoundController, UiSoundControllerOptions } from './sound/controller';

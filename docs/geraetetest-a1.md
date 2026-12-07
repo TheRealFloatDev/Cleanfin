@@ -282,14 +282,43 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
       nach 1,5 s leise (Autoplay ohne Nutzergeste muss auf webOS erlaubt sein), blendet
       beim Verlassen aus, bricht beim Player-Start sofort ab. _Notieren:_ ob Autoplay
       blockiert wird (Konsole: `NotAllowedError`).
-- [ ] **Navigationstöne: Klang und Latenz.** _Tun:_ Einstellung „Navigationstöne" an
-      (Standard), auf der Startseite mit dem Steuerkreuz durch eine Reihe gehen, am
+- [ ] **Navigationstöne: Tonausgabe prüfen (zuerst).** Beim ersten Test auf dem A1
+      waren die Töne völlig stumm, auch die Probe bei „Laut“. Die Töne können jetzt auf
+      zwei Wegen ausgegeben werden: _WebAudio_ (wie bisher) oder _Audio-Element_
+      (derselbe Weg wie Video und Titelmusik). _Tun:_
+  1. Einstellungen → Erweitert, ganz unten Abschnitt „Navigationstöne“.
+  2. „Testton (Audio-Element)“ mit OK auslösen: 1 s ansteigender Ton (440 → 660 Hz,
+     deutlich hörbar, etwa −10 dBFS – unabhängig von Lautstärke-Stufe und Schalter
+     „Navigationstöne“).
+  3. „Testton (WebAudio)“ ebenso.
+  4. Zeile „Tonausgabe“ fokussieren und den Text links ablesen (Foto): aktiver Weg,
+     WebAudio-Zustand mit Abtastrate und ob die Uhr läuft, wie viele der 4 Töne als
+     Audio-Element geladen sind (Blob-URL oder Data-URI), letzter Fehler, ob das
+     Wachhalte-Signal an ist.
+  5. „Töne abspielen über“ nacheinander auf _Audio-Element_, _WebAudio_ und
+     _Automatisch_ stellen und jeweils auf der Startseite navigieren (Bewegen, Rand,
+     OK, Zurück), dabei Lautstärke-Stufe _Laut_ und _Mittel_ probieren.
+
+  _Erwartet:_ mindestens der Audio-Element-Testton ist hörbar; _Automatisch_ wählt auf
+  dem TV das Audio-Element („Aktiv: Audio-Element (automatisch gewählt)“).
+  _Notieren (bitte vollständig zurückmelden):_ welcher Testton hörbar war (beide /
+  nur Element / nur WebAudio / keiner), über TV-Lautsprecher und über die Soundbar;
+  den kompletten Text der Zeile „Tonausgabe“ (vor und nach den Testtönen); mit welchem
+  Weg die Navigation hörbar ist und ob einzelne Töne fehlen oder verzögert kommen
+  (grob in ms: „sofort“, „merklich“, „deutlich nach dem Fokus“); ob die Soundbar beim
+  Öffnen der Einstellungen o. Ä. hörbar umschaltet oder rauscht; Konsolenfehler mit
+  `NotAllowedError`, `MediaError` oder `AudioContext`.
+
+- [ ] **Navigationstöne: Klang und Latenz.** _Tun:_ mit dem Weg, der in der Prüfung oben
+      hörbar war: auf der Startseite mit dem Steuerkreuz durch eine Reihe gehen, am
       Reihenanfang weiter nach links drücken, OK auf einer Kachel, Zurück. _Erwartet:_
-      kurzer weicher Tick beim Bewegen, etwas vollerer Doppelton bei OK, tieferer
-      fallender Ton bei Zurück, gedämpftes „Tock" am Rand; Ton und Fokus wirken
-      gleichzeitig (kein hörbarer Versatz), kein Knacksen, auch nicht beim ersten
-      Tastendruck nach 10 s Pause (dann wird der Audio-Kontext erst geweckt).
-      _Notieren:_ spürbare Verzögerung, Knackser, zu laut/zu leise je Stufe.
+      kurzer weicher Tick (etwa 55 ms) beim Bewegen, etwas vollerer Doppelton bei OK,
+      tieferer fallender Ton bei Zurück, gedämpftes „Tock“ am Rand; Ton und Fokus
+      wirken gleichzeitig, kein Knacksen. Die Ausgabe bleibt außerhalb des Players
+      dauerhaft wach (unhörbares Signal bei etwa −90 dBFS), daher auch nach einer
+      Minute Pause kein verschluckter erster Ton. _Notieren:_ spürbare Verzögerung je
+      Weg (Audio-Element ist vermutlich etwas träger), Knackser, zu laut/zu leise je
+      Stufe (Spitzenpegel: Leise −18, Mittel −12, Laut −6 dBFS).
 - [ ] **Navigationstöne: Taste gehalten.** _Tun:_ Steuerkreuz in einer langen Reihe
       oder in den Einstellungen gedrückt halten. _Erwartet:_ gleichmäßiges, leiseres
       Ticken (höchstens etwa alle 70 ms), am Ende genau ein „Tock". _Notieren:_ ob
@@ -298,15 +327,22 @@ Dynamikumfang, verlorene Bilder, Startzeit (OK → erstes Bild).
       TV-Lautsprecher, einmal über eine Soundbar/AVR per (e)ARC, dort mit
       Audioausgabe „PCM" und mit „Passthrough/Auto" (Erweitert → Passthrough an).
       Lautstärke-Stufen Leise/Mittel/Laut durchprobieren (die Wahl spielt eine Probe).
-      _Erwartet:_ überall hörbar, aber deutlich leiser als Filmton; bei Passthrough
-      keine Aussetzer oder Umschaltgeräusche der Soundbar (der Ton ist Stereo-PCM).
+      _Erwartet:_ überall hörbar, aber leiser als Filmton; bei Passthrough keine
+      Aussetzer oder Umschaltgeräusche der Soundbar (der Ton ist Stereo-PCM, 48 kHz).
+      Das Wachhalte-Signal darf nicht hörbar sein (Soundbar laut stellen, Ohr an den
+      Lautsprecher: kein Rauschen, das beim Öffnen des Players verschwindet).
       _Notieren:_ Ausgabe-Einstellung des TVs, ob die Soundbar beim ersten Ton
-      umschaltet/klickt oder den Anfang verschluckt.
+      umschaltet/klickt oder den Anfang verschluckt, ob ein Rauschen hörbar ist.
 - [ ] **Navigationstöne: still im Player und mit Zeiger.** _Tun:_ Film starten,
       OSD/Panel mit dem Steuerkreuz bedienen, mit Zurück verlassen; danach mit der
       Magic Remote zeigen und klicken. _Erwartet:_ im Player und beim Verlassen kein
       Ton, Filmton (auch Passthrough/Dolby) ungestört; Zeigen und Klicken sind still.
       Nach „Navigationstöne: Aus" ist auch das Steuerkreuz still.
+- [ ] **Navigationstöne und Titelmusik.** _Tun:_ Titelmusik an, M8-Detailseite öffnen,
+      während die Musik läuft mit dem Steuerkreuz navigieren (Weg _Audio-Element_ und
+      _WebAudio_). _Erwartet:_ Musik läuft ungestört weiter, Töne liegen darüber.
+      _Notieren:_ ob die Musik stockt, abbricht oder leiser wird (auf webOS spielen hier
+      mehrere `<audio>`-Elemente gleichzeitig – das ist nur am Gerät prüfbar).
 
 ## 10. Ergebnis
 

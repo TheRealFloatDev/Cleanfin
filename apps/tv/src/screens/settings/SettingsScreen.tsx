@@ -7,7 +7,13 @@ import {
 } from '@cleanfin/core';
 import { FocusGroup, useFocusManager } from '@cleanfin/focus';
 import type { WebosPlatform } from '@cleanfin/platform';
-import { animate, Dialog, IconInfo, type MotionKeyframe } from '@cleanfin/ui';
+import {
+  animate,
+  Dialog,
+  IconInfo,
+  type MotionKeyframe,
+  type UiSoundDiagnostics,
+} from '@cleanfin/ui';
 import { useQuery } from '@tanstack/solid-query';
 import {
   batch,
@@ -17,6 +23,7 @@ import {
   createUniqueId,
   For,
   on,
+  onCleanup,
   onMount,
   Show,
   untrack,
@@ -36,6 +43,7 @@ import { IconUnlocked, isInsecureAddress } from '../onboarding/insecure';
 import { Avatar } from '../profiles/Avatar';
 import { ProfileEditSheet } from '../profiles/ProfileEditSheet';
 import { useToast } from '../../shell/layers';
+import { uiSounds } from '../../ui-sounds/ui-sounds';
 import type { ScreenParams } from '../params';
 import {
   advancedPage,
@@ -161,6 +169,28 @@ export function SettingsScreen(props: ScreenProps<ScreenParams['settings']>): JS
     }
   });
 
+  // The navigation sounds' diagnostics: refreshed twice a second while the
+  // Advanced page is open (the WebAudio clock check compares two readings).
+  const [uiSound, setUiSound] = createSignal<UiSoundDiagnostics | undefined>(undefined, {
+    equals: false,
+  });
+  const advancedOpen = createMemo(() => stack().some((entry) => entry.page.key === 'advanced'));
+  createEffect(() => {
+    if (!advancedOpen()) return;
+    const read = (): void => {
+      try {
+        setUiSound(uiSounds().diagnostics());
+      } catch {
+        setUiSound(undefined);
+      }
+    };
+    read();
+    const timer = setInterval(read, 500);
+    onCleanup(() => {
+      clearInterval(timer);
+    });
+  });
+
   // A still from the library behind the subtitle preview (loaded when first needed).
   const [previewWanted, setPreviewWanted] = createSignal(false);
   const previewItems = useQuery(() => ({
@@ -242,6 +272,7 @@ export function SettingsScreen(props: ScreenProps<ScreenParams['settings']>): JS
     restartPending,
     profile,
     device,
+    uiSound,
     profileAside,
     subtitleAside,
     push,

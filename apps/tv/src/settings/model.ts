@@ -15,6 +15,16 @@ export type SubtitlePosition = 'low' | 'middle' | 'high';
 export type ReduceMotionSetting = 'system' | 'on' | 'off';
 /** Volume step of the navigation sounds. */
 export type UiSoundVolumeSetting = 'low' | 'medium' | 'high';
+/**
+ * How the navigation sounds are played: `auto` picks per platform (TVs: audio
+ * elements; browser: WebAudio if it really runs), or forced.
+ */
+export type UiSoundBackendSetting = 'auto' | 'webaudio' | 'element';
+export const UI_SOUND_BACKEND_OPTIONS: readonly UiSoundBackendSetting[] = [
+  'auto',
+  'webaudio',
+  'element',
+];
 /** Same values as `DolbyVisionMkvStrategy` in `@cleanfin/core`. */
 export type DolbyVisionMkvSetting = 'remux' | 'hdr10Fallback' | 'directPlay';
 /** "Still watching?" after this many automatically started episodes; `0` = never ask. */
@@ -56,6 +66,8 @@ export interface AdvancedSettings {
   readonly statsOverlay: boolean;
   /** Buffer to build up after a stall (core `rebufferTargetSeconds`); `0` = off. */
   readonly rebufferSeconds: RebufferSetting;
+  /** Audio path of the navigation sounds (diagnostics on the TV). */
+  readonly uiSoundBackend: UiSoundBackendSetting;
 }
 
 export interface Settings {
@@ -111,6 +123,7 @@ export const DEFAULT_SETTINGS: Settings = {
     autoSelectBurnIn: false,
     statsOverlay: false,
     rebufferSeconds: 0,
+    uiSoundBackend: 'auto',
   },
 };
 
@@ -289,6 +302,12 @@ export function sanitize(
       autoSelectBurnIn: pick('autoSelectBurnIn', f.advanced.autoSelectBurnIn, isBoolean, advanced),
       statsOverlay: pick('statsOverlay', f.advanced.statsOverlay, isBoolean, advanced),
       rebufferSeconds: pick('rebufferSeconds', f.advanced.rebufferSeconds, isRebuffer, advanced),
+      uiSoundBackend: pick(
+        'uiSoundBackend',
+        f.advanced.uiSoundBackend,
+        oneOf(UI_SOUND_BACKEND_OPTIONS),
+        advanced,
+      ),
     },
   };
   return { settings, repaired };

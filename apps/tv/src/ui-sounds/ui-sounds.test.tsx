@@ -4,13 +4,14 @@ import {
   createUiSoundEngine,
   type AudioContextLike,
   type UiSound,
+  type UiSoundBackendChoice,
   type UiSoundEngine,
   type UiSoundVolume,
 } from '@cleanfin/ui';
 import { createRoot, createSignal } from 'solid-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSettingsStore } from '../settings';
-import { bindUiSounds, isPlayerScreen, previewUiSoundVolume } from './ui-sounds';
+import { bindUiSounds, isPlayerScreen, playUiTestTone, previewUiSoundVolume } from './ui-sounds';
 
 function memoryStorage(): KeyValueStorage {
   const data = new Map<string, string>();
@@ -29,6 +30,7 @@ function fakeEngine(initiallyEnabled = false) {
   const log: string[] = [];
   let enabled = initiallyEnabled;
   let volume: UiSoundVolume = 'medium';
+  let backend: UiSoundBackendChoice = 'auto';
   const engine: UiSoundEngine & { log: string[]; muted: boolean } = {
     log,
     get enabled() {
@@ -52,6 +54,17 @@ function fakeEngine(initiallyEnabled = false) {
     },
     setVolume: (next: UiSoundVolume) => {
       volume = next;
+    },
+    get backend() {
+      return backend;
+    },
+    setBackend: (next: UiSoundBackendChoice) => {
+      backend = next;
+    },
+    setPlatform: (id: string) => log.push(`platform:${id}`),
+    testTone: (path) => log.push(`test:${path}`),
+    diagnostics: () => {
+      throw new Error('not used');
     },
     dispose: () => undefined,
   };
@@ -114,20 +127,52 @@ function setup() {
   const engine = fakeEngine();
   const settings = createSettingsStore(memoryStorage());
   const [player, setPlayer] = createSignal(false);
+  const [hidden, setHidden] = createSignal(false);
   const target = new EventTarget();
   const controller = createRoot((d) => {
     dispose = d;
-    return bindUiSounds({ engine, settings, isPlayerActive: player, keyTarget: target });
+    return bindUiSounds({
+      engine,
+      settings,
+      isPlayerActive: player,
+      isHidden: hidden,
+      platformId: 'webos',
+      keyTarget: target,
+    });
   });
-  engine.log.length = 0; // the initial `unmute`
-  return { engine, settings, setPlayer, controller, target };
+  const initial = [...engine.log];
+  engine.log.length = 0; // the platform and the initial `unmute`
+  return { engine, settings, setPlayer, setHidden, controller, target, initial };
+}
+
+/** A fake context's `resume()` stays pending until `finishResumes()` (all of them settle together). */
+function pendingResumes(ctx: { state: string }) {
+  const pending: (() => void)[] = [];
+  return {
+    resume: vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          pending.push(() => {
+            ctx.state = 'running';
+            resolve();
+          });
+        }),
+    ),
+    finishResumes: () => {
+      for (const finish of pending.splice(0)) finish();
+    },
+  };
 }
 
 describe('app navigation sounds', () => {
   it('follow the settings live', () => {
-    const { engine, settings, controller } = setup();
+    const { engine, settings, controller, initial } = setup();
+    expect(initial).toEqual(['platform:webos', 'unmute']);
     expect(engine.enabled).toBe(true);
     expect(engine.volume).toBe('medium');
+    expect(engine.backend).toBe('auto');
+    settings.update({ advanced: { uiSoundBackend: 'element' } });
+    expect(engine.backend).toBe('element');
     controller.handle(move);
     expect(engine.log).toEqual(['play:move']);
     settings.set('uiSoundVolume', 'low');
@@ -150,49 +195,55 @@ describe('app navigation sounds', () => {
     expect(engine.log).toEqual(['mute', 'unmute', 'resume', 'play:move']);
   });
 
+  it('release the audio output while the app is hidden', () => {
+    const { engine, setHidden } = setup();
+    setHidden(true);
+    expect(engine.log).toEqual(['mute']);
+    setHidden(false);
+    expect(engine.log).toEqual(['mute', 'unmute']);
+  });
+
   it('OK that opens the player: its blip is dropped and the context ends up suspended', async () => {
-    let resolveResume: (() => void) | undefined;
     const ctx = {
       currentTime: 5,
       sampleRate: 8000,
-      state: 'suspended', // idle-suspended before the key press
-      resume: vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            resolveResume = () => {
-              ctx.state = 'running';
-              resolve();
-            };
-          }),
-      ),
+      state: 'suspended', // not started yet (e.g. a browser waiting for a gesture)
+      resume: vi.fn(),
       suspend: vi.fn(() => {
         ctx.state = 'suspended';
         return Promise.resolve();
       }),
       ...audioGraph(),
     };
+    const { resume, finishResumes } = pendingResumes(ctx);
+    ctx.resume = resume;
     const engine = createUiSoundEngine({
       createContext: () => ctx as unknown as AudioContextLike,
       enabled: true,
+      backend: 'webaudio',
     });
     const settings = createSettingsStore(memoryStorage());
+    settings.update({ advanced: { uiSoundBackend: 'webaudio' } });
     const [player, setPlayer] = createSignal(false);
     const target = new EventTarget();
     const controller = createRoot((d) => {
       dispose = d;
       return bindUiSounds({ engine, settings, isPlayerActive: player, keyTarget: target });
     });
-    target.dispatchEvent(new Event('keydown')); // OK on "Play": resume() pending
+    // Warmed up as soon as the sounds are on, with the keep-alive.
     expect(ctx.resume).toHaveBeenCalledTimes(1);
+    expect(ctx.voices).toHaveLength(1);
+    target.dispatchEvent(new Event('keydown')); // OK on "Play": asks again (a gesture)
+    const resumes = ctx.resume.mock.calls.length;
     // The blip is scheduled, then the player opens (`ctx.state` still says suspended).
     controller.handle({ type: 'select', inputMode: 'keys', repeat: false });
-    expect(ctx.voices.length).toBeGreaterThan(0);
+    expect(ctx.voices.length).toBeGreaterThan(1);
     setPlayer(true);
-    // Every scheduled voice is stopped at once and cut off from the output.
+    // Every scheduled voice and the keep-alive stop at once, cut off from the output.
     expect(ctx.voices.every((v) => v.stops.includes(0) && v.disconnected)).toBe(true);
     // Not suspended yet: the resume is still pending; the suspend follows it.
     expect(ctx.suspend).not.toHaveBeenCalled();
-    resolveResume?.();
+    finishResumes();
     await Promise.resolve();
     await Promise.resolve();
     expect(ctx.suspend).toHaveBeenCalledTimes(1);
@@ -201,11 +252,11 @@ describe('app navigation sounds', () => {
     const voices = ctx.voices.length;
     target.dispatchEvent(new Event('keydown'));
     controller.handle({ type: 'move', inputMode: 'keys', repeat: false });
-    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    expect(ctx.resume).toHaveBeenCalledTimes(resumes);
     expect(ctx.voices.length).toBe(voices);
   });
 
-  it('opening the player after idle: no sound, suspended, the idle timer does not wake it', async () => {
+  it('idle never suspends; opening the player suspends and nothing wakes it there', async () => {
     vi.useFakeTimers();
     try {
       const ctx = {
@@ -225,9 +276,10 @@ describe('app navigation sounds', () => {
       const engine = createUiSoundEngine({
         createContext: () => ctx as unknown as AudioContextLike,
         enabled: true,
-        idleSuspendMs: 10_000,
+        backend: 'webaudio',
       });
       const settings = createSettingsStore(memoryStorage());
+      settings.update({ advanced: { uiSoundBackend: 'webaudio' } });
       const [player, setPlayer] = createSignal(false);
       const target = new EventTarget();
       const controller = createRoot((d) => {
@@ -236,13 +288,17 @@ describe('app navigation sounds', () => {
       });
       target.dispatchEvent(new Event('keydown'));
       controller.handle(move);
-      await vi.advanceTimersByTimeAsync(11_000); // idle: suspended
-      expect(ctx.state).toBe('suspended');
-      target.dispatchEvent(new Event('keydown')); // OK: resume
+      await vi.advanceTimersByTimeAsync(60_000); // idle: stays awake
+      expect(ctx.state).toBe('running');
+      expect(ctx.suspend).not.toHaveBeenCalled();
+      const keepAlive = ctx.voices[0];
+      expect(keepAlive?.stops).toEqual([]);
+      target.dispatchEvent(new Event('keydown')); // OK on "Play"
       controller.handle({ type: 'select', inputMode: 'keys', repeat: false });
       setPlayer(true);
       await vi.advanceTimersByTimeAsync(0);
       expect(ctx.state).toBe('suspended');
+      expect(keepAlive?.stops).toContain(0);
       const resumes = ctx.resume.mock.calls.length;
       await vi.advanceTimersByTimeAsync(20_000);
       expect(ctx.resume.mock.calls.length).toBe(resumes);
@@ -256,6 +312,13 @@ describe('app navigation sounds', () => {
     expect(isPlayerScreen({ current: () => ({ screen: 'player' }) })).toBe(true);
     expect(isPlayerScreen({ current: () => ({ screen: 'home' }) })).toBe(false);
     expect(isPlayerScreen({ current: () => undefined })).toBe(false);
+  });
+
+  it('test tones go to the engine with their path', () => {
+    const engine = fakeEngine(false);
+    playUiTestTone('webaudio', engine);
+    playUiTestTone('element', engine);
+    expect(engine.log).toEqual(['test:webaudio', 'test:element']);
   });
 
   it('preview a volume with a sample at that volume', () => {

@@ -106,22 +106,35 @@ function fakeContext(state = 'running') {
 }
 
 const ofKind = (nodes: FakeNode[], kind: string) => nodes.filter((n) => n.kind === kind);
+/** Gains with automation: the voices (not the master bus or the keep-alive). */
+const voiceGains = (nodes: FakeNode[]) =>
+  ofKind(nodes, 'gain').filter((g) => (g.gain as FakeParam).events.length > 0);
+/** The looped keep-alive source(s). */
+const keepAlives = (nodes: FakeNode[]) => ofKind(nodes, 'noise').filter((n) => n.loop === true);
+
+/** The engine on the WebAudio backend (these tests are about it). */
+const webaudioEngine = (options: Parameters<typeof createUiSoundEngine>[0] = {}) =>
+  createUiSoundEngine({ backend: 'webaudio', ...options });
 
 describe('sound engine', () => {
-  it('creates no context while disabled', () => {
+  it('creates no context while disabled; enabling warms it up at once', () => {
     const createContext = vi.fn(() => fakeContext().asContext);
-    const engine = createUiSoundEngine({ createContext });
+    const engine = webaudioEngine({ createContext });
     engine.play('move');
     engine.resume();
+    engine.setVolume('high');
+    engine.setBackend('auto');
+    engine.setBackend('webaudio');
     expect(createContext).not.toHaveBeenCalled();
     engine.setEnabled(true);
+    expect(createContext).toHaveBeenCalledTimes(1);
     engine.resume();
     expect(createContext).toHaveBeenCalledTimes(1);
   });
 
   it('builds each sound from its partials with click-free envelopes', () => {
     const { nodes, asContext } = fakeContext();
-    const engine = createUiSoundEngine({ createContext: () => asContext, enabled: true });
+    const engine = webaudioEngine({ createContext: () => asContext, enabled: true });
     const sounds: UiSound[] = ['move', 'select', 'back', 'blocked'];
     for (const sound of sounds) {
       const before = ofKind(nodes, 'oscillator').length;
@@ -138,26 +151,29 @@ describe('sound engine', () => {
         expect(freq[0]).toMatchObject({ method: 'set', value: tone?.from });
       });
     }
-    // Every voice gain starts at 0, ramps up linearly and decays exponentially.
-    const voiceGains = ofKind(nodes, 'gain')
-      .slice(1)
-      .map((g) => (g.gain as FakeParam).events.map((e) => e.method));
-    expect(voiceGains.length).toBeGreaterThan(4);
-    for (const methods of voiceGains) {
-      expect(methods).toEqual(['set', 'linear', 'exponential', 'set']);
+    // Every voice gain starts at 0, ramps up linearly, decays exponentially
+    // and fades linearly to exactly 0.
+    const envelopes = voiceGains(nodes).map((g) => (g.gain as FakeParam).events);
+    expect(envelopes.length).toBeGreaterThan(4);
+    for (const events of envelopes) {
+      expect(events.map((e) => e.method)).toEqual(['set', 'linear', 'exponential', 'linear']);
+      expect(events[0]?.value).toBe(0);
+      expect(events[3]?.value).toBe(0);
     }
-    expect(ofKind(nodes, 'noise').length).toBe(3); // move, select, blocked
+    // Transients of move, select, blocked (+ the looped keep-alive).
+    expect(ofKind(nodes, 'noise').filter((n) => n.loop !== true).length).toBe(3);
   });
 
   it('applies the volume steps on the master gain and scales repeats', () => {
     const { nodes, asContext } = fakeContext();
-    const engine = createUiSoundEngine({
+    const engine = webaudioEngine({
       createContext: () => asContext,
       enabled: true,
       volume: 'low',
     });
     engine.play('move', 0.5);
-    const [master, voice] = ofKind(nodes, 'gain');
+    const [master] = ofKind(nodes, 'gain');
+    const [voice] = voiceGains(nodes);
     expect((master?.gain as FakeParam).value).toBe(UI_SOUND_VOLUME_GAIN.low);
     const peak = (voice?.gain as FakeParam).events.find((e) => e.method === 'linear')?.value;
     expect(peak).toBeCloseTo((UI_SOUND_SPECS.move.partials[0]?.peak ?? 0) * 0.5);
@@ -168,7 +184,7 @@ describe('sound engine', () => {
   it('drops the same sound twice within a few ms (a preview and its key press)', () => {
     let now = 0;
     const { nodes, asContext } = fakeContext();
-    const engine = createUiSoundEngine({
+    const engine = webaudioEngine({
       createContext: () => asContext,
       enabled: true,
       now: () => now,
@@ -183,32 +199,74 @@ describe('sound engine', () => {
 
   it('frees finished voices', () => {
     const { nodes, asContext } = fakeContext();
-    const engine = createUiSoundEngine({ createContext: () => asContext, enabled: true });
+    const engine = webaudioEngine({ createContext: () => asContext, enabled: true });
     engine.play('back');
     const osc = ofKind(nodes, 'oscillator')[0];
     (osc?.onended as () => void)();
     expect(osc?.disconnected).toBe(true);
   });
 
-  it('resumes a suspended context on key press and suspends again when idle or disabled', async () => {
+  it('stays awake while idle with an inaudible keep-alive; disabling releases the output', async () => {
     vi.useFakeTimers();
+    try {
+      const { ctx, nodes, asContext } = fakeContext('suspended');
+      const engine = webaudioEngine({ createContext: () => asContext, enabled: true });
+      engine.resume();
+      expect(ctx.resume).toHaveBeenCalledTimes(1);
+      // The keep-alive: looped noise far below audibility, straight to the output.
+      const [keep] = keepAlives(nodes);
+      expect(keep?.starts).toHaveLength(1);
+      const data = (keep?.buffer as { getChannelData(c: number): Float32Array }).getChannelData(0);
+      expect(data.length).toBe(48000);
+      const peak = data.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+      expect(peak).toBeGreaterThan(0);
+      expect(20 * Math.log10(peak)).toBeLessThan(-80);
+      const keepGain = keep?.connections[0];
+      expect(keepGain?.connections[0]?.kind).toBe('destination');
+      // No idle suspend, however long nothing happens.
+      engine.play('move');
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(ctx.suspend).not.toHaveBeenCalled();
+      expect(ctx.state).toBe('running');
+      expect(keep?.stops).toHaveLength(0);
+      expect(keepAlives(nodes)).toHaveLength(1); // not restarted on every sound
+      engine.setEnabled(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ctx.suspend).toHaveBeenCalledTimes(1);
+      expect(ctx.state).toBe('suspended');
+      expect(keep?.stops).toContain(0);
+      expect(keep?.disconnected).toBe(true);
+      // On again: awake again, with a fresh keep-alive.
+      engine.setEnabled(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ctx.state).toBe('running');
+      expect(keepAlives(nodes)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('asks again on a key press while a resume is still pending (autoplay policy)', async () => {
     const { ctx, asContext } = fakeContext('suspended');
-    const engine = createUiSoundEngine({
-      createContext: () => asContext,
-      enabled: true,
-      idleSuspendMs: 1000,
-    });
-    engine.resume();
+    const pending: (() => void)[] = [];
+    ctx.resume = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          pending.push(() => {
+            ctx.state = 'running';
+            resolve();
+          });
+        }),
+    );
+    const engine = webaudioEngine({ createContext: () => asContext });
+    engine.setEnabled(true); // at start, before any gesture: stays pending
     expect(ctx.resume).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(ctx.suspend).toHaveBeenCalledTimes(1);
+    engine.resume(); // the key press may start it
+    expect(ctx.resume).toHaveBeenCalledTimes(2);
+    for (const finish of pending) finish();
+    await Promise.resolve();
     engine.resume();
-    await vi.advanceTimersByTimeAsync(0);
-    engine.setEnabled(false);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(ctx.suspend).toHaveBeenCalledTimes(2);
-    expect(ctx.state).toBe('suspended');
-    vi.useRealTimers();
+    expect(ctx.resume).toHaveBeenCalledTimes(2); // running: nothing to do
   });
 
   it('a suspend while a resume is still pending follows once the resume settled', async () => {
@@ -223,7 +281,7 @@ describe('sound engine', () => {
           };
         }),
     );
-    const engine = createUiSoundEngine({ createContext: () => asContext, enabled: true });
+    const engine = webaudioEngine({ createContext: () => asContext, enabled: true });
     engine.resume();
     expect(ctx.state).toBe('suspended'); // the promise has not settled
     engine.suspend();
@@ -239,14 +297,15 @@ describe('sound engine', () => {
   it('muted: nothing is scheduled, voices stop, the context is suspended and stays so', async () => {
     vi.useFakeTimers();
     const { ctx, nodes, asContext } = fakeContext('running');
-    const engine = createUiSoundEngine({
+    const engine = webaudioEngine({
       createContext: () => asContext,
       enabled: true,
-      idleSuspendMs: 1000,
       now: () => 0,
     });
     engine.play('select');
     const started = ofKind(nodes, 'oscillator');
+    const [keep] = keepAlives(nodes);
+    expect(keep?.starts).toHaveLength(1);
     expect(started.length).toBeGreaterThan(0);
     engine.setMuted(true);
     expect(engine.muted).toBe(true);
@@ -255,13 +314,17 @@ describe('sound engine', () => {
       expect(osc.disconnected).toBe(true);
     }
     expect(ctx.suspend).toHaveBeenCalledTimes(1);
+    expect(keep?.stops).toContain(0); // no keep-alive in the player
     engine.resume();
     engine.play('move');
     expect(ofKind(nodes, 'oscillator')).toHaveLength(started.length);
+    expect(keepAlives(nodes)).toHaveLength(1);
     expect(ctx.resume).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(5000);
     expect(ctx.state).toBe('suspended');
-    engine.setMuted(false);
+    engine.setMuted(false); // out of the player: awake again at once
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    expect(keepAlives(nodes)).toHaveLength(2);
     engine.resume();
     expect(ctx.resume).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
@@ -269,7 +332,7 @@ describe('sound engine', () => {
 
   it('stays silent without WebAudio or when it throws', () => {
     const missing = vi.fn(() => null);
-    const a = createUiSoundEngine({ createContext: missing, enabled: true });
+    const a = webaudioEngine({ createContext: missing, enabled: true });
     expect(() => {
       a.resume();
       a.play('move');
@@ -277,7 +340,7 @@ describe('sound engine', () => {
     }).not.toThrow();
     expect(missing).toHaveBeenCalledTimes(1); // not retried on every sound
 
-    const throwing = createUiSoundEngine({
+    const throwing = webaudioEngine({
       createContext: () => {
         throw new Error('NotSupportedError');
       },
@@ -291,7 +354,7 @@ describe('sound engine', () => {
     ctx.createOscillator = () => {
       throw new Error('broken');
     };
-    const broken = createUiSoundEngine({ createContext: () => asContext, enabled: true });
+    const broken = webaudioEngine({ createContext: () => asContext, enabled: true });
     expect(() => {
       broken.play('blocked');
     }).not.toThrow();
@@ -307,7 +370,7 @@ describe('sound engine', () => {
     w.AudioContext = undefined;
     w.webkitAudioContext = Ctor;
     try {
-      createUiSoundEngine({ enabled: true }).play('move');
+      webaudioEngine({ enabled: true }).play('move');
       expect(Ctor).toHaveBeenCalledTimes(1);
     } finally {
       w.AudioContext = saved.a;
@@ -337,6 +400,13 @@ function fakeEngine(): UiSoundEngine & { plays: [UiSound, number][]; resumes: nu
     enabled: true,
     volume: 'medium' as const,
     dispose: () => undefined,
+    setBackend: () => undefined,
+    backend: 'auto' as const,
+    setPlatform: () => undefined,
+    testTone: () => undefined,
+    diagnostics: () => {
+      throw new Error('not used');
+    },
   };
   return engine;
 }
