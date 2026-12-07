@@ -242,7 +242,9 @@ export function SearchScreen(): JSX.Element {
   // ---- Physical keyboard (anywhere on the screen) -------------------------------------
   let typedPhysically = false;
   useTextInput((change: TextEdit) => {
-    typedPhysically = true;
+    // Remotes type digits too (number keys) – that proves no physical keyboard,
+    // so the next OK still presses the focused on-screen key.
+    if (change.type !== 'insert' || !/^[0-9]$/.test(change.text)) typedPhysically = true;
     if (change.type === 'delete') {
       const parts = Array.from(text());
       if (parts.length === 0) return false;

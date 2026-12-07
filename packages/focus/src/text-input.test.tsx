@@ -175,11 +175,10 @@ describe('input controller in text-input mode', () => {
     expect(h.onBack).not.toHaveBeenCalled();
   });
 
-  it('Backspace on empty text is consumed (never leaves the screen by accident)', () => {
+  it('Backspace the handler does not take (empty text) is Back, as without text input', () => {
     const h = setup();
-    expect(press('Backspace').defaultPrevented).toBe(true);
-    expect(h.onBack).not.toHaveBeenCalled();
-    expect(h.onUnhandledBack).not.toHaveBeenCalled();
+    press('Backspace');
+    expect(h.onBack).toHaveBeenCalledTimes(1);
   });
 
   it('Escape still goes back; arrows and Enter still navigate/select', () => {

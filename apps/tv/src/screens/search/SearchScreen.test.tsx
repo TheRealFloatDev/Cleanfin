@@ -168,10 +168,27 @@ describe('SearchScreen', () => {
     typeKeys('x');
     await settle();
     expect(query(h)).toBe('abcx');
-    // Backspace on an empty query never leaves the screen.
-    await step('Backspace', 6);
+    await step('Backspace', 4);
     expect(query(h)).toBe('');
     expect(topScreen(h.host)).toBe('search');
+    // Backspace on an empty query is Back (as everywhere else): from the top bar, Home.
+    await step('Backspace');
+    await wait(50);
+    expect(topScreen(h.host)).toBe('home');
+  });
+
+  it('a digit from the number keys of the remote never turns the next OK into "search"', async () => {
+    const h = await openSearch();
+    press('2'); // number key on the remote
+    await settle();
+    expect(query(h)).toBe('2');
+    await step('Enter'); // OK on the focused on-screen key "a" types it
+    expect(query(h)).toBe('2a');
+    // A letter proves a physical keyboard: its Enter searches (nothing typed).
+    typeKeys('b');
+    await settle();
+    await step('Enter');
+    expect(query(h)).toBe('2ab');
   });
 
   it('groups results by kind, best group first; Right enters the first rail, Left/Back return to the last key', async () => {
