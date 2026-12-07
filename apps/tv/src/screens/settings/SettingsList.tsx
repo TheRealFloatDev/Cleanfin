@@ -144,6 +144,7 @@ function Row(props: {
     >
       <div class="st-row__content">{content()}</div>
       <div class="st-row__fill" aria-hidden="true">
+        <div class="st-row__plate" />
         <div class="st-row__content">{content()}</div>
       </div>
     </div>

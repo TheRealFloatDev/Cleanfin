@@ -1,4 +1,4 @@
-import { Show, splitProps, type JSX } from 'solid-js';
+import { createSignal, Show, splitProps, type JSX } from 'solid-js';
 import { Artwork } from '../image/Artwork';
 import { IconCheck } from '../icons/icons';
 import { aspectHeight } from '../layout/layout';
@@ -86,6 +86,14 @@ interface CardShellProps {
  */
 function CardShell(props: CardShellProps): JSX.Element {
   const labels = useUiLabels();
+  // The image that failed to load (a later, different image clears the mark).
+  const [failed, setFailed] = createSignal<string | null>(null);
+  // No artwork at all: the title stands in, centred on the quiet tile surface.
+  const noArt = (): boolean => {
+    if (props.loading) return false;
+    const src = props.image?.src;
+    return !src || failed() === src;
+  };
   return (
     <div
       {...props.rest}
@@ -96,6 +104,7 @@ function CardShell(props: CardShellProps): JSX.Element {
         props.focused && 'is-focused',
         props.meta === 'always' && 'cf-card--meta-always',
         props.loading && 'cf-card--loading',
+        noArt() && 'cf-card--no-art',
         props.class,
       )}
       style={
@@ -120,7 +129,15 @@ function CardShell(props: CardShellProps): JSX.Element {
           height={props.height}
           radius="m"
           priority={props.priority}
+          onError={() => {
+            setFailed(props.image?.src ?? null);
+          }}
         />
+        <Show when={noArt()}>
+          <div class="cf-card__fallback" aria-hidden="true">
+            <span class="cf-card__fallback-title">{props.title}</span>
+          </div>
+        </Show>
         {props.overlay}
         <Show when={props.watched}>
           <div class="cf-card__watched" aria-label={labels().watched}>

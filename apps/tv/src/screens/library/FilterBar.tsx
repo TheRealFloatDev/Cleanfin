@@ -17,7 +17,8 @@ import {
 /** Id of the filter row's focus group. */
 export const LIBRARY_FILTERS_ID = 'library-filters';
 /** Rows a long choice list (genres, decades) shows before it scrolls. */
-const MENU_ROWS = 8;
+/** Rows of the Genre/Year sheets: the panel stays clear of the pill row above. */
+const MENU_ROWS = 6;
 
 export type FilterMenuKind = 'sort' | 'genre' | 'year';
 
