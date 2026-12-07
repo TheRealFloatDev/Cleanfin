@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Profile } from '../profile';
 import type { KeyValueStorage } from '../storage';
-import { createProfileStore, MAX_RECENT_ADDRESSES, PROFILE_STORE_KEY } from './store';
+import {
+  createProfileStore,
+  MAX_RECENT_ADDRESSES,
+  PROFILE_STORE_KEY,
+  PROFILE_STORE_VERSION,
+} from './store';
 
 function memoryStorage(initial: Record<string, string> = {}): KeyValueStorage & {
   data: Record<string, string>;
@@ -227,5 +232,128 @@ describe('createProfileStore', () => {
     store.saveProfile(profile('s:a', 1));
     expect(store.get().profiles).toHaveLength(1);
     warn.mockRestore();
+  });
+});
+
+describe('profile appearance', () => {
+  const stored = (storage: { data: Record<string, string> }): { profiles: Profile[] } =>
+    JSON.parse(storage.data[PROFILE_STORE_KEY] ?? '{}') as { profiles: Profile[] };
+
+  it('reads a valid appearance as is (no repair, no version change)', () => {
+    const raw = JSON.stringify({
+      version: 1,
+      activeProfileId: null,
+      recentAddresses: [],
+      profiles: [
+        {
+          ...profile('s:a', 1),
+          appearance: { displayName: 'Mama', color: 'teal', avatar: 'color' },
+        },
+      ],
+    });
+    const store = createProfileStore(memoryStorage({ [PROFILE_STORE_KEY]: raw }));
+    expect(store.get().status).toBe('ok');
+    expect(store.getProfile('s:a')?.appearance).toEqual({
+      displayName: 'Mama',
+      color: 'teal',
+      avatar: 'color',
+    });
+    expect(PROFILE_STORE_VERSION).toBe(1);
+  });
+
+  it.each([
+    ['an unknown colour', { displayName: 'Mama', color: 'neon' }, { displayName: 'Mama' }],
+    ['a non-string name', { displayName: 42, color: 'rose' }, { color: 'rose' }],
+    ['an empty name', { displayName: '   ', avatar: 'image' }, { avatar: 'image' }],
+    ['a name too long', { displayName: 'x'.repeat(25), color: 'plum' }, { color: 'plum' }],
+    ['an unknown avatar mode', { avatar: 'video', color: 'moss' }, { color: 'moss' }],
+  ])('drops %s and keeps the other fields', (_, appearance, expected) => {
+    const raw = JSON.stringify({
+      version: 1,
+      profiles: [{ ...profile('s:a', 1), appearance }],
+    });
+    const storage = memoryStorage({ [PROFILE_STORE_KEY]: raw });
+    const store = createProfileStore(storage);
+    expect(store.getProfile('s:a')?.appearance).toEqual(expected);
+    expect(store.get().status).toBe('repaired');
+  });
+
+  it('drops an appearance that is not an object, or has nothing valid', () => {
+    const raw = JSON.stringify({
+      version: 1,
+      profiles: [
+        { ...profile('s:a', 1), appearance: 'teal' },
+        { ...profile('s:b', 1), appearance: { color: 'nope' } },
+      ],
+    });
+    const store = createProfileStore(memoryStorage({ [PROFILE_STORE_KEY]: raw }));
+    expect(store.getProfile('s:a')).not.toHaveProperty('appearance');
+    expect(store.getProfile('s:b')).not.toHaveProperty('appearance');
+    expect(store.get().profiles).toHaveLength(2);
+  });
+
+  it('patches the appearance, persists it and notifies', () => {
+    const storage = memoryStorage();
+    const store = createProfileStore(storage);
+    store.saveProfile(profile('s:a', 1));
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    store.updateProfileAppearance('s:a', { displayName: '  Oma Ilse ', color: 'amber' });
+    expect(store.getProfile('s:a')?.appearance).toEqual({
+      displayName: 'Oma Ilse',
+      color: 'amber',
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(stored(storage).profiles[0]?.appearance).toEqual({
+      displayName: 'Oma Ilse',
+      color: 'amber',
+    });
+
+    // Absent fields stay, null resets.
+    store.updateProfileAppearance('s:a', { avatar: 'image', color: null });
+    expect(store.getProfile('s:a')?.appearance).toEqual({
+      displayName: 'Oma Ilse',
+      avatar: 'image',
+    });
+    expect(createProfileStore(storage).getProfile('s:a')?.appearance).toEqual({
+      displayName: 'Oma Ilse',
+      avatar: 'image',
+    });
+  });
+
+  it('cuts long names, and an empty name returns to the server name', () => {
+    const storage = memoryStorage();
+    const store = createProfileStore(storage);
+    store.saveProfile(profile('s:a', 1));
+    store.updateProfileAppearance('s:a', { displayName: 'abcdefghijklmnopqrstuvwxyz' });
+    expect(store.getProfile('s:a')?.appearance?.displayName).toBe('abcdefghijklmnopqrstuvwx');
+
+    store.updateProfileAppearance('s:a', { displayName: '   ' });
+    // Nothing customised any more: stored exactly as before.
+    expect(store.getProfile('s:a')).not.toHaveProperty('appearance');
+    expect(stored(storage).profiles[0]).not.toHaveProperty('appearance');
+  });
+
+  it('ignores unknown colours in a patch, unknown ids and no-op patches', () => {
+    const store = createProfileStore(memoryStorage());
+    store.saveProfile(profile('s:a', 1));
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.updateProfileAppearance('s:a', { color: 'neon' as never });
+    store.updateProfileAppearance('s:missing', { color: 'rose' });
+    store.updateProfileAppearance('s:a', {});
+    expect(listener).not.toHaveBeenCalled();
+    expect(store.getProfile('s:a')).not.toHaveProperty('appearance');
+  });
+
+  it('keeps the appearance of the active profile and its lastUsedAt', () => {
+    const store = createProfileStore(memoryStorage(), { now: () => 500 });
+    store.saveProfile(profile('s:a', 1));
+    store.setActiveProfile('s:a');
+    store.updateProfileAppearance('s:a', { color: 'rose' });
+    expect(store.get().activeProfile?.appearance).toEqual({ color: 'rose' });
+    expect(store.get().activeProfile?.lastUsedAt).toBe(500);
+    expect(store.get().activeProfileId).toBe('s:a');
   });
 });

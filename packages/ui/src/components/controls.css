@@ -163,6 +163,16 @@
   border-radius: 20px;
   object-fit: cover;
 }
-.cf-pill__image + .cf-control__label {
+.cf-pill__image + .cf-control__label,
+.cf-pill__art + .cf-control__label {
   margin-left: 12px;
+}
+
+/* Custom pill artwork (profile avatar): a 40 px circle like the image. */
+.cf-pill__art {
+  display: block;
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+  overflow: hidden;
 }

@@ -1,4 +1,12 @@
-import type { Profile, ProfileUser } from '../profile';
+import {
+  isProfileColor,
+  MAX_PROFILE_NAME_LENGTH,
+  normalizeProfileName,
+  type Profile,
+  type ProfileAppearance,
+  type ProfileColor,
+  type ProfileUser,
+} from '../profile';
 import type { ServerInfo } from '../server';
 import type { KeyValueStorage } from '../storage';
 import { Emitter, type Subscribable } from '../util/subscribable';
@@ -46,6 +54,13 @@ export interface ProfileStore extends Subscribable<ProfileStoreSnapshot> {
   getProfile(id: string): Profile | undefined;
   /** Adds a profile or replaces the one with the same id. */
   saveProfile(profile: Profile): void;
+  /**
+   * Changes the local look of a profile: a field set to `null` returns to the
+   * default, an absent field stays as it is. The name is trimmed and cut to
+   * {@link MAX_PROFILE_NAME_LENGTH} characters (empty = the server's name).
+   * Unknown ids are ignored.
+   */
+  updateProfileAppearance(id: string, patch: ProfileAppearancePatch): void;
   /** Removes a profile; clears the active profile if it was active. */
   removeProfile(id: string): void;
   /** Activates a profile (and bumps its `lastUsedAt`), or clears it with `null`. */
@@ -55,6 +70,13 @@ export interface ProfileStore extends Subscribable<ProfileStoreSnapshot> {
   removeRecentAddress(address: string): void;
   /** Removes everything. */
   clear(): void;
+}
+
+/** Change to a profile's {@link ProfileAppearance}: `null` resets a field, absent keeps it. */
+export interface ProfileAppearancePatch {
+  readonly displayName?: string | null;
+  readonly color?: ProfileColor | null;
+  readonly avatar?: 'image' | 'color' | null;
 }
 
 export interface ProfileStoreOptions {
@@ -140,6 +162,22 @@ export function createProfileStore(
     saveProfile(profile) {
       const profiles = state.profiles.filter((p) => p.id !== profile.id);
       commit({ ...state, profiles: [...profiles, profile] });
+    },
+
+    updateProfileAppearance(id, patch) {
+      const current = state.profiles.find((p) => p.id === id);
+      if (!current) return;
+      const appearance = applyAppearancePatch(current.appearance, patch);
+      if (sameJson(appearance ?? null, current.appearance ?? null)) return;
+      const next: Profile = {
+        id: current.id,
+        server: current.server,
+        user: current.user,
+        accessToken: current.accessToken,
+        lastUsedAt: current.lastUsedAt,
+        ...(appearance ? { appearance } : {}),
+      };
+      commit({ ...state, profiles: state.profiles.map((p) => (p.id === id ? next : p)) });
     },
 
     removeProfile(id) {
@@ -301,7 +339,66 @@ function parseProfile(value: unknown): Profile | null {
     typeof value.lastUsedAt === 'number' && Number.isFinite(value.lastUsedAt)
       ? value.lastUsedAt
       : 0;
-  return { id: value.id, server, user, accessToken: value.accessToken, lastUsedAt };
+  const appearance = parseAppearance(value.appearance);
+  return {
+    id: value.id,
+    server,
+    user,
+    accessToken: value.accessToken,
+    lastUsedAt,
+    ...(appearance ? { appearance } : {}),
+  };
+}
+
+/** Valid fields of a stored appearance; invalid ones are dropped one by one. */
+function parseAppearance(value: unknown): ProfileAppearance | undefined {
+  if (!isRecord(value)) return undefined;
+  const { displayName, color, avatar } = value;
+  const name =
+    typeof displayName === 'string' &&
+    displayName === displayName.trim() &&
+    Array.from(displayName).length <= MAX_PROFILE_NAME_LENGTH
+      ? normalizeProfileName(displayName)
+      : undefined;
+  return compactAppearance({
+    displayName: name,
+    color: isProfileColor(color) ? color : undefined,
+    avatar: avatar === 'image' || avatar === 'color' ? avatar : undefined,
+  });
+}
+
+function applyAppearancePatch(
+  current: ProfileAppearance | undefined,
+  patch: ProfileAppearancePatch,
+): ProfileAppearance | undefined {
+  const pick = <K extends keyof ProfileAppearance>(
+    key: K,
+    valid: (v: unknown) => ProfileAppearance[K] | undefined,
+  ): ProfileAppearance[K] | undefined => {
+    const value: unknown = patch[key];
+    if (value === undefined) return current?.[key];
+    return value === null ? undefined : valid(value);
+  };
+  return compactAppearance({
+    displayName: pick('displayName', (v) =>
+      typeof v === 'string' ? normalizeProfileName(v) : undefined,
+    ),
+    color: pick('color', (v) => (isProfileColor(v) ? v : undefined)),
+    avatar: pick('avatar', (v) => (v === 'image' || v === 'color' ? v : undefined)),
+  });
+}
+
+/** Drops empty fields; `undefined` when nothing is customised (stored as before). */
+function compactAppearance(appearance: {
+  displayName: string | undefined;
+  color: ProfileColor | undefined;
+  avatar: 'image' | 'color' | undefined;
+}): ProfileAppearance | undefined {
+  const out: { displayName?: string; color?: ProfileColor; avatar?: 'image' | 'color' } = {};
+  if (appearance.displayName !== undefined) out.displayName = appearance.displayName;
+  if (appearance.color !== undefined) out.color = appearance.color;
+  if (appearance.avatar !== undefined) out.avatar = appearance.avatar;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function parseServer(value: unknown): ServerInfo | null {

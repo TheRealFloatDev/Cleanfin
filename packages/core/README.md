@@ -146,8 +146,15 @@ createProfileStore(storage: KeyValueStorage, { key?, now? }?): ProfileStore
 //                                 backupKey: string | null }
 //   subscribe(listener) => unsubscribe   (Subscribable<ProfileStoreSnapshot>, no initial call)
 //   getProfile(id), saveProfile(profile), removeProfile(id), setActiveProfile(id | null),
+//   updateProfileAppearance(id, { displayName?, color?, avatar? })   (null resets a field)
 //   addRecentAddress(address), removeRecentAddress(address), clear()
+profileDisplayName(profile): string   // custom name (appearance.displayName), else user.name
+PROFILE_COLORS, isProfileColor(value), MAX_PROFILE_NAME_LENGTH (24)
 ```
+
+`Profile.appearance` (`{ displayName?, color?, avatar?: 'image' | 'color' }`) is
+local to the client and never sent to the server. Invalid fields are dropped
+one by one when reading; the store version stays 1.
 
 Persisted as versioned JSON under `cleanfin.profiles`. `status`:
 

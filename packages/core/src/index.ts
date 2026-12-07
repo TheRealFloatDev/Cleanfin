@@ -8,8 +8,15 @@
 
 // Shared service interfaces and models
 export type { ServerInfo } from './server';
-export type { Profile, ProfileUser } from './profile';
-export { profileId } from './profile';
+export type { Profile, ProfileAppearance, ProfileColor, ProfileUser } from './profile';
+export {
+  isProfileColor,
+  MAX_PROFILE_NAME_LENGTH,
+  normalizeProfileName,
+  PROFILE_COLORS,
+  profileDisplayName,
+  profileId,
+} from './profile';
 export type { KeyValueStorage } from './storage';
 export type { DeviceInfo, ClientInfo } from './device';
 export type { Subscribable } from './util/subscribable';
@@ -94,6 +101,7 @@ export {
   PROFILE_STORE_KEY,
   PROFILE_STORE_VERSION,
   MAX_RECENT_ADDRESSES,
+  type ProfileAppearancePatch,
   type ProfileStore,
   type ProfileStoreOptions,
   type ProfileStoreSnapshot,

@@ -1,4 +1,10 @@
-import { createFocusable, FocusGroup, type FocusReason } from '@cleanfin/focus';
+import {
+  createFocusable,
+  FocusGroup,
+  useFocusManager,
+  type FocusReason,
+  type WheelInput,
+} from '@cleanfin/focus';
 import { IconCheck, IconChevronRight } from '@cleanfin/ui';
 import { createSignal, For, Show, type JSX } from 'solid-js';
 import type { SettingsPage, SettingsRow } from './types';
@@ -20,11 +26,22 @@ export interface SettingsListProps {
  * One page of the settings screen: an optional heading and a calm list of
  * rows (label left, value right). Long lists scroll by translating the track
  * so the focused row keeps some context around it (D-pad only – rows under
- * a pointer never slide away).
+ * a pointer never slide away). The wheel (mouse, Magic Remote) moves the
+ * focus row by row like the D-pad, so pointer users reach every row.
  */
 export function SettingsList(props: SettingsListProps): JSX.Element {
+  const manager = useFocusManager();
   const [offset, setOffset] = createSignal(0);
   let track: HTMLDivElement | undefined;
+  let lastWheel = -Infinity;
+
+  const onWheel = (input: WheelInput): boolean => {
+    if (input.deltaY === 0) return false;
+    const now = performance.now();
+    if (now - lastWheel < 120) return true;
+    lastWheel = now;
+    return manager.move(input.deltaY > 0 ? 'down' : 'up') || true;
+  };
 
   const reveal = (el: HTMLElement, reason: FocusReason): void => {
     if (reason === 'pointer' || !track) return;
@@ -56,6 +73,7 @@ export function SettingsList(props: SettingsListProps): JSX.Element {
           orientation="vertical"
           disabled={!props.active}
           preferredChild={preferred()}
+          onWheel={onWheel}
           class="st-list__track"
           classList={{ 'st-list__track--checks': props.page.choice === true }}
           style={{ transform: `translate3d(0, ${String(-offset())}px, 0)` }}

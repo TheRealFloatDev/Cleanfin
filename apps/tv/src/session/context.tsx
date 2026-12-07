@@ -6,6 +6,7 @@ import {
   type DeviceInfo,
   type KeyValueStorage,
   type Profile,
+  type ProfileAppearancePatch,
   type ProfileStore,
   type ProfileStoreSnapshot,
   type UserSession,
@@ -27,6 +28,10 @@ import { createTokenProbe } from './token-probe';
 
 /** The signed-in profile: a core `UserSession` plus profile-scoped query keys. */
 export interface AppSession extends UserSession {
+  /**
+   * The profile as stored now (reactive): local changes such as its
+   * appearance show up here without a new session or a cleared cache.
+   */
   readonly profile: Profile;
   readonly profileId: string;
   /** Query key scoped to this profile: `key('home', 'resume')` → `['profile', id, 'home', 'resume']`. */
@@ -60,6 +65,11 @@ export interface ProfilesApi {
   readonly returnTo: Accessor<string | null>;
   /** Saves (adds or updates) a profile; `activate` also selects it. */
   save(profile: Profile, options?: { activate?: boolean }): void;
+  /**
+   * Changes a profile's local look (name, colour, avatar). Only stored in
+   * Cleanfin; the session and its cached data stay as they are.
+   */
+  updateAppearance(id: string, patch: ProfileAppearancePatch): void;
   /** Removes the profile from this device (the token stays valid on the server). */
   remove(id: string): void;
   /** Revokes the token on the server (best effort, 5 s) and removes the profile. */
@@ -157,9 +167,18 @@ export function SessionProvider(props: SessionProviderProps): JSX.Element {
       },
     });
     const profileId = current.id;
+    // The session lives as long as id and token; the profile itself (its
+    // appearance) is read from the store each time, so renaming or recolouring
+    // updates the top bar and settings without touching the session or cache.
+    const latest = (): Profile => {
+      const stored = snapshot().activeProfile;
+      return stored?.id === profileId ? stored : current;
+    };
     return {
       ...user,
-      profile: current,
+      get profile() {
+        return latest();
+      },
       profileId,
       key: (...parts) => profileQueryKey(profileId, ...parts),
       verifyAccess: () => probe.checkNow(),
@@ -185,6 +204,9 @@ export function SessionProvider(props: SessionProviderProps): JSX.Element {
     save: (profile, options) => {
       store.saveProfile(profile);
       if (options?.activate) store.setActiveProfile(profile.id);
+    },
+    updateAppearance: (id, patch) => {
+      store.updateProfileAppearance(id, patch);
     },
     remove: (id) => {
       store.removeProfile(id);

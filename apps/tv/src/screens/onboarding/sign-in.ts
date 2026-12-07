@@ -28,8 +28,12 @@ export function useCompleteSignIn(): (server: ServerInfo, auth: AuthResult) => v
   const expired = useExpiredProfiles();
   const { device } = usePlatformServices();
   return (server, auth) => {
-    const profile = createProfile(server, auth);
-    const previous = profiles.store.getProfile(profile.id);
+    const created = createProfile(server, auth);
+    const previous = profiles.store.getProfile(created.id);
+    // A new sign-in replaces token and user data; the local look stays.
+    const profile = previous?.appearance
+      ? { ...created, appearance: previous.appearance }
+      : created;
     if (previous && previous.accessToken !== profile.accessToken) {
       const old = createUserSession(previous, { device, client: CLIENT_INFO, timeoutMs: 5000 });
       void logout(old.api).catch(() => undefined);

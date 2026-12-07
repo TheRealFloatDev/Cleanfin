@@ -13,6 +13,8 @@ export interface TopBarItem {
   icon?: IconComponent;
   /** Round image instead of an icon (profile avatar). */
   image?: string;
+  /** Custom round artwork instead of icon/image (e.g. an avatar with initials). */
+  art?: () => JSX.Element;
   /** Show only the icon/image (search, profile). */
   iconOnly?: boolean;
 }
@@ -76,6 +78,7 @@ export function TopBar(props: TopBarProps): JSX.Element {
                 label={item.label}
                 icon={item.icon}
                 image={item.image}
+                art={item.art}
                 iconOnly={item.iconOnly}
                 selected={item.key === props.active}
                 onSelect={() => {

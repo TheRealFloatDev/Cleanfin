@@ -85,6 +85,11 @@ export interface PillViewProps extends DivAttributes {
   icon?: IconComponent;
   /** Round image instead of the icon (profile avatar). */
   image?: string;
+  /**
+   * Custom artwork instead of icon or image (e.g. a profile avatar with
+   * initials). Called once per content layer (normal and inverse copy).
+   */
+  art?: () => JSX.Element;
   /** Round pill showing only the icon/image (search, profile). */
   iconOnly?: boolean;
   /** Current section / active filter. */
@@ -102,6 +107,7 @@ export function PillView(props: PillViewProps): JSX.Element {
     'label',
     'icon',
     'image',
+    'art',
     'iconOnly',
     'selected',
     'focused',
@@ -110,18 +116,20 @@ export function PillView(props: PillViewProps): JSX.Element {
   ]);
   const content = (): JSX.Element => (
     <>
-      <Show
-        when={local.image}
-        fallback={
-          <Show when={local.icon}>
-            {(Icon) => {
-              const I = Icon();
-              return <I size={local.iconOnly ? 30 : 28} class="cf-control__icon" />;
-            }}
-          </Show>
-        }
-      >
-        {(src) => <img class="cf-pill__image" src={src()} alt="" draggable={false} />}
+      <Show when={!local.art} fallback={<span class="cf-pill__art">{local.art?.()}</span>}>
+        <Show
+          when={local.image}
+          fallback={
+            <Show when={local.icon}>
+              {(Icon) => {
+                const I = Icon();
+                return <I size={local.iconOnly ? 30 : 28} class="cf-control__icon" />;
+              }}
+            </Show>
+          }
+        >
+          {(src) => <img class="cf-pill__image" src={src()} alt="" draggable={false} />}
+        </Show>
       </Show>
       <Show when={!local.iconOnly}>
         <span class="cf-control__label">{local.label}</span>

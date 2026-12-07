@@ -129,6 +129,8 @@ describe('who is watching', () => {
     await hold('Enter');
     const sheet = host.ownerDocument.querySelector('.cf-sheet');
     expect(sheet?.textContent).toContain('Anna');
+    expect(focusedText(host)).toBe('Edit');
+    await step('ArrowDown');
     expect(focusedText(host)).toBe('Sign Out and Remove');
 
     await step('Enter');
@@ -153,6 +155,7 @@ describe('who is watching', () => {
     expect(focusedText(host)).toBe(`profile-${ANNA.id}`);
 
     await hold('Enter');
+    await step('ArrowDown');
     await step('Enter');
     await settle();
     expect(focusedText(host)).toBe('Cancel');
@@ -165,6 +168,7 @@ describe('who is watching', () => {
   it('removing the last profile leads to onboarding', async () => {
     const { host } = await startApp({ profiles: [ANNA] });
     await hold('Enter');
+    await step('ArrowDown');
     await step('Enter');
     await settle();
     await step('ArrowDown');
@@ -193,9 +197,165 @@ describe('who is watching', () => {
   });
 });
 
+describe('edit profile', () => {
+  const ANNA_IMG: Profile = { ...ANNA, user: { ...ANNA.user, primaryImageTag: 'img1' } };
+
+  async function openEditor(profiles: readonly Profile[] = [ANNA, BEN]): Promise<Harness> {
+    const harness = await startApp({ profiles });
+    await hold('Enter');
+    expect(focusedText(harness.host)).toBe('Edit');
+    await step('Enter');
+    await settle();
+    expect(byTestId(harness.host, 'profile-edit')).not.toBeNull();
+    // Only the editor is open: the menu closed first.
+    expect(harness.host.ownerDocument.querySelectorAll('.cf-sheet')).toHaveLength(1);
+    return harness;
+  }
+
+  const nameField = (host: HTMLElement): string =>
+    byTestId(host, 'profile-edit-name')?.querySelector('.cf-textfield__text')?.textContent ?? '';
+
+  it('shows a custom name and colour on the tile', async () => {
+    const { host } = await startApp({
+      profiles: [{ ...ANNA, appearance: { displayName: 'Mama', color: 'teal' } }, BEN],
+    });
+    const anna = tile(host, ANNA);
+    expect(anna?.querySelector('.pf-tile__name')?.textContent).toBe('Mama');
+    expect(anna?.querySelector('.pf-avatar')?.getAttribute('data-color')).toBe('teal');
+    expect(anna?.querySelector('.pf-avatar__initials')?.textContent).toBe('M');
+    expect(tile(host, BEN)?.querySelector('.pf-tile__name')?.textContent).toBe('Ben');
+  });
+
+  it('renames and recolours with the remote, applied on Done', async () => {
+    const { host, services } = await openEditor();
+    // The keyboard has the focus, the field holds the current name.
+    expect(focusedText(host)).toBe('a');
+    expect(nameField(host)).toBe('Anna');
+    for (let i = 0; i < 4; i++) press('Backspace');
+    typeText('Mama');
+    await settle();
+    expect(nameField(host)).toBe('Mama');
+    // Live preview.
+    expect(
+      byTestId(host, 'profile-edit-preview')?.querySelector('.pf-avatar__initials')?.textContent,
+    ).toBe('M');
+
+    await step('ArrowLeft');
+    expect(focusedText(host)).toBe('profile-edit-name');
+    await step('ArrowDown');
+    expect(focusedText(host)).toBe('profile-edit-swatch-default');
+    for (let i = 0; i < 6; i++) await step('ArrowRight');
+    expect(focusedText(host)).toBe('profile-edit-swatch-teal');
+    await step('Enter');
+    expect(byTestId(host, 'profile-edit-swatch-teal')?.getAttribute('aria-checked')).toBe('true');
+    expect(byTestId(host, 'profile-edit-swatch-default')?.getAttribute('aria-checked')).toBe(
+      'false',
+    );
+    // Nothing is stored before Done.
+    expect(services.profileStore.getProfile(ANNA.id)?.appearance).toBeUndefined();
+
+    await step('ArrowDown');
+    expect(focusedText(host)).toBe('Done');
+    await step('Enter');
+    expect(services.profileStore.getProfile(ANNA.id)?.appearance).toEqual({
+      displayName: 'Mama',
+      color: 'teal',
+    });
+    // Back on the (updated) tile.
+    expect(focusedText(host)).toBe(`profile-${ANNA.id}`);
+    expect(tile(host, ANNA)?.querySelector('.pf-tile__name')?.textContent).toBe('Mama');
+    expect(tile(host, ANNA)?.querySelector('.pf-avatar')?.getAttribute('data-color')).toBe('teal');
+    // The menu title uses the new name, too.
+    await hold('Enter');
+    expect(host.ownerDocument.querySelector('.cf-sheet__title')?.textContent).toBe('Mama');
+  });
+
+  it('Back cancels without changes', async () => {
+    const { host, services } = await openEditor();
+    typeText('xyz');
+    await step('ArrowLeft');
+    await step('ArrowDown');
+    await step('ArrowRight');
+    await step('Enter'); // rose
+    await step('Escape');
+    expect(services.profileStore.getProfile(ANNA.id)?.appearance).toBeUndefined();
+    expect(focusedText(host)).toBe(`profile-${ANNA.id}`);
+    expect(tile(host, ANNA)?.querySelector('.pf-tile__name')?.textContent).toBe('Anna');
+  });
+
+  it('an empty name returns to the server name; Default resets the colour', async () => {
+    const { host, services } = await openEditor([
+      { ...ANNA, appearance: { displayName: 'Mama', color: 'plum' } },
+      BEN,
+    ]);
+    expect(nameField(host)).toBe('Mama');
+    for (let i = 0; i < 4; i++) press('Backspace');
+    await settle();
+    // Empty: the server name is the placeholder.
+    expect(nameField(host)).toBe('');
+    expect(byTestId(host, 'profile-edit-name')?.textContent).toContain('Anna');
+    await step('ArrowLeft');
+    await step('ArrowDown');
+    // Entering the swatches lands on the current colour.
+    expect(focusedText(host)).toBe('profile-edit-swatch-plum');
+    for (let i = 0; i < 10; i++) await step('ArrowLeft');
+    expect(focusedText(host)).toBe('profile-edit-swatch-default');
+    await step('Enter');
+    await step('ArrowDown');
+    expect(focusedText(host)).toBe('Done');
+    await step('Enter');
+    expect(services.profileStore.getProfile(ANNA.id)).not.toHaveProperty('appearance');
+    expect(tile(host, ANNA)?.querySelector('.pf-tile__name')?.textContent).toBe('Anna');
+  });
+
+  it('applies with ✓ on the keyboard, too', async () => {
+    const { services } = await openEditor();
+    typeText('!');
+    await settle();
+    press('Enter'); // Enter right after typing: "go"
+    await settle();
+    expect(services.profileStore.getProfile(ANNA.id)?.appearance).toEqual({
+      displayName: 'Anna!',
+    });
+  });
+
+  it('offers the server picture when the user has one', async () => {
+    const { host, services } = await openEditor([ANNA_IMG]);
+    expect(byTestId(host, 'profile-edit-swatch-image')).not.toBeNull();
+    await step('ArrowLeft');
+    await step('ArrowDown');
+    await step('ArrowRight');
+    expect(focusedText(host)).toBe('profile-edit-swatch-image');
+    await step('Enter');
+    await step('ArrowDown');
+    await step('Enter');
+    expect(services.profileStore.getProfile(ANNA.id)?.appearance).toEqual({ avatar: 'image' });
+  });
+
+  it('works with the pointer', async () => {
+    const { host, services } = await openEditor();
+    // A click right after an OK press counts as part of it (Magic Remote): wait that out.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 150);
+    });
+    const click = (el: HTMLElement | null | undefined): void => {
+      el?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    };
+    click(byTestId(host, 'profile-edit-swatch-amber'));
+    await settle();
+    expect(byTestId(host, 'profile-edit-swatch-amber')?.getAttribute('aria-checked')).toBe('true');
+    const done = Array.from(host.ownerDocument.querySelectorAll<HTMLElement>('.cf-button')).find(
+      (b) => b.querySelector('.cf-control__label')?.textContent === 'Done',
+    );
+    click(done);
+    await settle();
+    expect(services.profileStore.getProfile(ANNA.id)?.appearance).toEqual({ color: 'amber' });
+  });
+});
+
 describe('expired sign-in (401)', () => {
-  async function expireAnna(): Promise<Harness> {
-    const harness = await startApp({ profiles: [ANNA, BEN] });
+  async function expireAnna(anna: Profile = ANNA): Promise<Harness> {
+    const harness = await startApp({ profiles: [anna, BEN] });
     await step('Enter');
     await settle();
     expect(topScreen(harness.host)).toBe('home');
@@ -252,6 +412,28 @@ describe('expired sign-in (401)', () => {
     // The replaced token is revoked on the server (best effort).
     const revoked = vi.mocked(logout).mock.calls.map(([api]) => api.accessToken);
     expect(revoked).toContain('token-u1');
+  });
+
+  it('keeps the local name and colour when signing in again', async () => {
+    vi.mocked(authenticateByName).mockResolvedValue({
+      accessToken: 'fresh-token',
+      serverId: HOME.id,
+      user: { id: 'u1', name: 'Anna' },
+    });
+    const { host, services } = await expireAnna({
+      ...ANNA,
+      appearance: { displayName: 'Mama', color: 'teal' },
+    });
+    await step('Enter');
+    await settle();
+    await step('Enter');
+    typeText('pw');
+    press('Enter');
+    await settle();
+    const active = services.profileStore.get().activeProfile;
+    expect(active?.accessToken).toBe('fresh-token');
+    expect(active?.appearance).toEqual({ displayName: 'Mama', color: 'teal' });
+    expect(topScreen(host)).toBe('home');
   });
 
   it('Quick Connect approved by another user does not replace the expired profile', async () => {

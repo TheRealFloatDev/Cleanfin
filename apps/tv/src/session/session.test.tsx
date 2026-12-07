@@ -1,7 +1,7 @@
 import { createProfileStore, profileId } from '@cleanfin/core';
 import { makeProfile, memoryStorage } from '../test-utils';
 import { focusManager, type QueryClient } from '@tanstack/solid-query';
-import type { JSX } from 'solid-js';
+import { createEffect, createRoot, onCleanup, type JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -156,6 +156,34 @@ describe('SessionProvider', () => {
     queryClient.setQueryData(profileQueryKey('srv1:ben', 'resume'), ['b']);
     profiles?.deactivate();
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+  });
+
+  it('passes appearance changes of the active profile on without a new session or cache reset', () => {
+    let session: (() => AppSession | null) | undefined;
+    let profiles: ProfilesApi | undefined;
+    const { store, queryClient } = mount(() => {
+      session = useSession();
+      profiles = useProfiles();
+      return null;
+    });
+    store.saveProfile(makeProfile('anna'));
+    profiles?.select('srv1:anna');
+    const before = session?.();
+    queryClient.setQueryData(profileQueryKey('srv1:anna', 'resume'), ['item']);
+    const names: string[] = [];
+    createRoot((disposeRoot) => {
+      createEffect(() => {
+        names.push(session?.()?.profile.appearance?.displayName ?? '-');
+      });
+      onCleanup(disposeRoot);
+    });
+
+    profiles?.updateAppearance('srv1:anna', { displayName: 'Mama', color: 'teal' });
+    expect(session?.()).toBe(before);
+    expect(session?.()?.profile.appearance).toEqual({ displayName: 'Mama', color: 'teal' });
+    expect(profiles?.activeProfile()?.appearance?.displayName).toBe('Mama');
+    expect(names).toEqual(['-', 'Mama']);
+    expect(queryClient.getQueryData(profileQueryKey('srv1:anna', 'resume'))).toEqual(['item']);
   });
 
   it('signs out: revokes the token (best effort) and removes the profile', async () => {

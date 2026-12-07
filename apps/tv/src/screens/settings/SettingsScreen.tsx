@@ -1,4 +1,10 @@
-import { createUserSession, getItems, logout, type MediaItem } from '@cleanfin/core';
+import {
+  createUserSession,
+  getItems,
+  logout,
+  profileDisplayName,
+  type MediaItem,
+} from '@cleanfin/core';
 import { FocusGroup, useFocusManager } from '@cleanfin/focus';
 import type { WebosPlatform } from '@cleanfin/platform';
 import { animate, Dialog, IconInfo, type MotionKeyframe } from '@cleanfin/ui';
@@ -28,6 +34,7 @@ import { capabilitiesDiffer, capabilityOverridesFrom, useSettings } from '../../
 import { TopNav, useSectionBack } from '../../shell/TopNav';
 import { IconUnlocked, isInsecureAddress } from '../onboarding/insecure';
 import { Avatar } from '../profiles/Avatar';
+import { ProfileEditSheet } from '../profiles/ProfileEditSheet';
 import { useToast } from '../../shell/layers';
 import type { ScreenParams } from '../params';
 import {
@@ -88,6 +95,7 @@ export function SettingsScreen(props: ScreenProps<ScreenParams['settings']>): JS
   const [focusedRow, setFocusedRow] = createSignal<SettingsRow | null>(null);
   const [inList, setInList] = createSignal(false);
   const [confirm, setConfirm] = createSignal<'signOut' | 'reset' | null>(null);
+  const [editing, setEditing] = createSignal(false);
 
   const makeEntry = (page: SettingsPage): PageEntry => {
     const [leaving, setLeaving] = createSignal(false);
@@ -129,7 +137,8 @@ export function SettingsScreen(props: ScreenProps<ScreenParams['settings']>): JS
     capabilitiesDiffer(services.capabilityOverrides, capabilityOverridesFrom(settings.settings));
 
   const profile = (): ProfileInfo => ({
-    userName: session.profile.user.name,
+    // `session.profile` is the stored profile now: a rename shows at once.
+    userName: profileDisplayName(session.profile),
     serverName: session.profile.server.name,
     serverVersion: session.profile.server.version,
     insecure: isInsecureAddress(session.profile.server.address),
@@ -198,7 +207,12 @@ export function SettingsScreen(props: ScreenProps<ScreenParams['settings']>): JS
     const info = profile();
     return (
       <div class="st-aside__profile">
-        <Avatar address={session.profile.server.address} user={session.profile.user} size={176} />
+        <Avatar
+          address={session.profile.server.address}
+          user={session.profile.user}
+          appearance={session.profile.appearance}
+          size={176}
+        />
         <h2 class="st-aside__title">{info.userName}</h2>
         <p class="st-aside__text">
           {t('settingsScreen.profile.description', { server: info.serverName })}
@@ -237,6 +251,7 @@ export function SettingsScreen(props: ScreenProps<ScreenParams['settings']>): JS
     switchProfile: () => {
       profiles.deactivate();
     },
+    editProfile: () => setEditing(true),
     askSignOut: () => setConfirm('signOut'),
     askReset: () => setConfirm('reset'),
     restart: () => {
@@ -355,6 +370,15 @@ export function SettingsScreen(props: ScreenProps<ScreenParams['settings']>): JS
           </For>
         </FocusGroup>
       </FocusGroup>
+      <ProfileEditSheet
+        profile={editing() ? session.profile : null}
+        onClose={() => setEditing(false)}
+        onSave={(profile, patch) => {
+          setEditing(false);
+          profiles.updateAppearance(profile.id, patch);
+        }}
+        id={`st-edit-${uid}`}
+      />
       <Dialog
         open={confirm() === 'signOut'}
         title={t('settingsScreen.profile.signOutTitle', { server: profile().serverName })}
