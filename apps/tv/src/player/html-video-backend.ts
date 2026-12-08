@@ -1,5 +1,4 @@
 import {
-  isStaleSeekPosition,
   sameLanguage,
   type AudioTrackHint,
   type BackendAudioTrack,
@@ -91,11 +90,8 @@ interface Current {
   initialSeek: boolean;
   /** `loaded` was emitted. */
   loaded: boolean;
-  /**
-   * A `seek()` from the controller is in flight: its target and where the
-   * element was before the first of consecutive seeks.
-   */
-  userSeek: { target: number; origin: number } | undefined;
+  /** A `seek()` from the controller is in flight. */
+  userSeek: boolean;
   /** `play()` was refused (autoplay policy) before `loaded`: report `paused` after it. */
   autoplayBlocked: boolean;
   /** A failure is being examined (probe in flight): further errors are ignored. */
@@ -399,19 +395,13 @@ export function createHtmlVideoBackend(
         tryLoaded(cur);
         return;
       }
-      const pending = cur.userSeek;
-      if (!pending) return;
-      cur.userSeek = undefined;
-      // TV pipelines fire `seeked` before `currentTime` has moved: report the
-      // target instead of the old position.
-      const time = video.currentTime;
-      const stale = isStaleSeekPosition(time, pending.origin, pending.target);
-      emit({ type: 'seeked', positionSeconds: stale ? pending.target : time });
+      if (!cur.userSeek) return;
+      cur.userSeek = false;
+      emit({ type: 'seeked', positionSeconds: video.currentTime });
     },
     timeupdate: () => {
       const cur = current;
-      // During a seek `currentTime` may still be the old position (TV pipelines).
-      if (!cur?.loaded || cur.initialSeek || video.seeking) return;
+      if (!cur?.loaded || cur.initialSeek) return;
       const position = video.currentTime;
       emit({
         type: 'timeupdate',
@@ -497,7 +487,7 @@ export function createHtmlVideoBackend(
         positioned: startSeconds <= 0,
         initialSeek: false,
         loaded: false,
-        userSeek: undefined,
+        userSeek: false,
         autoplayBlocked: false,
         failing: false,
         reloads: 0,
@@ -566,9 +556,8 @@ export function createHtmlVideoBackend(
     seek(seconds: number) {
       const cur = current;
       if (!cur || !Number.isFinite(seconds)) return;
-      const target = Math.max(0, seconds);
-      cur.userSeek = { target, origin: cur.userSeek?.origin ?? video.currentTime };
-      video.currentTime = target;
+      cur.userSeek = true;
+      video.currentTime = Math.max(0, seconds);
     },
 
     setRate(rate: number) {

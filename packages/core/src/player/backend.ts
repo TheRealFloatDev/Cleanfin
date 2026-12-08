@@ -231,25 +231,3 @@ export const systemClock: PlayerClock = {
     clearTimeout(handle as ReturnType<typeof setTimeout>);
   },
 };
-
-/** How far a stale position may have moved past the seek origin (old playback running on). */
-const STALE_DRIFT_SECONDS = 1.5;
-/** How far before the target a seek may land (keyframe) and still count as arrived. */
-const SEEK_SNAP_SECONDS = 5;
-
-/**
- * Whether `position`, reported while a seek from `origin` to `target` is
- * pending, is still the old position. TV pipelines (webOS/Tizen native HLS)
- * fire `seeked` and `timeupdate` before their position has moved.
- * A position closer to the target counts as arrived, and so does a forward
- * seek that lands on a keyframe slightly before the target.
- */
-export function isStaleSeekPosition(position: number, origin: number, target: number): boolean {
-  const fromOrigin = Math.abs(position - origin);
-  if (Math.abs(position - target) <= fromOrigin) return false;
-  const snapped =
-    position < target &&
-    target - position <= SEEK_SNAP_SECONDS &&
-    fromOrigin >= STALE_DRIFT_SECONDS;
-  return !snapped;
-}

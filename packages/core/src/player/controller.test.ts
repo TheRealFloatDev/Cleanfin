@@ -645,27 +645,66 @@ describe('PlayerController – seeks confirmed late by the backend', () => {
       t.backend.emit({ type: 'timeupdate', positionSeconds: 900 + i, bufferedSeconds: 960 });
     }
     expect(t.controller.get()).toMatchObject({ positionSeconds: 0, seekTargetSeconds: 0 });
-    // Really playing there: accepted after 4 s of advancing playback.
+    // Really playing there: accepted after 15 s of advancing playback.
     t.backend.emit({ type: 'playing' });
-    for (let i = 7; i <= 10; i++) {
+    for (let i = 7; i <= 21; i++) {
       t.clock.advance(1000);
       t.backend.emit({ type: 'timeupdate', positionSeconds: 900 + i, bufferedSeconds: 960 });
       expect(t.controller.get().positionSeconds).toBe(0);
     }
     t.clock.advance(1000);
-    t.backend.emit({ type: 'timeupdate', positionSeconds: 911, bufferedSeconds: 960 });
+    t.backend.emit({ type: 'timeupdate', positionSeconds: 922, bufferedSeconds: 960 });
     await flush();
     expect(t.controller.get()).toMatchObject({
       status: 'playing',
-      positionSeconds: 911,
+      positionSeconds: 922,
       seekTargetSeconds: undefined,
     });
     // Periodic reports kept the target; the accepted position is reported at once.
-    expect(reportsOf(t.fake.take())).toEqual([
-      'progress ep1 ps1 pos=0 paused=false a=1 s=-1',
-      'progress ep1 ps1 pos=0 paused=false a=1 s=-1',
-      'progress ep1 ps1 pos=911 paused=false a=1 s=-1',
-    ]);
+    const reports = reportsOf(t.fake.take());
+    expect(reports.slice(0, -1).every((r) => r.includes(' pos=0 '))).toBe(true);
+    expect(reports[reports.length - 1]).toBe('progress ep1 ps1 pos=922 paused=false a=1 s=-1');
+  });
+
+  it('safety valve: old content playing on does not win while data for the target arrives', async () => {
+    const t = await playingAt(100);
+    t.controller.seek(1000);
+    // Premature `seeked`; the element keeps playing its old buffer (no `waiting`).
+    t.backend.emit({ type: 'seeked', positionSeconds: 100 });
+    for (let i = 1; i <= 30; i++) {
+      t.clock.advance(1000);
+      t.backend.emit({ type: 'timeupdate', positionSeconds: 100 + i, bufferedSeconds: 160 });
+      // Segments for the target arrive: the buffer at the old position does not grow.
+      t.backend.emit({ type: 'progress', bufferedSeconds: 160 });
+    }
+    expect(t.controller.get()).toMatchObject({ positionSeconds: 1000, seekTargetSeconds: 1000 });
+    // `waiting` starts the time over as well.
+    for (let i = 31; i <= 50; i++) {
+      t.clock.advance(1000);
+      if (i % 10 === 0) t.backend.emit({ type: 'waiting' });
+      if (i % 10 === 1) t.backend.emit({ type: 'playing' });
+      t.backend.emit({ type: 'timeupdate', positionSeconds: 100 + i, bufferedSeconds: 160 });
+    }
+    expect(t.controller.get()).toMatchObject({ positionSeconds: 1000, seekTargetSeconds: 1000 });
+  });
+
+  it('safety valve: fires for a device that stays at the old place (its own buffer grows)', async () => {
+    const t = await playingAt(100);
+    t.controller.seek(1000);
+    t.backend.emit({ type: 'seeked', positionSeconds: 100 });
+    // (The first progress has nothing to compare with: the time starts at the second update.)
+    for (let i = 1; i <= 16; i++) {
+      t.clock.advance(1000);
+      t.backend.emit({ type: 'timeupdate', positionSeconds: 100 + i, bufferedSeconds: 160 + i });
+      t.backend.emit({ type: 'progress', bufferedSeconds: 160 + i });
+      expect(t.controller.get().positionSeconds).toBe(1000);
+    }
+    t.clock.advance(1000);
+    t.backend.emit({ type: 'timeupdate', positionSeconds: 117, bufferedSeconds: 177 });
+    expect(t.controller.get()).toMatchObject({
+      positionSeconds: 117,
+      seekTargetSeconds: undefined,
+    });
   });
 
   it('small seeks and keyframe landings confirm normally', async () => {
@@ -713,6 +752,105 @@ describe('PlayerController – seeks confirmed late by the backend', () => {
     // Confirmed: positions are applied as they come again.
     t.backend.emit({ type: 'timeupdate', positionSeconds: 600, bufferedSeconds: 610 });
     expect(t.controller.get().positionSeconds).toBe(600);
+  });
+
+  it('consecutive +10 s steps: a late position at the previous target is stale', async () => {
+    const t = await playingAt(100);
+    t.controller.seekBy(10);
+    t.backend.emit({ type: 'seeked', positionSeconds: 110 });
+    t.controller.seekBy(10);
+    t.backend.emit({ type: 'seeked', positionSeconds: 120 });
+    t.backend.emit({ type: 'timeupdate', positionSeconds: 110.3, bufferedSeconds: 130 });
+    expect(t.controller.get().positionSeconds).toBe(120);
+    t.backend.emit({ type: 'timeupdate', positionSeconds: 120.3, bufferedSeconds: 130 });
+    expect(t.controller.get()).toMatchObject({
+      positionSeconds: 120.3,
+      seekTargetSeconds: undefined,
+    });
+  });
+
+  it('a far seek then −10 s: a late position at the far target is stale', async () => {
+    const t = await playingAt(100);
+    t.controller.seek(700);
+    t.backend.emit({ type: 'seeked', positionSeconds: 700 });
+    t.controller.seekBy(-10);
+    t.backend.emit({ type: 'seeked', positionSeconds: 690 });
+    t.backend.emit({ type: 'timeupdate', positionSeconds: 700.2, bufferedSeconds: 710 });
+    expect(t.controller.get().positionSeconds).toBe(690);
+    t.backend.emit({ type: 'timeupdate', positionSeconds: 690.3, bufferedSeconds: 700 });
+    expect(t.controller.get().positionSeconds).toBe(690.3);
+  });
+
+  it('a held direction key (30 steps): late intermediate positions never move the bar', async () => {
+    const t = await playingAt(100);
+    for (let i = 0; i < 30; i++) t.controller.seekBy(10);
+    expect(t.controller.get()).toMatchObject({ positionSeconds: 400, seekTargetSeconds: 400 });
+    expect(t.backend.take()).toHaveLength(30);
+    // The device catches up late, reporting earlier targets of the run.
+    t.backend.emit({ type: 'seeked', positionSeconds: 110 });
+    for (const late of [110.2, 150.3, 250.1, 330.4, 390.4, 100.5]) {
+      t.backend.emit({ type: 'timeupdate', positionSeconds: late, bufferedSeconds: late + 5 });
+      expect(t.controller.get()).toMatchObject({ positionSeconds: 400, seekTargetSeconds: 400 });
+    }
+    // Lands on a keyframe just before the target.
+    t.backend.emit({ type: 'timeupdate', positionSeconds: 395.8, bufferedSeconds: 405 });
+    expect(t.controller.get()).toMatchObject({
+      positionSeconds: 395.8,
+      seekTargetSeconds: undefined,
+    });
+  });
+
+  it('spec event order while playing (timeupdate before seeked) confirms as before', async () => {
+    const t = await playingAt(900);
+    t.controller.seek(300);
+    t.backend.emit({ type: 'timeupdate', positionSeconds: 300, bufferedSeconds: 300 });
+    t.backend.emit({ type: 'seeked', positionSeconds: 300 });
+    t.backend.emit({ type: 'progress', bufferedSeconds: 330 });
+    expect(t.controller.get()).toMatchObject({
+      status: 'playing',
+      positionSeconds: 300,
+      seekTargetSeconds: undefined,
+      bufferedSeconds: 330,
+    });
+    t.backend.emit({ type: 'timeupdate', positionSeconds: 300.25, bufferedSeconds: 331 });
+    expect(t.controller.get()).toMatchObject({ positionSeconds: 300.25, bufferedSeconds: 331 });
+  });
+
+  it('spec event order while paused: a real seeked confirms, buffer updates follow', async () => {
+    const t = await playingAt(900);
+    t.controller.pause();
+    t.backend.emit({ type: 'paused' });
+    t.controller.seek(100);
+    expect(t.controller.get().bufferedSeconds).toBe(100);
+    t.backend.emit({ type: 'timeupdate', positionSeconds: 100, bufferedSeconds: 100 });
+    t.backend.emit({ type: 'seeked', positionSeconds: 100 });
+    t.backend.emit({ type: 'progress', bufferedSeconds: 130 });
+    expect(t.controller.get()).toMatchObject({
+      status: 'paused',
+      positionSeconds: 100,
+      seekTargetSeconds: undefined,
+      bufferedSeconds: 130,
+    });
+    t.backend.emit({ type: 'progress', bufferedSeconds: 160 });
+    expect(t.controller.get().bufferedSeconds).toBe(160);
+  });
+
+  it('a seek to an intro start offers the skip at seek time, while the seek is pending', async () => {
+    const intro: MediaSegment = {
+      id: 'i',
+      itemId: 'ep1',
+      type: 'Intro',
+      startSeconds: 10,
+      endSeconds: 70,
+    };
+    const t = await playingAt(300, { segments: { ep1: [intro] } });
+    t.controller.seek(10);
+    // The UI does not give the button focus while `seekTargetSeconds` is set
+    // (see `shouldFocusSkip` and the PlayerScreen test).
+    expect(t.controller.get()).toMatchObject({
+      seekTargetSeconds: 10,
+      skipOffer: { segment: intro, shownAtSeconds: 10 },
+    });
   });
 });
 

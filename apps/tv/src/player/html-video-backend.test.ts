@@ -158,26 +158,17 @@ describe('createHtmlVideoBackend', () => {
     ]);
   });
 
-  it('reports the target when seeked fires before the position moved (TV pipelines)', () => {
+  it('reports the raw position in seeked, also when it has not moved yet (TV pipelines)', () => {
     const { video, backend, events } = setup();
     backend.load({ url: 'u', kind: 'file', startSeconds: 0 });
     becomeReady(video);
     video.advance(900);
     backend.seek(0);
     video.advance(900.2); // the pipeline still reports the old time
-    video.fire('timeupdate'); // still seeking: not forwarded
     video.fire('seeked');
-    expect(events.filter((e) => e.type === 'seeked' || e.type === 'timeupdate')).toEqual([
-      { type: 'seeked', positionSeconds: 0 },
-    ]);
-    // A seek that moved (here to a keyframe before the target) reports where it landed.
-    backend.seek(10);
-    video.advance(8);
-    video.fire('seeked');
-    video.fire('timeupdate');
-    expect(events.slice(-2)).toEqual([
-      { type: 'seeked', positionSeconds: 8 },
-      { type: 'timeupdate', positionSeconds: 8, bufferedSeconds: 8 },
+    // The controller decides whether it is stale (seek guard).
+    expect(events.filter((e) => e.type === 'seeked')).toEqual([
+      { type: 'seeked', positionSeconds: 900.2 },
     ]);
   });
 

@@ -298,7 +298,6 @@ export {
   type StopReportState,
 } from './player/stop-outbox';
 export {
-  isStaleSeekPosition,
   systemClock,
   type AudioTrackHint,
   type BackendAudioTrack,
