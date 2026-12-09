@@ -116,6 +116,58 @@ const MIN_BUFFER_CAP_SECONDS = 3;
  * show a platform buffer cap; a single one may just be a slow network.
  */
 const BUFFER_CAP_TOLERANCE_SECONDS = 1.5;
+/**
+ * Safety valve of a pending native seek (last resort): positions that still
+ * look stale are accepted once they kept advancing (by at least
+ * `SEEK_ACCEPT_ADVANCE_SECONDS`) for this long while playing, with nothing
+ * suggesting that the target is still loading (`waiting`, a status change,
+ * or download progress that does not grow the buffer at the stale position
+ * restart the time). Long enough for a far seek into a slow transcode.
+ */
+const SEEK_ACCEPT_MS = 15_000;
+const SEEK_ACCEPT_ADVANCE_SECONDS = 1;
+/** How far a stale position may have moved on (old playback running on). */
+const STALE_DRIFT_SECONDS = 1.5;
+/** How far before the target a forward seek may land (keyframe) and still count as arrived. */
+const SEEK_SNAP_SECONDS = 5;
+/** Possibly stale positions kept per pending seek: the origin and the latest superseded targets. */
+const MAX_STALE_POSITIONS = 16;
+/** Buffer growth below this (seconds) does not count as growth at the stale position. */
+const STALE_BUFFER_GROWTH_SECONDS = 0.25;
+
+/**
+ * Whether `position`, reported while a native seek to `target` is pending, is
+ * one the backend may still report from before the seek: closer to one of
+ * `stale` (the origin and the superseded targets of consecutive seeks) than
+ * to the target. TV pipelines (webOS/Tizen native HLS) report `seeked` and
+ * `timeupdate` before their position has moved. A forward seek landing on a
+ * keyframe up to `SEEK_SNAP_SECONDS` before the target counts as arrived,
+ * unless it is within `STALE_DRIFT_SECONDS` of a stale position.
+ *
+ * Known limit: a real landing closer to a stale position than to the target
+ * and not covered by that exception (e.g. a backward seek that snaps forward
+ * to a keyframe just before the origin) shows the target until playback has
+ * moved closer to it or the safety valve accepts the position.
+ */
+function isStaleSeekPosition(position: number, stale: readonly number[], target: number): boolean {
+  let nearest = Number.POSITIVE_INFINITY;
+  for (const candidate of stale) nearest = Math.min(nearest, Math.abs(position - candidate));
+  if (Math.abs(position - target) <= nearest) return false;
+  const snapped =
+    position < target && target - position <= SEEK_SNAP_SECONDS && nearest >= STALE_DRIFT_SECONDS;
+  return !snapped;
+}
+
+/** The stale positions of a seek that supersedes `previous` (deduped, bounded; the origin stays). */
+function staleAfter(previous: readonly number[], supersededTarget: number): number[] {
+  const merged = previous.some((p) => Math.abs(p - supersededTarget) < 0.05)
+    ? [...previous]
+    : [...previous, supersededTarget];
+  if (merged.length <= MAX_STALE_POSITIONS) return merged;
+  // Drop the oldest intermediate targets, never the origin.
+  merged.splice(1, merged.length - MAX_STALE_POSITIONS);
+  return merged;
+}
 
 const STAGE_ORDER: readonly FallbackStage[] = ['direct', 'remux', 'transcode'];
 /** The later of two fallback stages. */
@@ -230,6 +282,13 @@ interface StreamState {
   firstPosition: number | undefined;
   /** A native seek in flight (item time). */
   seeking: number | undefined;
+  /**
+   * A native seek whose arrival is not confirmed yet (kept after a stale
+   * `seeked`: TV pipelines report `seeked` before the position has moved).
+   * While set, stale positions are dropped; the snapshot shows the target, or
+   * the position a non-stale `seeked` reported.
+   */
+  landing: SeekLanding | undefined;
   /** Progress must be reported once this stream plays (after a restart). */
   reportOnPlay: boolean;
   /** The backend reported `playing` for this stream (possibly while a seek was in flight). */
@@ -243,6 +302,23 @@ interface StreamState {
   stalled: boolean;
   /** The backend reports no usable buffer level for this stream: no buffer holds. */
   bufferUnknown: boolean;
+}
+
+/** A pending native seek (item time). */
+interface SeekLanding {
+  readonly target: number;
+  /**
+   * Positions the backend may still report: the last confirmed position
+   * before the first of consecutive seeks, then their superseded targets.
+   */
+  readonly stale: readonly number[];
+  /** A non-stale `seeked` arrived: its position and buffer updates are trusted. */
+  arrived: boolean;
+  /** Safety valve: since when / from where stale positions advanced while playing. */
+  staleSince: number | undefined;
+  staleFrom: number;
+  /** Highest buffered end reported by download progress while stale (growth there = plays there). */
+  staleBuffered: number | undefined;
 }
 
 /** Playback held after a stall until enough is buffered. */
@@ -1281,6 +1357,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       progressed: false,
       firstPosition: undefined,
       seeking: undefined,
+      landing: undefined,
       reportOnPlay: reporting.started,
       playingSeen: false,
       waitingForData: false,
@@ -1504,7 +1581,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       applyPosition(startPosition, { status: 'paused', seekTargetSeconds: undefined });
     }
     if (queued !== undefined && Math.abs(queued - startPosition) > 0.5) {
-      seekTo(queued);
+      seekTo(queued, startPosition);
     } else if (!snapshot.playWhenReady && current.reportOnPlay) {
       // Restarted while paused (seek/track change): nothing will "play", report now.
       current.reportOnPlay = false;
@@ -1535,10 +1612,18 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     if (current.seeking !== undefined) return;
     if (current.stalled) {
       // Playable again after a stall: build up a buffer first (if configured).
+      // Not while a seek is unconfirmed: the buffer reported is the old one.
       current.stalled = false;
-      if (snapshot.status === 'buffering' && startHold(current)) return;
+      if (snapshot.status === 'buffering' && !awaitingArrival(current) && startHold(current)) {
+        return;
+      }
     }
-    set({ status: 'playing', seekTargetSeconds: undefined });
+    // A seek still unconfirmed keeps its target until a position confirms it.
+    set(
+      awaitingArrival(current)
+        ? { status: 'playing' }
+        : { status: 'playing', seekTargetSeconds: undefined },
+    );
     if (!reporting.started) {
       startReporting(current);
     } else if (current.reportOnPlay || reporting.lastPaused) {
@@ -1599,11 +1684,26 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
   const onSeeked = (current: StreamState, backendPosition: number): void => {
     if (current.seeking === undefined) return;
     current.seeking = undefined;
-    const position = current.offset + backendPosition;
+    const reported = current.offset + backendPosition;
+    // TV pipelines report `seeked` before the position has moved: keep the
+    // target (and the report at it) until a position confirms the seek.
+    const landing = current.landing;
+    const pending =
+      landing !== undefined &&
+      (!Number.isFinite(reported) || isStaleSeekPosition(reported, landing.stale, landing.target))
+        ? landing
+        : undefined;
+    if (landing && !pending) {
+      // A real arrival. While playing, the guard stays until the next time
+      // update (a stale one right after it is still dropped); paused, none
+      // will come, so it ends here.
+      landing.arrived = true;
+      if (!snapshot.playWhenReady) current.landing = undefined;
+    }
     const stillWaiting = snapshot.playWhenReady && current.waitingForData;
-    applyPosition(position, {
+    applyPosition(pending ? pending.target : reported, {
       status: !snapshot.playWhenReady ? 'paused' : stillWaiting ? 'buffering' : 'playing',
-      seekTargetSeconds: undefined,
+      seekTargetSeconds: pending?.target,
     });
     if (stillWaiting && current.progressed) armStallWatchdog(current);
     if (snapshot.playWhenReady && !reporting.started && current.playingSeen) {
@@ -1614,12 +1714,51 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     }
   };
 
+  /** Whether a native seek has neither a confirming time update nor a non-stale `seeked` yet. */
+  const awaitingArrival = (current: StreamState): boolean =>
+    current.landing !== undefined && !current.landing.arrived;
+
+  /**
+   * Safety valve: a position that keeps looking stale while playing, yet
+   * advances, is real (the device landed elsewhere); the bar must not freeze.
+   * A frozen old position (no advance) or a paused/buffering one never expires;
+   * signs that the target is still loading restart the time (`SEEK_ACCEPT_MS`).
+   */
+  const staleSeekExpired = (landing: SeekLanding, position: number): boolean => {
+    if (snapshot.status !== 'playing') {
+      landing.staleSince = undefined;
+      return false;
+    }
+    const now = clock.now();
+    if (landing.staleSince === undefined || position < landing.staleFrom) {
+      landing.staleSince = now;
+      landing.staleFrom = position;
+      return false;
+    }
+    return (
+      now - landing.staleSince >= SEEK_ACCEPT_MS &&
+      position - landing.staleFrom >= SEEK_ACCEPT_ADVANCE_SECONDS
+    );
+  };
+
   const onTimeUpdate = (current: StreamState, backendPosition: number, buffered: number): void => {
     if (current.seeking !== undefined || !Number.isFinite(backendPosition)) return;
     if (snapshot.status === 'seeking' || snapshot.status === 'loading') {
       if (!current.loaded) return;
     }
     const position = current.offset + backendPosition;
+    const landing = current.landing;
+    let accepted = false;
+    if (landing) {
+      // Still the old position (see `onSeeked`): dropped, so it moves neither
+      // the bar nor the watchdogs.
+      if (isStaleSeekPosition(position, landing.stale, landing.target)) {
+        if (!staleSeekExpired(landing, position)) return;
+        log(`seek to ${landing.target.toFixed(1)} s landed at ${position.toFixed(1)} s`);
+        accepted = true;
+      }
+      current.landing = undefined;
+    }
     let recovered = false;
     if (!current.progressed) {
       current.firstPosition ??= backendPosition;
@@ -1633,6 +1772,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     const patch: Partial<PlayerSnapshot> = {
       bufferedSeconds: Math.max(position, current.offset + buffered),
       ...(recovered ? { recovery: undefined, fallback: undefined } : {}),
+      ...(landing ? { seekTargetSeconds: undefined } : {}),
     };
     if (stallTimer !== undefined && position !== snapshot.positionSeconds) {
       armStallWatchdog(current);
@@ -1641,6 +1781,7 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
       recoveryBudget = undefined;
     }
     applyPosition(position, patch);
+    if (accepted) reportProgress();
     if (hold?.stream === current) updateHold();
   };
 
@@ -1650,16 +1791,31 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
    * `timeupdate` comes).
    */
   const onLoadProgress = (current: StreamState, buffered: number | undefined): void => {
+    const end =
+      buffered !== undefined && Number.isFinite(buffered) ? current.offset + buffered : undefined;
+    const landing = current.landing;
+    if (landing && !landing.arrived) {
+      // Data arriving without growing the buffer at the stale position is
+      // for the target: it is still loading, so the safety valve waits.
+      if (
+        end === undefined ||
+        landing.staleBuffered === undefined ||
+        end <= landing.staleBuffered + STALE_BUFFER_GROWTH_SECONDS
+      ) {
+        landing.staleSince = undefined;
+      }
+      if (end !== undefined) landing.staleBuffered = Math.max(landing.staleBuffered ?? end, end);
+    }
     if (
-      buffered !== undefined &&
-      Number.isFinite(buffered) &&
+      end !== undefined &&
       current.loaded &&
       current.seeking === undefined &&
+      !awaitingArrival(current) &&
       snapshot.status !== 'seeking' &&
       snapshot.status !== 'loading'
     ) {
-      const end = Math.max(snapshot.positionSeconds, current.offset + buffered);
-      if (end !== snapshot.bufferedSeconds) set({ bufferedSeconds: end });
+      const bufferedEnd = Math.max(snapshot.positionSeconds, end);
+      if (bufferedEnd !== snapshot.bufferedSeconds) set({ bufferedSeconds: bufferedEnd });
     }
     if (!current.loaded) {
       armLoadWatchdog(current);
@@ -1714,6 +1870,8 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
         onPaused(current);
         return;
       case 'waiting':
+        // The target is still loading: the safety valve starts over.
+        if (current.landing) current.landing.staleSince = undefined;
         if (snapshot.status === 'playing') {
           set({ status: 'buffering' });
           if (current.progressed) {
@@ -1917,7 +2075,8 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     return max !== undefined ? Math.min(clamped, max) : clamped;
   };
 
-  const seekTo = (target: number): void => {
+  /** `origin`: where the backend is now, if not the snapshot's position (queued seek). */
+  const seekTo = (target: number, origin?: number): void => {
     const current = stream;
     if (!current?.loaded) {
       pendingSeek = target;
@@ -1930,7 +2089,30 @@ export function createPlayerController(deps: PlayerControllerDeps): PlayerContro
     cancelStall();
     if (current.seekMode === 'native') {
       current.seeking = target;
-      set({ status: 'seeking', seekTargetSeconds: target, positionSeconds: target });
+      const previous = current.landing;
+      current.landing = {
+        target,
+        // Consecutive seeks: the backend may still report the first origin or
+        // any earlier target of the chain.
+        stale: previous
+          ? staleAfter(previous.stale, previous.target)
+          : [origin ?? snapshot.positionSeconds],
+        arrived: false,
+        staleSince: undefined,
+        staleFrom: 0,
+        staleBuffered: undefined,
+      };
+      // Card, skip offer and cues at the target right away. Buffer updates
+      // wait for the confirmation: a target outside the buffered range has none.
+      const buffered = snapshot.bufferedSeconds;
+      applyPosition(target, {
+        status: 'seeking',
+        seekTargetSeconds: target,
+        bufferedSeconds:
+          target >= snapshot.positionSeconds && target <= buffered ? buffered : target,
+      });
+      // The next episode may have started (card due at the target).
+      if (stream !== current) return;
       backend.seek(target - current.offset);
       return;
     }

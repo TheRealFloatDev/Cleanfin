@@ -599,6 +599,29 @@ describe('PlayerScreen', () => {
     expect(t.focused()).toBe('player-surface');
   });
 
+  it('skip button: a seek to the intro start does not take focus while the seek is pending', async () => {
+    const t = await mount();
+    await t.playing();
+    // The controller offers the skip at seek time (position = target) with the target still set.
+    t.set({
+      positionSeconds: 10,
+      seekTargetSeconds: 10,
+      skipOffer: {
+        segment: { id: 's', itemId: 'ep1', type: 'Intro', startSeconds: 10, endSeconds: 70 },
+        targetSeconds: 70,
+        shownAtSeconds: 10,
+        hideAtSeconds: 18,
+      },
+    });
+    await tick();
+    expect(t.q('player-skip')).not.toBeNull();
+    expect(t.focused()).toBe('player-surface');
+    // Confirmed by playback: still no focus jump.
+    t.set({ positionSeconds: 10.3, seekTargetSeconds: undefined });
+    await tick();
+    expect(t.focused()).toBe('player-surface');
+  });
+
   it('next up: countdown card, "Play Now" focused, "Watch Credits" dismisses', async () => {
     const t = await mount();
     await t.playing();

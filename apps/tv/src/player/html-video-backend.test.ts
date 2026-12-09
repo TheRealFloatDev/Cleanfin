@@ -158,6 +158,20 @@ describe('createHtmlVideoBackend', () => {
     ]);
   });
 
+  it('reports the raw position in seeked, also when it has not moved yet (TV pipelines)', () => {
+    const { video, backend, events } = setup();
+    backend.load({ url: 'u', kind: 'file', startSeconds: 0 });
+    becomeReady(video);
+    video.advance(900);
+    backend.seek(0);
+    video.advance(900.2); // the pipeline still reports the old time
+    video.fire('seeked');
+    // The controller decides whether it is stale (seek guard).
+    expect(events.filter((e) => e.type === 'seeked')).toEqual([
+      { type: 'seeked', positionSeconds: 900.2 },
+    ]);
+  });
+
   it('ignores stalled while enough data is buffered', () => {
     const { video, backend, types } = setup();
     backend.load({ url: 'u', kind: 'file', startSeconds: 0 });
