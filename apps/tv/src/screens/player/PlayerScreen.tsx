@@ -611,6 +611,8 @@ export function PlayerScreen(props: ScreenProps<ScreenParams['player']>): JSX.El
       <NextUpCard
         offer={state.nextUp()}
         visible={nextUpShown()}
+        // Paused, buffering, seeking or held behind the panel: the countdown stands.
+        running={status() === 'playing' && !panelOpen()}
         raised={osdShown()}
         imageUrl={imageUrl}
         autoFocus={() => !panelOpen()}
