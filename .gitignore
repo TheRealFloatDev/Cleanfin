@@ -18,3 +18,11 @@ coverage/
 # Local agent worktrees and settings
 .claude/worktrees/
 .claude/settings.local.json
+
+# Native Apple apps (apple/): Xcode and SwiftPM artefacts, local signing config
+apple/**/DerivedData/
+apple/**/xcuserdata/
+apple/**/*.xcuserstate
+apple/**/.build/
+apple/**/.swiftpm/
+apple/**/*.local.xcconfig

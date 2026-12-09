@@ -220,6 +220,7 @@ apps/
   tv/         The app (Vite): screens, router, player, settings, i18n (en/de)
   webos/      appinfo.json, icons, .ipk packaging
   tizen/      config.xml, icon, .wgt packaging
+apple/        Native Apple apps (planned, Swift/SwiftUI, outside the pnpm workspace; see apple/PLAN.md)
 assets/brand/ Logo (SVG, PNG exports) and brand rules (BRAND.md)
 docs/         README screenshots
 ```
@@ -258,3 +259,7 @@ rights holders.
 ## License
 
 [GPL-3.0-only](LICENSE)
+
+The planned native Apple apps in [`apple/`](apple/README.md) are additionally permitted to be
+distributed through Apple's App Store and TestFlight, see
+[apple/LICENSE-APP-STORE.md](apple/LICENSE-APP-STORE.md).

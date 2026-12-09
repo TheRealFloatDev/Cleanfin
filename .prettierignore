@@ -4,3 +4,8 @@ LICENSE
 **/build/
 .claude/
 assets/brand/BRAND.md
+
+# Native Apple apps (Swift/Xcode): not formatted by Prettier, except the Markdown docs.
+apple/**/*
+!apple/**/
+!apple/**/*.md

@@ -139,15 +139,21 @@ export function checkCss(source) {
 }
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage']);
+/** Top-level directories of the repository that hold no TV code (native Apple apps). */
+const SKIP_ROOT_DIRS = ['apple'];
 
-/** All .css files below `dir`, skipping dependencies, build output and dot-directories. */
-export function findCssFiles(dir) {
+/**
+ * All .css files below `dir`, skipping dependencies, build output,
+ * dot-directories and the absolute paths in `exclude`.
+ */
+export function findCssFiles(dir, exclude = new Set()) {
   const out = [];
   for (const name of readdirSync(dir)) {
     if (name.startsWith('.') || SKIP_DIRS.has(name)) continue;
     const path = join(dir, name);
+    if (exclude.has(path)) continue;
     const stat = statSync(path);
-    if (stat.isDirectory()) out.push(...findCssFiles(path));
+    if (stat.isDirectory()) out.push(...findCssFiles(path, exclude));
     else if (name.endsWith('.css')) out.push(path);
   }
   return out.sort();
@@ -171,8 +177,9 @@ function main() {
   const here = dirname(fileURLToPath(import.meta.url));
   const root = repoRoot(here);
   const targets = process.argv.slice(2).map((p) => resolve(p));
+  const exclude = new Set(SKIP_ROOT_DIRS.map((name) => join(root, name)));
   const files = (targets.length > 0 ? targets : [root]).flatMap((t) =>
-    statSync(t).isDirectory() ? findCssFiles(t) : [t],
+    statSync(t).isDirectory() ? findCssFiles(t, exclude) : [t],
   );
   let count = 0;
   for (const file of files) {
