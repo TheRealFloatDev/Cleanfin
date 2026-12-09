@@ -10,6 +10,7 @@ import type {
   VideoBackend,
 } from '@cleanfin/core';
 import { compareDomOrder, createFocusManager, FocusProvider } from '@cleanfin/focus';
+import { setReducedMotion } from '@cleanfin/ui';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootstrap, type AppServices } from '../../bootstrap';
@@ -639,6 +640,69 @@ describe('PlayerScreen', () => {
     await press('Enter');
     expect(t.controller.dismissNextUp).toHaveBeenCalledTimes(1);
     expect(t.controller.playNext).toHaveBeenCalledTimes(1); // no extra autoplay
+  });
+
+  describe('next up countdown display', () => {
+    let clock = 0;
+    beforeEach(() => {
+      clock = 1000;
+      vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      setReducedMotion(false);
+    });
+
+    const label = (t: { q: (id: string) => HTMLElement | null }): string =>
+      t.q('player-nextup')?.querySelector('.nextup__eyebrow')?.textContent ?? '';
+    const bar = (t: { q: (id: string) => HTMLElement | null }): number =>
+      Number(
+        /scaleX\(([\d.]+)\)/.exec(t.q('player-nextup-countdown-fill')?.style.transform ?? '')?.[1],
+      );
+
+    it('runs down smoothly between coarse updates; label and bar agree; holds while paused', async () => {
+      const t = await mount();
+      await t.playing();
+      t.set({ nextUp: { episode: nextEpisode, visible: true, countdownSeconds: 8 } });
+      await tick();
+      expect(label(t)).toBe('Next episode in 8 seconds');
+      expect(bar(t)).toBe(1); // starts full
+      clock += 1000;
+      t.set({ nextUp: { episode: nextEpisode, visible: true, countdownSeconds: 7.2 } }); // jitter
+      clock += 1500;
+      await tick(40); // a few frames
+      // Ran on in real time (8 - 2.5 s), not stuck at the last report.
+      expect(bar(t)).toBeCloseTo(5.5 / 8);
+      expect(label(t)).toBe('Next episode in 6 seconds');
+      // Paused: no further movement.
+      t.set({ status: 'paused', playWhenReady: false });
+      await tick();
+      clock += 3000;
+      await tick(40);
+      expect(bar(t)).toBeCloseTo(5.5 / 8);
+      expect(label(t)).toBe('Next episode in 6 seconds');
+      // Playing again: on from the same value.
+      t.set({ status: 'playing', playWhenReady: true });
+      await tick();
+      clock += 500;
+      await tick(40);
+      expect(bar(t)).toBeCloseTo(5 / 8);
+      expect(label(t)).toBe('Next episode in 5 seconds');
+    });
+
+    it('reduced motion: the bar steps in whole seconds, matching the label', async () => {
+      const t = await mount();
+      setReducedMotion(true); // after mount: the settings provider applies its own on start
+      await t.playing();
+      t.set({ nextUp: { episode: nextEpisode, visible: true, countdownSeconds: 8 } });
+      await tick();
+      clock += 1000;
+      t.set({ nextUp: { episode: nextEpisode, visible: true, countdownSeconds: 7 } });
+      clock += 300;
+      await tick(40);
+      expect(label(t)).toBe('Next episode in 7 seconds');
+      expect(bar(t)).toBe(7 / 8);
+    });
   });
 
   it('next up: keys at the card edges fall through to the player; the card moves above the OSD', async () => {

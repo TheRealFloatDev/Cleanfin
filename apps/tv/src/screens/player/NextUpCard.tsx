@@ -1,14 +1,32 @@
 import type { MediaItem, NextUpOffer } from '@cleanfin/core';
 import { createFocusable, FocusGroup, type Direction } from '@cleanfin/focus';
-import { Artwork, ButtonView, IconPlay, Presence } from '@cleanfin/ui';
-import { createMemo, onMount, Show, type JSX } from 'solid-js';
+import { Artwork, ButtonView, IconPlay, Presence, reducedMotion } from '@cleanfin/ui';
+import {
+  createEffect,
+  createMemo,
+  createRenderEffect,
+  createSignal,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  untrack,
+  type JSX,
+} from 'solid-js';
 import { useI18n } from '../../i18n';
+import { createCountdownSmoother } from '../../player/countdown';
 import { episodeLabel } from '../../player/format';
 
 export interface NextUpCardProps {
   offer: NextUpOffer | undefined;
   /** Whether the card is shown (offer visible, no dialog). */
   visible: boolean;
+  /**
+   * Whether the countdown advances (playing, not held). The displayed
+   * countdown runs on between the controller's coarse updates only while
+   * this is true.
+   */
+  running: boolean;
   imageUrl: (episode: MediaItem) => string | undefined;
   /** Move up while the OSD is visible (it never covers the bar). */
   raised: boolean;
@@ -46,6 +64,49 @@ export function NextUpCard(props: NextUpCardProps): JSX.Element {
   );
   const countdown = (): number | undefined => props.offer?.countdownSeconds;
 
+  // The controller's countdown follows the reported playback position, which
+  // TVs deliver in coarse, irregular (sometimes backward) steps. Bar and
+  // label show a smoothed value that runs down in real time instead.
+  const smoother = createCountdownSmoother(() => performance.now());
+  const [seconds, setSeconds] = createSignal<number>();
+  let fill: HTMLDivElement | undefined;
+  const draw = (): void => {
+    const value = smoother.value();
+    setSeconds(value === undefined ? undefined : Math.ceil(value));
+    if (!fill) return;
+    const max = untrack(total).max;
+    // Reduced motion: whole-second steps, no continuous movement.
+    const shown = untrack(reducedMotion) ? Math.ceil(value ?? 0) : (value ?? 0);
+    const scale = max > 0 ? Math.min(1, Math.max(0, shown / max)) : 0;
+    fill.style.transform = `scaleX(${String(scale)})`;
+  };
+  createRenderEffect(
+    on([() => props.offer?.episode.id, countdown], ([id], previous) => {
+      // Another episode: a new countdown, not a correction of the old one.
+      if (previous && previous[0] !== id) smoother.report(undefined);
+      smoother.report(countdown());
+      draw();
+    }),
+  );
+  createEffect(on(reducedMotion, draw, { defer: true }));
+
+  // One transform write per frame while the countdown visibly runs; no loop
+  // while hidden, paused, held or without countdown.
+  const running = (): boolean => props.visible && props.running && countdown() !== undefined;
+  createEffect(() => {
+    const active = running();
+    smoother.setRunning(active);
+    draw();
+    if (!active) return;
+    let frame = requestAnimationFrame(function step() {
+      draw();
+      frame = requestAnimationFrame(step);
+    });
+    onCleanup(() => {
+      cancelAnimationFrame(frame);
+    });
+  });
+
   return (
     <div class="nextup-slot" classList={{ 'is-raised': props.raised }}>
       <Presence when={props.visible} token="screen">
@@ -59,10 +120,10 @@ export function NextUpCard(props: NextUpCardProps): JSX.Element {
                     <div class="nextup__countdown" data-testid="player-nextup-countdown">
                       <div
                         class="nextup__countdown-fill"
-                        style={{
-                          transform: `scaleX(${String(
-                            total().max > 0 ? Math.max(0, (countdown() ?? 0) / total().max) : 0,
-                          )})`,
+                        data-testid="player-nextup-countdown-fill"
+                        ref={(el) => {
+                          fill = el;
+                          draw();
                         }}
                       />
                     </div>
@@ -71,7 +132,7 @@ export function NextUpCard(props: NextUpCardProps): JSX.Element {
                 <div class="nextup__body">
                   <div class="nextup__eyebrow">
                     <Show when={countdown() !== undefined} fallback={i18n.t('player.nextEpisode')}>
-                      {i18n.t('player.nextEpisodeIn', { count: Math.ceil(countdown() ?? 0) })}
+                      {i18n.t('player.nextEpisodeIn', { count: seconds() ?? 0 })}
                     </Show>
                   </div>
                   <div class="nextup__title cf-clamp-2">{episodeLabel(ep(), i18n)}</div>
