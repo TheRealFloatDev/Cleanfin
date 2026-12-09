@@ -23,9 +23,17 @@ required by section 6 (for example, by a link to a public source code repository
 informing recipients that the covered work is licensed under the GNU General Public
 License with this additional permission.
 
-This permission covers only the contents of the `apple/` directory and works based on
-them. It does not apply to the rest of the repository, which remains licensed under
-GPL-3.0-only without additional permissions.
+This permission covers the contents of the `apple/` directory and works based on them.
+The copyright holders of other parts of this repository grant the same permission for
+their material to the extent that it is adapted or translated into the `apple/`
+directory (for example, logic or texts ported from TypeScript to Swift), but only where
+they have agreed to it; ported material is accepted into `apple/` only with that
+agreement. Otherwise the rest of the repository remains licensed under GPL-3.0-only
+without additional permissions.
+
+This permission does not cover third-party components included in or linked from the
+`apple/` directory that are licensed under their own terms; those remain under their
+respective licences.
 
 If you modify the Program, you may extend this additional permission to your version, but
 you are not obliged to do so. As provided by section 7, you may remove this additional
