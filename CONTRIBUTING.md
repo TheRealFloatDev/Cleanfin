@@ -85,3 +85,8 @@ include it in playback reports. For Tizen see [apps/tizen/README.md](apps/tizen/
 
 Cleanfin is licensed under [GPL-3.0-only](LICENSE). By submitting a contribution you agree
 that it is licensed under the same terms (inbound = outbound).
+
+Contributions to the native Apple apps in `apple/` are licensed under GPL-3.0-only **with**
+the additional permission in [apple/LICENSE-APP-STORE.md](apple/LICENSE-APP-STORE.md),
+which allows distribution through Apple's App Store and TestFlight (inbound = outbound). By
+contributing to `apple/` you agree to that permission for your contribution.

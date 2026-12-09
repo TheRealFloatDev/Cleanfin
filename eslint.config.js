@@ -9,7 +9,15 @@ import { defineConfig } from 'eslint/config';
 
 export default defineConfig(
   {
-    ignores: ['.claude/**', '**/dist/**', '**/build/**', '**/coverage/**', '**/node_modules/**'],
+    ignores: [
+      '.claude/**',
+      '**/dist/**',
+      '**/build/**',
+      '**/coverage/**',
+      '**/node_modules/**',
+      // Native Apple apps (Swift/Xcode), outside the pnpm workspace.
+      'apple/**',
+    ],
   },
 
   js.configs.recommended,
